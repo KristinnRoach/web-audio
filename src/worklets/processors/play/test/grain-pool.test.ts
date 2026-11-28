@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   GrainPool,
   MAX_SPAWNED_GRAINS,
@@ -87,6 +87,56 @@ describe('GrainPool', () => {
   });
 });
 
+describe('looping spawned grains', () => {
+  const loop = (overrides: object = {}) => ({
+    start: 100,
+    length: 16,
+    direction: 1 as const,
+    pingPong: false,
+    edgeFadeLength: 4,
+    ...overrides,
+  });
+
+  it('wraps inside its loop window and fades a tail read on past the edge', () => {
+    const pool = new GrainPool();
+    pool.spawn(110, 1, 1, 0, 100, 0, -Infinity, Infinity, loop());
+    for (let i = 0; i < 6; i++) pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ position: 100, phase: 0, tailPosition: 116 });
+    expect(spawned(pool, 0).tailMix).toBe(0);
+    pool.advance(2);
+    expect(spawned(pool, 0)).toMatchObject({ position: 102, tailPosition: 118, tailMix: 0.5 });
+    pool.advance(2);
+    expect(spawned(pool, 0)).toMatchObject({ position: 104, tailLength: 0, tailMix: 1 });
+  });
+
+  it('turns at both edges in ping-pong, carrying the overshoot', () => {
+    const pool = new GrainPool();
+    pool.spawn(114, 1, 1.5, 0, 100, 0, -Infinity, Infinity, loop({ pingPong: true }));
+    pool.advance(2); // phase 14 + 3 = 17: one past the end, turns
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 15, position: 115 });
+    for (let i = 0; i < 5; i++) pool.advance(2); // 15 - 15 = 0: still inside
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 0 });
+    pool.advance(2); // -3: turns at the start
+    expect(spawned(pool, 0)).toMatchObject({ direction: 1, phase: 3 });
+  });
+
+  it('turns once in a reverse loop, then wraps', () => {
+    const pool = new GrainPool();
+    pool.spawn(115, 1, 1, 0, 100, 0, -Infinity, Infinity, loop({ direction: -1 }));
+    pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 16 });
+    for (let i = 0; i < 17; i++) pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 15 });
+  });
+
+  it('wraps without a tail when edge fades are off', () => {
+    const pool = new GrainPool();
+    pool.spawn(115, 1, 1, 0, 100, 0, -Infinity, Infinity, loop({ edgeFadeLength: 0 }));
+    pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ phase: 0, tailLength: 0 });
+  });
+});
+
 describe('spawned grains (grainCount)', () => {
   it('spawns staggered grains with independent stereo pan when grainCount > 0', async () => {
     const sine = Float32Array.from({ length: 48_000 }, (_, i) =>
@@ -116,6 +166,65 @@ describe('spawned grains (grainCount)', () => {
       maxStereoDiff = Math.max(maxStereoDiff, Math.abs(left[i] - right[i]));
     }
     expect(maxStereoDiff).toBeGreaterThan(0.01);
+  });
+
+  async function pitchLoopGrains(messages: object[]) {
+    const sine = Float32Array.from({ length: 48_000 }, (_, i) =>
+      Math.sin((2 * Math.PI * 250 * i) / 48_000),
+    );
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: true });
+    send({ type: 'voice:setGrainCount', value: 4 });
+    for (const message of messages) send(message);
+    send({ type: 'voice:start', triggerId: 1 });
+    const params = makeParameters({ loopStart: 0, loopEnd: 0.004, loopDurationDriftAmount: 0 });
+    const grains: { position: number; pan: number; rateRatio: number }[] = [];
+    for (let frame = 0; frame < 3000; frame++) {
+      processor.process([], [[new Float32Array(1), new Float32Array(1)]], params);
+      const pool = processor.voice.grains;
+      for (let i = 0; i < pool.size; i++) {
+        const grain = pool.grain(i);
+        if (grain.kind === SPAWNED_GRAIN) grains.push({ ...grain });
+      }
+    }
+    expect(grains.length).toBeGreaterThan(0);
+    return grains;
+  }
+
+  it('keeps spawned grains inside the loop window with grain loop on', async () => {
+    const LOOP_END = 0.004 * 48_000;
+    const looping = await pitchLoopGrains([{ type: 'voice:setGrainLoop', value: true }]);
+    for (const { position } of looping) {
+      expect(position).toBeGreaterThanOrEqual(0);
+      expect(position).toBeLessThanOrEqual(LOOP_END);
+    }
+    // Off, grains read straight past the loop end, as before.
+    const straight = await pitchLoopGrains([]);
+    expect(Math.max(...straight.map((g) => g.position))).toBeGreaterThan(LOOP_END);
+  });
+
+  it('sets spawned grain detune and spread', async () => {
+    const centered = await pitchLoopGrains([
+      { type: 'voice:setGrainDetune', value: 0 },
+      { type: 'voice:setGrainSpread', value: 0 },
+    ]);
+    for (const { pan, rateRatio } of centered) {
+      expect(Math.abs(pan)).toBe(0);
+      expect(rateRatio).toBe(1);
+    }
+    // Rolls near the top of the range: detune and pan land near their maximum.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.995);
+    const wide = await pitchLoopGrains([
+      { type: 'voice:setGrainDetune', value: 50 },
+      { type: 'voice:setGrainSpread', value: 1 },
+    ]);
+    random.mockRestore();
+    for (const { pan, rateRatio } of wide) {
+      expect(1200 * Math.log2(rateRatio)).toBeCloseTo(49.5, 6);
+      expect(pan).toBeCloseTo(0.99, 6);
+    }
   });
 
   it('lets existing spawned grains finish when grainCount drops back to 0', async () => {

@@ -9,7 +9,9 @@
 //   samples, so a fade covers the same stretch of audio at any playback rate.
 // - A spawned grain is a finite windowed read (Hann fade-in, sustain, Hann fade-out) with
 //   its own rate ratio and stereo pan, summed on top of the playhead. Its window runs in
-//   output frames.
+//   output frames. A looping spawned grain (grain loop on) reads as a phase in its own
+//   copy of the loop window latched when it spawned, and wraps or turns inside it per
+//   the loop mode, with a short fade at each edge through its own tail read.
 
 export const MAX_OUTGOING_GRAINS = 4; // reasonable: 2-16
 export const MAX_SPAWNED_GRAINS = 8;
@@ -55,6 +57,23 @@ export class GrainPool {
     mix: 0,
     /** Spawned grains: the window gain. */
     gain: 0,
+    /** Looping spawned grains: reads as `loopStart + phase` inside its loop window. */
+    loops: false,
+    loopStart: 0,
+    loopLength: 0,
+    /** The direction it wraps in; travelling against it turns at the next edge. */
+    loopDirection: 1,
+    loopPingPong: false,
+    phase: 0,
+    /** Edge fade length in source samples; 0 for bare wraps. */
+    edgeFadeLength: 0,
+    /** The tail read fading out after an edge; `tailLength` 0 when there is none. */
+    tailPosition: 0,
+    tailDirection: 1,
+    tailLength: 0,
+    tailProgress: 0,
+    /** The grain's own weight while its tail fades (0 at the edge, rising to 1). */
+    tailMix: 1,
   }));
   #size = 0;
   #outgoingCount = 0;
@@ -113,6 +132,9 @@ export class GrainPool {
    * @param {number} fadeLength Fade-in / fade-out length in output frames.
    * @param {number} [audibleStart=-Infinity] Below this the grain is silent.
    * @param {number} [audibleEnd=Infinity] From this on the grain is silent.
+   * @param {{ start: number, length: number, direction: 1 | -1, pingPong: boolean,
+   *   edgeFadeLength: number } | null} [loop=null] The loop window to wrap or turn in, read
+   *   once: `direction` is the one it wraps in, `edgeFadeLength` in source samples.
    */
   spawn(
     position,
@@ -123,6 +145,7 @@ export class GrainPool {
     fadeLength,
     audibleStart = -Infinity,
     audibleEnd = Infinity,
+    loop = null,
   ) {
     if (length < 1 || this.#spawnedCount >= MAX_SPAWNED_GRAINS) return false;
     const grain = this.#add(SPAWNED_GRAIN, position, direction, length);
@@ -132,6 +155,15 @@ export class GrainPool {
     grain.audibleEnd = audibleEnd;
     grain.fadeLength = Math.min(Math.max(0, fadeLength), length / 2);
     grain.gain = grain.fadeLength > 0 ? 0 : 1;
+    grain.loops = loop !== null && loop.length > 0;
+    if (grain.loops) {
+      grain.loopStart = loop.start;
+      grain.loopLength = loop.length;
+      grain.loopDirection = loop.direction;
+      grain.loopPingPong = loop.pingPong;
+      grain.edgeFadeLength = loop.edgeFadeLength;
+      grain.phase = position - loop.start;
+    }
     return true;
   }
 
@@ -150,7 +182,8 @@ export class GrainPool {
         if (grain.progress >= grain.length) this.#remove(i);
         else grain.mix = grain.progress / grain.length;
       } else {
-        grain.position += grain.direction * speed * grain.rateRatio;
+        if (grain.loops) this.#advanceLooping(grain, speed * grain.rateRatio);
+        else grain.position += grain.direction * speed * grain.rateRatio;
         grain.progress += 1;
         if (grain.progress >= grain.length) this.#remove(i);
         else grain.gain = windowGain(grain.progress, grain.length, grain.fadeLength);
@@ -163,6 +196,39 @@ export class GrainPool {
     this.#outgoingCount = 0;
     this.#spawnedCount = 0;
     this.current.active = true;
+  }
+
+  // One step of a looping spawned grain, by the same edge rule as the playhead's loop passes.
+  #advanceLooping(grain, step) {
+    if (grain.tailLength > 0) {
+      grain.tailPosition += grain.tailDirection * step;
+      grain.tailProgress += step;
+      if (grain.tailProgress >= grain.tailLength) {
+        grain.tailLength = 0;
+        grain.tailMix = 1;
+      } else {
+        grain.tailMix = grain.tailProgress / grain.tailLength;
+      }
+    }
+    const direction = grain.direction;
+    const length = grain.loopLength;
+    grain.phase += direction * step;
+    const overshoot = direction > 0 ? grain.phase - length : -grain.phase;
+    if (direction > 0 ? overshoot >= 0 : overshoot > 0) {
+      // The tail reads on past the edge in the old direction while the grain relocates.
+      if (grain.edgeFadeLength >= 1) {
+        grain.tailPosition = grain.loopStart + grain.phase;
+        grain.tailDirection = direction;
+        grain.tailLength = grain.edgeFadeLength;
+        grain.tailProgress = 0;
+        grain.tailMix = 0;
+      }
+      const into = overshoot < length ? overshoot : 0;
+      const turns = grain.loopPingPong || direction !== grain.loopDirection;
+      if (turns) grain.direction = -direction;
+      grain.phase = direction > 0 !== turns ? into : length - into;
+    }
+    grain.position = grain.loopStart + grain.phase;
   }
 
   #add(kind, position, direction, length) {
@@ -179,6 +245,9 @@ export class GrainPool {
     grain.audibleEnd = Infinity;
     grain.length = length;
     grain.progress = 0;
+    grain.loops = false;
+    grain.tailLength = 0;
+    grain.tailMix = 1;
     return grain;
   }
 

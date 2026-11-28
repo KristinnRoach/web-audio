@@ -49,6 +49,9 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 | `voice:setGrainCount`          | `value` (0..8 spawned grains; 0 = off)                                                                   | untagged | `init()`, `setGrainCount()`                                                         |
 | `voice:setGrainSize`           | `value` (seconds)                                                                                        | untagged | `init()`, `setGrainSize()`                                                          |
 | `voice:setGrainOffset`         | `value` (0..1 depth)                                                                                     | untagged | `init()`, `setGrainOffset()`                                                        |
+| `voice:setGrainLoop`           | `value` (boolean; experimental)                                                                          | untagged | `init()`, `setGrainLoop()`                                                          |
+| `voice:setGrainDetune`         | `value` (0..50 ± cents; experimental)                                                                    | untagged | `init()`, `setGrainDetune()`                                                        |
+| `voice:setGrainSpread`         | `value` (0..1 ± pan; experimental)                                                                       | untagged | `init()`, `setGrainSpread()`                                                        |
 
 The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, `velocity`, `glideTime`, `glideFromNote`) and `voice:stop` (`timestamp`), tagged or not. Nothing on the main thread sends them; they stay because the voice tests start and stop voices with them (and read the first voice through the processor's `voiceSlot`/`voice` fields). `voice:start` gets its rate from the pool like a `pool:noteOn`.
 

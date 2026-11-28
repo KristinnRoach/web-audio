@@ -58,7 +58,9 @@ const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Fade fraction and max offset live in spawned-grain-shape.ts, shared with the main thread.
 const SPAWNED_GRAIN_SECONDS = 0.1;
 const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
+// Defaults for the experimental grain detune (± cents) and spread (± pan) controls.
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
+const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
 
 // 1 inside [audibleStart, audibleEnd), ramping to 0 at either edge, 0 outside.
@@ -144,6 +146,10 @@ export class SamplePlayerVoice {
   #grainSeconds;
   #grainOffsetDepth;
   #spawnCountdown;
+  #grainLoop;
+  #grainDetuneCents;
+  #grainSpread;
+  #grainLoopWindow;
   #loopShrinkLength;
   #stretching;
 
@@ -189,6 +195,17 @@ export class SamplePlayerVoice {
     this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
     this.#grainOffsetDepth = SPAWNED_GRAIN_OFFSET_DEPTH;
     this.#spawnCountdown = 0;
+    this.#grainLoop = false;
+    this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
+    this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
+    // Reused per spawn: the loop window a looping spawned grain copies.
+    this.#grainLoopWindow = {
+      start: 0,
+      length: 0,
+      direction: 1,
+      pingPong: false,
+      edgeFadeLength: 0,
+    };
     // The loop window as the params ask for it now, reused per resolve.
     this.#resolvedLoopWindow = new LoopWindow();
     // The note's passes. A loop pass plays the latched loop window: loop changes are
@@ -222,15 +239,18 @@ export class SamplePlayerVoice {
     this.#loopMessage = { type: 'loop:range', loopStart: 0, loopEnd: 0, loopMode: 'forward' };
     this.#positionMessage = { type: 'voice:position', position: 0 };
     // Everything sounding this sample: the playhead, the timestretch fade-out head,
-    // outgoing grains, and finite spawned grains.
-    this.readHeads = Array.from({ length: MAX_OUTGOING_GRAINS + MAX_SPAWNED_GRAINS + 2 }, () => ({
-      position: 0,
-      gain: 1,
-      rateRatio: 1,
-      pan: 0,
-      source: new ClampedSourceReader(),
-      sincKernel: new SincKernel(),
-    }));
+    // outgoing grains, and spawned grains with their edge fade tails.
+    this.readHeads = Array.from(
+      { length: MAX_OUTGOING_GRAINS + 2 * MAX_SPAWNED_GRAINS + 2 },
+      () => ({
+        position: 0,
+        gain: 1,
+        rateRatio: 1,
+        pan: 0,
+        source: new ClampedSourceReader(),
+        sincKernel: new SincKernel(),
+      }),
+    );
     this.#readHeadCount = 0;
     this.#idleLoopInputs = [];
     this.#idleLoopKey = [];
@@ -404,6 +424,28 @@ export class SamplePlayerVoice {
       : SPAWNED_GRAIN_OFFSET_DEPTH;
   }
 
+  /**
+   * Experimental. Grain loop: a spawned grain that starts during a loop pass wraps or
+   * turns inside the loop window latched when it spawned. Off: it reads straight through.
+   */
+  setGrainLoop(enabled) {
+    this.#grainLoop = Boolean(enabled);
+  }
+
+  /** Experimental. Spawned grain detune: random within ± this many cents (0-50). */
+  setGrainDetune(cents) {
+    this.#grainDetuneCents = Number.isFinite(cents)
+      ? Math.max(0, Math.min(SPAWNED_GRAIN_MAX_DETUNE_CENTS, cents))
+      : SPAWNED_GRAIN_DETUNE_CENTS;
+  }
+
+  /** Experimental. Spawned grain stereo spread: random pan offset within ± this (0-1). */
+  setGrainSpread(spread) {
+    this.#grainSpread = Number.isFinite(spread)
+      ? Math.max(0, Math.min(1, spread))
+      : SPAWNED_GRAIN_PAN_SPREAD;
+  }
+
   // ===== METHODS =====
 
   reset() {
@@ -522,7 +564,7 @@ export class SamplePlayerVoice {
 
   // Spotykach-style grain spawner: keeps up to grainCount finite windowed grains
   // active alongside the playhead, staggered in time with random offset, detune and pan.
-  #maybeSpawnGrain(direction, regionStart, regionEnd, audibleStart, audibleEnd) {
+  #maybeSpawnGrain(direction, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
     const targetCount = this.#grainCount;
     if (targetCount <= 0) return;
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
@@ -538,9 +580,9 @@ export class SamplePlayerVoice {
     const offset = (this.#random() * 2 - 1) * maxOffset;
     const maxPos = Math.max(regionStart, regionEnd - 1);
     const position = Math.min(Math.max(this.grains.current.position + offset, regionStart), maxPos);
-    const detuneCents = (this.#random() * 2 - 1) * SPAWNED_GRAIN_DETUNE_CENTS;
+    const detuneCents = (this.#random() * 2 - 1) * this.#grainDetuneCents;
     const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);
-    const pan = (this.#random() * 2 - 1) * SPAWNED_GRAIN_PAN_SPREAD;
+    const pan = (this.#random() * 2 - 1) * this.#grainSpread;
 
     this.grains.spawn(
       position,
@@ -551,6 +593,7 @@ export class SamplePlayerVoice {
       fadeLength,
       audibleStart,
       audibleEnd,
+      loop,
     );
     // Stagger the next spawn so overlapping grains don't pulse in unison.
     const interval = (length / targetCount) * (0.5 + this.#random() * 0.5);
@@ -595,9 +638,15 @@ export class SamplePlayerVoice {
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
       if (grain.kind !== SPAWNED_GRAIN) continue;
-      const { position, audibleStart, audibleEnd, gain, rateRatio, pan } = grain;
+      const { position, audibleStart, audibleEnd, gain, rateRatio, pan, tailLength } = grain;
       if (gain <= 0) continue;
-      const headGain = audibleGain(position, audibleStart, audibleEnd) * gain;
+      if (tailLength > 0) {
+        // A looping grain's edge fade: its tail reads on past the edge, fading out.
+        const { tailPosition, tailMix } = grain;
+        const tailGain = audibleGain(tailPosition, audibleStart, audibleEnd) * gain * (1 - tailMix);
+        if (tailGain > 0) this.#addReadHead(tailPosition, tailGain, rateRatio, pan);
+      }
+      const headGain = audibleGain(position, audibleStart, audibleEnd) * gain * grain.tailMix;
       if (headGain <= 0) continue;
       this.#addReadHead(position, headGain, rateRatio, pan);
     }
@@ -1214,6 +1263,19 @@ export class SamplePlayerVoice {
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, playWindow.end)
           : trimRange.endSamples;
+        let loop = null;
+        if (inLoop && this.#grainLoop) {
+          // A copy of the latched loop window, wrapping the way the playhead settles into.
+          const latched = passes.latched;
+          loop = this.#grainLoopWindow;
+          loop.start = latched.start;
+          loop.length = latched.length;
+          loop.direction = latched.direction < 0 ? -approachDirection : approachDirection;
+          loop.pingPong = this.loopPingPong;
+          loop.edgeFadeLength = this.enableEdgeFades
+            ? this.#crossfadeLength(latched.length, false, 0)
+            : 0;
+        }
         // Silent past the trim edge it travels toward.
         this.#maybeSpawnGrain(
           direction,
@@ -1221,6 +1283,7 @@ export class SamplePlayerVoice {
           regionEnd,
           direction < 0 ? trimRange.startSamples : -Infinity,
           direction < 0 ? Infinity : trimRange.endSamples,
+          loop,
         );
       }
 

@@ -401,6 +401,32 @@ export const samplerParams = defineSamplerParams({
     format: (v) => `±${Math.round(v * SPAWNED_GRAIN_MAX_OFFSET_SECONDS * 1000)}ms`,
     apply: (p, v) => p.setGrainOffset(v),
   },
+  // Experimental: may be renamed or removed after listening tests.
+  grainLoop: {
+    label: 'Grain Loop',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 1,
+    format: (v) => (v >= 0.5 ? 'On' : 'Off'),
+    apply: (p, v) => p.setGrainLoop(v >= 0.5),
+  },
+  grainDetune: {
+    label: 'Grain Detune',
+    min: 0,
+    max: 50,
+    defaultValue: 12,
+    format: (v) => `±${v.toFixed(0)} cents`,
+    apply: (p, v) => p.setGrainDetune(v),
+  },
+  grainSpread: {
+    label: 'Grain Spread',
+    min: 0,
+    max: 1,
+    defaultValue: 0.7,
+    format: percent,
+    apply: (p, v) => p.setGrainSpread(v),
+  },
 });
 
 export type SamplerParamKey = keyof typeof samplerParams;
