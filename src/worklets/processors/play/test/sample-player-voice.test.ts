@@ -213,3 +213,38 @@ it('reports spawned grains while position tracking is on, then one empty report'
   renderSeconds(0.1);
   expect(grainReports()).toHaveLength(count);
 });
+
+it('posts an unthrottled empty voice:grains report before voice:ended on stop and natural exhaustion', () => {
+  const runCase = (triggerEnd: (voice: SamplePlayerVoice) => void) => {
+    const postMessage = vi.fn();
+    const voice = new SamplePlayerVoice({ sampleRate: SR, random: () => 0.5, postMessage });
+    voice.setBuffer([new Float32Array(Math.round(SR * 0.25)).fill(0.5)]);
+    voice.reportPlayheadPosition = true;
+    voice.setGrainCount(2);
+    voice.start(7, 0);
+    const parameters = makeParameters({ loopStart: 0, loopEnd: 0.25 });
+    const output = new Float32Array(QUANTUM);
+
+    let frame = 0;
+    const renderUntil = (predicate: () => boolean, maxSeconds = 1) => {
+      for (const end = frame + maxSeconds * SR; frame < end && !predicate(); frame += QUANTUM) {
+        voice.render([output], parameters, frame, frame / SR);
+      }
+    };
+    const posted = () => postMessage.mock.calls.map(([message]) => message);
+
+    // Wait for the first non-empty grain report, then end immediately (within the 60 Hz throttle).
+    renderUntil(() => posted().some((m) => m.type === 'voice:grains' && m.grains.length > 0));
+    triggerEnd(voice);
+    renderUntil(() => !voice.isPlaying);
+
+    const events = posted().filter((m) => m.type === 'voice:grains' || m.type === 'voice:ended');
+    expect(events.slice(-2)).toEqual([
+      { type: 'voice:grains', grains: [], triggerId: 7 },
+      { type: 'voice:ended', triggerId: 7 },
+    ]);
+  };
+
+  runCase((voice) => voice.stop(0));
+  runCase(() => {}); // one-shot reaches trimEnd and waits for spawned grains to finish
+});

@@ -444,6 +444,10 @@ export class SamplePlayerVoice {
 
   // Every note that ends, by stop or at the playback boundary, reports it once.
   #halt() {
+    if (this.#postedGrainCount > 0) {
+      this.#postedGrainCount = 0;
+      this.#postMessage({ type: 'voice:grains', grains: [], triggerId: this.triggerId });
+    }
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
     this.#pendingRates.length = 0;
