@@ -3,6 +3,7 @@
 // `postMessage`, synchronously, in the order they occur.
 
 import { findNearestZeroCrossing } from '@/worklets/shared/utils/findNearestZeroCrossing.js';
+import { GrainStretcher } from './grain-stretch.js';
 import { PeriodLockStretcher } from './period-lock-stretch.js';
 import { GrainPool, MAX_OUTGOING_GRAINS } from './grain-pool.js';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
@@ -88,6 +89,8 @@ export class SamplePlayerVoice {
   #pendingRates;
   #resolvedLoopWindow;
   #passes;
+  #periodStretcher;
+  #grainStretcher;
   #keytrackLoopAmount;
   #loopKeytrackOptions;
   #loopGlide;
@@ -165,7 +168,10 @@ export class SamplePlayerVoice {
     // Reused during rendering to avoid allocating options per sample.
     this.#loopKeytrackOptions = { rootNote: 60, depth: 0, mapping: 'exponential' };
 
-    this.timestretch = new PeriodLockStretcher(sampleRate);
+    this.#periodStretcher = new PeriodLockStretcher(sampleRate);
+    this.#grainStretcher = new GrainStretcher(sampleRate, this.grains);
+    // The stretcher for the current timestretch mode; off when not enabled.
+    this.timestretch = this.#periodStretcher;
 
     // Glide time constants for pitch loops, not arrival times (~95% after 3x).
     // 0 = stepped. Initial values match samplerParams.loopLengthGlide / loopPositionGlide.
@@ -240,7 +246,7 @@ export class SamplePlayerVoice {
     this.reset();
     for (const head of this.readHeads) head.source.samples = null;
     this.#zeroCrossings = [];
-    this.timestretch.setPeriods(null, 1);
+    this.#periodStretcher.setPeriods(null, 1);
     this.buffer = buffer ?? null;
   }
 
@@ -249,7 +255,7 @@ export class SamplePlayerVoice {
   }
 
   setPitchPeriods(periods, hopSamples) {
-    this.timestretch.setPeriods(periods, hopSamples);
+    this.#periodStretcher.setPeriods(periods, hopSamples);
   }
 
   /**
@@ -329,8 +335,11 @@ export class SamplePlayerVoice {
     this.#keytrackLoopAmount = Math.max(0, Math.min(1, amount));
   }
 
+  /** @param {string} mode 'period' or 'grain'; anything else turns timestretch off. */
   setTimestretchMode(mode) {
-    this.timestretch.setEnabled(mode === 'period', this.playheadPosition);
+    this.#periodStretcher.setEnabled(mode === 'period', this.playheadPosition);
+    this.#grainStretcher.setEnabled(mode === 'grain', this.playheadPosition);
+    this.timestretch = mode === 'grain' ? this.#grainStretcher : this.#periodStretcher;
   }
 
   // ===== METHODS =====
