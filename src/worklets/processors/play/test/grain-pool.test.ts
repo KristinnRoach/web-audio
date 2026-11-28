@@ -154,6 +154,35 @@ describe('spawned grains (grainCount)', () => {
     processor.process([], [[new Float32Array(5000), new Float32Array(5000)]], params);
     expect(endedIds()).toEqual([7]);
   });
+
+  it('fades reverse spawned grains out at trimStart instead of reading before trim', async () => {
+    // Loud audio before trimStart (0.5 s), silence inside [0.5 s, 0.52 s].
+    const source = new Float32Array(48_000);
+    source.fill(1, 0, 24_000);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: false });
+    send({ type: 'voice:setPlaybackDirection', playbackDirection: 'reverse' });
+    send({ type: 'voice:setGrainCount', value: 2 });
+    send({ type: 'voice:start', triggerId: 1 });
+
+    const left = new Float32Array(6000);
+    const right = new Float32Array(6000);
+    processor.process(
+      [],
+      [[left, right]],
+      makeParameters({ trimStart: 0.5, trimEnd: 0.52, loopDurationDriftAmount: 0 }),
+    );
+
+    // After the 20 ms trim (960 frames) + the playhead's short edge fade (<= 240 frames),
+    // spawned grains continue backward past trimStart for ~75 ms and must remain muted.
+    let tailPeak = 0;
+    for (let i = 1500; i < left.length; i++) {
+      tailPeak = Math.max(tailPeak, Math.abs(left[i]), Math.abs(right[i]));
+    }
+    expect(tailPeak).toBe(0);
+  });
 });
 
 describe('loop jump crossfade', () => {

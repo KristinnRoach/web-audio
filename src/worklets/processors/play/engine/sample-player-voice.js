@@ -55,8 +55,9 @@ const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
 
-function tailGainAt(position, audioEndSamples) {
-  return Math.max(0, Math.min(1, (audioEndSamples - position) / TAIL_FADE_SAMPLES));
+function tailGainAt(position, audioEndSamples, direction = 1) {
+  if (!Number.isFinite(audioEndSamples)) return 1;
+  return Math.max(0, Math.min(1, (direction * (audioEndSamples - position)) / TAIL_FADE_SAMPLES));
 }
 
 function panGain(channel, numChannels, pan) {
@@ -555,9 +556,11 @@ export class SamplePlayerVoice {
       this.#addReadHead(grains.current.position, tailGain * remaining);
     }
     for (let i = 0; i < grains.spawnedCount; i++) {
-      const { position, tailEnd, gain, rateRatio, pan } = grains.spawned(i);
+      const { position, direction, tailEnd, gain, rateRatio, pan } = grains.spawned(i);
       if (gain <= 0) continue;
-      this.#addReadHead(position, tailGainAt(position, tailEnd) * gain, rateRatio, pan);
+      const headGain = tailGainAt(position, tailEnd, direction) * gain;
+      if (headGain <= 0) continue;
+      this.#addReadHead(position, headGain, rateRatio, pan);
     }
   }
 
@@ -1158,7 +1161,8 @@ export class SamplePlayerVoice {
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, playWindow.end)
           : trimRange.endSamples;
-        this.#maybeSpawnGrain(direction, regionStart, regionEnd, trimRange.endSamples);
+        const tailEnd = direction < 0 ? trimRange.startSamples : trimRange.endSamples;
+        this.#maybeSpawnGrain(direction, regionStart, regionEnd, tailEnd);
       }
 
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
