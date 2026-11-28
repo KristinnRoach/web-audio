@@ -975,7 +975,7 @@ export class SamplePlayer {
     return this;
   }
 
-  /** Length glide time constant between quantized loop periods. 0 = stepped. */
+  /** Length glide time constant for pitch loops. 0 = stepped. */
   setLoopLengthGlide(seconds: number): this {
     this.#loopLengthGlide = seconds;
     this.#post({ type: 'voice:setLoopLengthGlide', value: seconds });
@@ -983,7 +983,7 @@ export class SamplePlayer {
   }
 
   /**
-   * Position glide time constant for quantized audio-rate loops. 0 = instant.
+   * Position glide time constant for pitch loops. 0 = instant.
    * Tape-like: the pitch bends while the loop moves.
    */
   setLoopPositionGlide(seconds: number): this {

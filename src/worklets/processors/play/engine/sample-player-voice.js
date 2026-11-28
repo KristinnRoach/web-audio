@@ -15,11 +15,10 @@ import {
   driftLoopEnd,
   driftRollInterval,
   glideCoefficient,
-  glideToward,
-  isInQuantizationRange,
   loopDriftSamples,
   quantizeLoopLength,
 } from './loop-length.js';
+import { LoopGlide } from './loop-glide.js';
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
@@ -91,8 +90,7 @@ export class SamplePlayerVoice {
   #passes;
   #keytrackLoopAmount;
   #loopKeytrackOptions;
-  #loopLengthGlideCoefficient;
-  #loopPositionGlideCoefficient;
+  #loopGlide;
   #positionParams;
   #trimRange;
   #previousRequestedLoop;
@@ -112,10 +110,6 @@ export class SamplePlayerVoice {
   #currentLoopDrift;
   #currentPanDrift;
   #smoothedPanDrift;
-  #isLoopLengthGliding;
-  #glidedLoopLogLength;
-  #isLoopPositionGliding;
-  #glidedLoopStart;
   #stopFadeFrames;
   #constantFlags;
 
@@ -173,10 +167,9 @@ export class SamplePlayerVoice {
 
     this.timestretch = new PeriodLockStretcher(sampleRate);
 
-    // Glide time constant between quantized loop periods, not an arrival time
-    // (~95% after 3x). 0 = stepped. Initial value matches samplerParams.loopLengthGlide.
-    this.#loopLengthGlideCoefficient = glideCoefficient(0.125, sampleRate);
-    this.#loopPositionGlideCoefficient = glideCoefficient(0, sampleRate);
+    // Glide time constants for pitch loops, not arrival times (~95% after 3x).
+    // 0 = stepped. Initial values match samplerParams.loopLengthGlide / loopPositionGlide.
+    this.#loopGlide = new LoopGlide(sampleRate, 0.125, 0);
 
     // Reused per block and per sample, so rendering doesn't allocate.
     this.#positionParams = {
@@ -325,11 +318,11 @@ export class SamplePlayerVoice {
   }
 
   setLoopLengthGlide(seconds) {
-    this.#loopLengthGlideCoefficient = glideCoefficient(seconds, this.sampleRate);
+    this.#loopGlide.setLengthGlide(seconds);
   }
 
   setLoopPositionGlide(seconds) {
-    this.#loopPositionGlideCoefficient = glideCoefficient(seconds, this.sampleRate);
+    this.#loopGlide.setPositionGlide(seconds);
   }
 
   setKeytrackLoopAmount(amount) {
@@ -365,23 +358,15 @@ export class SamplePlayerVoice {
     this.loopWindow = null;
     this.#loopRate = 1;
     this.grains.reset();
-    this.#resetLoopGlides(); // new notes start on the target range
+    this.#loopGlide.reset(); // new notes start on the target range
+    this.#previousRequestedLoop.start = null;
+    this.#previousRequestedLoop.end = null;
 
     this.#loopDriftPassCount = 0;
     this.#driftPending = true;
     this.#currentLoopDrift = 0;
     this.#currentPanDrift = 0;
     this.#smoothedPanDrift = 0;
-  }
-
-  #resetLoopGlides() {
-    this.#isLoopLengthGliding = false;
-    this.#glidedLoopLogLength = null;
-    this.#isLoopPositionGliding = false;
-    this.#glidedLoopStart = null;
-    // Raw loop edges in samples (start may pass end), from the last range calculation.
-    this.#previousRequestedLoop.start = null;
-    this.#previousRequestedLoop.end = null;
   }
 
   /**
@@ -571,75 +556,19 @@ export class SamplePlayerVoice {
     return range;
   }
 
-  // One-pole glide in the log domain (even pitch glide), once per audible sample.
-  // Only inside the quantization range; outside it, or entering it, the length jumps.
-  #glideLoopLength(target) {
-    this.#isLoopLengthGliding = false;
-    if (!isInQuantizationRange(target, this.#loopQuantizePeriods)) {
-      this.#glidedLoopLogLength = null;
-      return target;
-    }
-    const logTarget = Math.log(target);
-    if (this.#glidedLoopLogLength === null) {
-      this.#glidedLoopLogLength = logTarget;
-    } else {
-      this.#glidedLoopLogLength = glideToward(
-        this.#glidedLoopLogLength,
-        logTarget,
-        this.#loopLengthGlideCoefficient,
-        1e-12,
-      );
-      this.#isLoopLengthGliding = this.#glidedLoopLogLength !== logTarget;
-    }
-    // The log round trip can exceed the longest period by an ULP and bypass quantization.
-    return Math.min(Math.exp(this.#glidedLoopLogLength), this.#loopQuantizePeriods.at(-1));
-  }
-
-  // Move the source window gradually; each pass latches where the glide has got to.
-  #glideLoopPosition(targetStart, params, length) {
-    const requestedSpan = params.loopEndSamples - params.loopStartSamples;
-    const previous = this.#previousRequestedLoop;
-    // Paired Float32 AudioParams lose precision when translated far into the buffer.
-    const tolerance =
-      Math.max(
-        Math.abs(targetStart),
-        Math.abs(this.#glidedLoopStart ?? 0),
-        Math.abs(requestedSpan),
-        1,
-      ) *
-      2 ** -22;
-    const lengthUnchanged = Math.abs(requestedSpan - (previous.end - previous.start)) <= tolerance;
-    this.#isLoopPositionGliding = false;
-    if (
-      !this.loopEnabled ||
-      !lengthUnchanged ||
-      !isInQuantizationRange(length, this.#loopQuantizePeriods) ||
-      this.#glidedLoopStart === null ||
-      this.#loopPositionGlideCoefficient === 1
-    ) {
-      this.#glidedLoopStart = targetStart;
-      return targetStart;
-    }
-    this.#glidedLoopStart = glideToward(
-      this.#glidedLoopStart,
-      targetStart,
-      this.#loopPositionGlideCoefficient,
-      1e-6,
-    );
-    this.#isLoopPositionGliding = this.#glidedLoopStart !== targetStart;
-    return this.#glidedLoopStart;
-  }
-
   /**
-   * Calculate effective loop range in samples with optional drift
+   * Calculate effective loop range in samples with optional drift and glides.
+   * Pass `applyGlide = false` (e.g. idle reporting) to resolve without mutating
+   * glide or dirty-check state.
    * @param {Object} params - Position parameters from #extractPositionParams
    * @param {Object} trimRange - Range from #calculateTrimRange
    * @param {number} driftAmount - Loop duration drift amount (0-1)
    * @param {number} playbackRate - Sounding playback rate, pitch modulation included
+   * @param {boolean} applyGlide - Whether to advance/seed loop glide state
    * @returns {LoopWindow} - Resolved source window with drift applied.
    *   A reused object, valid until the call after next; copy it to keep it longer.
    */
-  #calculateLoopWindow(params, trimRange, driftAmount = 0, playbackRate = 1) {
+  #calculateLoopWindow(params, trimRange, driftAmount = 0, playbackRate = 1, applyGlide = true) {
     const { startSamples: trimStart, endSamples: trimEnd } = trimRange;
     const trimLength = trimEnd - trimStart;
     const bufferLength = this.buffer[0].length;
@@ -661,19 +590,37 @@ export class SamplePlayerVoice {
         Math.max(this.minRangeSamples, calcLoopEnd - calcLoopStart),
         this.#loopQuantizePeriods,
       );
-      const glidedLength = this.#glideLoopLength(targetLength);
-      const fittedLength = Math.min(glidedLength, trimLength);
+      const fittedLength = applyGlide
+        ? this.#loopGlide.glideLength(targetLength, trimLength, this.loopEnabled)
+        : Math.min(targetLength, trimLength);
       const maxStart = trimEnd - fittedLength;
-      if (this.#glidedLoopStart !== null) {
-        // Trim pushes the glide along with it.
-        this.#glidedLoopStart = Math.min(Math.max(this.#glidedLoopStart, trimStart), maxStart);
+      const clampedStart = Math.min(Math.max(calcLoopStart, trimStart), maxStart);
+      if (applyGlide) {
+        const requestedSpan = params.loopEndSamples - params.loopStartSamples;
+        const previous = this.#previousRequestedLoop;
+        // Paired Float32 AudioParams lose precision when translated far into the buffer.
+        const tolerance =
+          Math.max(
+            Math.abs(clampedStart),
+            Math.abs(this.#loopGlide.start ?? 0),
+            Math.abs(requestedSpan),
+            1,
+          ) *
+          2 ** -22;
+        const lengthUnchanged =
+          Math.abs(requestedSpan - (previous.end - previous.start)) <= tolerance;
+        calcLoopStart = this.#loopGlide.glidePosition(
+          clampedStart,
+          trimStart,
+          maxStart,
+          this.loopEnabled,
+          lengthUnchanged,
+        );
+      } else {
+        calcLoopStart = clampedStart;
       }
-      calcLoopStart = this.#glideLoopPosition(
-        Math.min(Math.max(calcLoopStart, trimStart), maxStart),
-        params,
-        glidedLength,
-      );
-      calcLoopEnd = Math.min(calcLoopStart + fittedLength, trimEnd);
+      calcLoopEnd =
+        calcLoopStart === maxStart ? trimEnd : Math.min(calcLoopStart + fittedLength, trimEnd);
     } else {
       calcLoopStart = Math.min(Math.max(calcLoopStart, trimStart), trimEnd);
       calcLoopEnd = Math.min(Math.max(calcLoopEnd, trimStart), trimEnd);
@@ -682,14 +629,11 @@ export class SamplePlayerVoice {
         calcLoopStart = trimStart;
         calcLoopEnd = trimEnd;
       }
-      // No glides; a loop that becomes a pitch loop glides its position from here.
-      this.#isLoopLengthGliding = false;
-      this.#glidedLoopLogLength = null;
-      this.#isLoopPositionGliding = false;
-      this.#glidedLoopStart = calcLoopStart;
     }
-    this.#previousRequestedLoop.start = params.loopStartSamples;
-    this.#previousRequestedLoop.end = params.loopEndSamples;
+    if (applyGlide) {
+      this.#previousRequestedLoop.start = params.loopStartSamples;
+      this.#previousRequestedLoop.end = params.loopEndSamples;
+    }
 
     let baseDuration = calcLoopEnd - calcLoopStart;
 
@@ -743,6 +687,10 @@ export class SamplePlayerVoice {
     window.isPitchLoop = isPitchLoop;
     // A window resolved past trimEnd plays silence past it.
     window.tailEnd = calcLoopEnd > trimEnd ? trimEnd : Infinity;
+    // Seed glide state from the resolved time loop so crossing into a pitch loop glides smoothly.
+    if (applyGlide && !isPitchLoop) {
+      this.#loopGlide.seedTimeLoop(window.start, window.length);
+    }
     return window;
   }
 
@@ -843,11 +791,12 @@ export class SamplePlayerVoice {
     this.#idleLoopPostTime = blockTime;
 
     const positionParams = this.#extractPositionParams(parameters);
-    // A stopped note's glide must not leak in: the next note starts on the target length.
-    this.#resetLoopGlides();
     const loopWindow = this.#calculateLoopWindow(
       positionParams,
       this.#calculateTrimRange(positionParams),
+      0,
+      1,
+      false,
     );
     // Posted directly, not through #postRange: its dedup compares against ranges
     // posted before a buffer reload, while the voice has cleared its copy. The key
@@ -984,13 +933,15 @@ export class SamplePlayerVoice {
         positionParams.loopStartSamples !== this.#previousRequestedLoop.start ||
         positionParams.loopEndSamples !== this.#previousRequestedLoop.end ||
         playbackRate !== previousPlaybackRate;
-      const followsPointsPerSample = loopWindow?.length < 2 * this.pitchCutoff;
+      const followsPointsPerSample =
+        loopWindow?.length < 2 * this.pitchCutoff ||
+        Math.abs(positionParams.loopEndSamples - positionParams.loopStartSamples) <
+          2 * this.pitchCutoff;
       const driftPending = driftAmount > 0 && this.loopEnabled && this.#driftPending;
       if (
         !loopWindow ||
         (rangeInputsChanged && followsPointsPerSample) ||
-        this.#isLoopLengthGliding ||
-        this.#isLoopPositionGliding ||
+        this.#loopGlide.isGliding ||
         driftPending
       ) {
         loopWindow = this.#calculateLoopWindow(
