@@ -6,7 +6,7 @@ Goal: a small, stable sampler core that morphing, granular and anti-aliasing can
 
 How the voice works today:
 
-1. **Passes:** a note is a sequence of passes: from the note start toward the trim end, then one per loop cycle. Each loop pass plays the latched `LoopWindow` (`start`, `length`, requested `direction`), latched when the playhead reaches the loop and at every wrap or turn. Pass ends are shrink only.
+1. **Passes:** a note is a sequence of passes: from the note start toward the trim end, then one per loop cycle. Each loop pass plays the latched `LoopWindow` (`start`, `length`, requested `direction`), latched when the transport reaches the loop and at every wrap or turn. The transport is a phase in the latched window; the playhead reads at it, or near it while timestretch is stretching. Pass ends are shrink only.
 2. **Pitch loop vs time loop,** decided once per window:
    - **Pitch loop:** quantize, length and position glide. Morphing goes here.
    - **Time loop:** keytrack, zero-crossing snap, tempo sync later.
@@ -27,7 +27,7 @@ Each step is one or more small PRs with no audible change, unless noted.
 
 Engine only; the `SamplePlayer` API stays as it is. Modelled on [Spotykach](https://github.com/Synthux-Academy/Spotykach) (MIT, C++ on the Daisy Seed).
 
-- Replace the absolute playhead with a loop anchor plus a phase within the latched loop window.
+- Replace the absolute playhead with a loop anchor plus a phase within the latched loop window — done: the transport is `latched.start + phase`, and length glide progress latches per pass.
 - Make every read head a grain, so granular becomes more grains.
 - Play normal playback and loops as one system: a note is a sequence of passes (from the note start, then each loop pass), with the same edge fade and one direction model.
 - Pass ends are shrink only: an edit can pull the current pass's end in (fading out if the playhead is already past it), not push it out. Keep the end editable mid-pass, so a live end can be added later.

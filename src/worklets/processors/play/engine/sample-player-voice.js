@@ -136,6 +136,8 @@ export class SamplePlayerVoice {
   #grainSeconds;
   #grainOffsetDepth;
   #spawnCountdown;
+  #loopShrinkLength;
+  #stretching;
 
   /**
    * @param {Object} options
@@ -229,12 +231,18 @@ export class SamplePlayerVoice {
     this.reset();
   }
 
-  /** The current grain's position in source samples. */
+  /**
+   * The playhead's read position in source samples, for display and tests. Derived each
+   * sample from the transport (the pass scheduler's phase in the latched window), or from
+   * timestretch while it is stretching.
+   */
   get playheadPosition() {
     return this.grains.current.position;
   }
 
-  set playheadPosition(position) {
+  // Moves the transport and the playhead together.
+  #moveTo(position) {
+    this.#passes.moveTo(position);
     this.grains.current.position = position;
   }
 
@@ -301,7 +309,7 @@ export class SamplePlayerVoice {
     this.#postedGrainCount = 0;
 
     // Set from the trim range on the first audible block
-    this.playheadPosition = 0;
+    this.#moveTo(0);
     this.#needsStartPosition = true;
 
     // Frame this note should sound at. A timestamp that has already passed
@@ -361,7 +369,9 @@ export class SamplePlayerVoice {
   }
 
   setTimestretchMode(mode) {
-    this.timestretch.setEnabled(mode === 'period', this.playheadPosition);
+    this.timestretch.setEnabled(mode === 'period');
+    // The transport restarts from what is audible.
+    this.#passes.moveTo(this.grains.current.position);
   }
 
   get grainCount() {
@@ -396,9 +406,9 @@ export class SamplePlayerVoice {
     this.#clearStop();
     this.triggerId = 0;
 
-    this.playheadPosition = 0;
     this.#needsStartPosition = false;
     this.#resetNoteLoop();
+    this.#moveTo(0);
     this.timestretch.reset();
   }
 
@@ -410,6 +420,8 @@ export class SamplePlayerVoice {
     this.isInPitchLoop = false;
     this.loopWindow = null;
     this.#loopRate = 1;
+    this.#loopShrinkLength = Infinity;
+    this.#stretching = false;
     this.grains.reset();
     this.#spawnCountdown = 0;
     this.#loopGlide.reset(); // new notes start on the target range
@@ -453,7 +465,7 @@ export class SamplePlayerVoice {
     this.#pendingRates.length = 0;
     this.pendingStartFrame = 0;
     this.#clearStop();
-    this.playheadPosition = 0;
+    this.#moveTo(0);
     this.#needsStartPosition = false;
   }
 
@@ -475,7 +487,6 @@ export class SamplePlayerVoice {
     const direction = passes.direction(approachDirection);
     const tailEnd = passes.pass.tailEnd;
     const edge = passes.passEdge(
-      timestretchActive ? this.timestretch.originalSpeedPosition : this.grains.current.position,
       approachDirection,
       timestretchActive ? 1 : speed,
       this.loopEnabled,
@@ -492,8 +503,8 @@ export class SamplePlayerVoice {
     }
     if (edge === EDGE_END) return this.grains.endCurrent();
 
-    this.grains.current.position = passes.landing;
-    if (timestretchActive) this.timestretch.reset(passes.landing);
+    this.grains.current.position = passes.position;
+    if (timestretchActive) this.timestretch.reset();
     if (edge !== EDGE_LOOP) return;
     this.loopWrapped = true;
     // Wraps and turns both advance the drift cadence.
@@ -693,6 +704,10 @@ export class SamplePlayerVoice {
     // Loop type, decided once, from the modulated requested length. Nothing below
     // changes it: not trim, quantize, keytrack, snap or drift.
     const isPitchLoop = calcLoopEnd - calcLoopStart <= this.pitchCutoff;
+    let pitchBaseLength = 0;
+    // How much longer than the resolved length a loop pass may stay: glide progress is
+    // heard from the next pass, so the shrink bound keeps the latched base length.
+    let shrinkExtra = 0;
 
     if (isPitchLoop) {
       // Quantize and glide the base length, then add modulation un-glided on top.
@@ -710,6 +725,13 @@ export class SamplePlayerVoice {
         Math.max(this.minRangeSamples, glidedBase + modDelta),
         trimLength,
       );
+      pitchBaseLength = glidedBase;
+      const latched = this.#passes.latched;
+      if (applyGlide && this.#loopGlide.glidesLength && latched.baseLength > glidedBase) {
+        shrinkExtra =
+          Math.min(Math.max(this.minRangeSamples, latched.baseLength + modDelta), trimLength) -
+          fittedLength;
+      }
       const maxStart = trimEnd - fittedLength;
       const clampedStart = Math.min(Math.max(calcLoopStart, trimStart), maxStart);
       if (applyGlide) {
@@ -803,16 +825,21 @@ export class SamplePlayerVoice {
     window.start = calcLoopStart;
     window.length = calcLoopEnd - calcLoopStart;
     window.isPitchLoop = isPitchLoop;
+    // The base length a pass latches: a pitch loop's glided length before loopEnd
+    // modulation; for a time loop, the length a pitch loop glide would start from.
+    window.baseLength = isPitchLoop
+      ? pitchBaseLength
+      : loopEndOffsetSamples === 0
+        ? window.length
+        : baseLength;
+    if (applyGlide) {
+      this.#loopShrinkLength = shrinkExtra > 0 ? window.length + shrinkExtra : window.length;
+    }
     // A window resolved past trimEnd plays silence past it.
     window.tailEnd = calcLoopEnd > trimEnd ? trimEnd : Infinity;
     // Seed glide state from the resolved time loop (or base length when modulation
     // temporarily pushed a pitch loop above pitchCutoff) so crossing into pitch range glides smoothly.
-    if (applyGlide && !isPitchLoop) {
-      this.#loopGlide.seedTimeLoop(
-        window.start,
-        loopEndOffsetSamples === 0 ? window.length : baseLength,
-      );
-    }
+    if (applyGlide && !isPitchLoop) this.#loopGlide.seedTimeLoop(window.start, window.baseLength);
     return window;
   }
 
@@ -1084,8 +1111,8 @@ export class SamplePlayerVoice {
         const first = fromLoop ? loopWindow.start : trimRange.startSamples;
         const last = fromLoop ? Math.min(loopWindow.end - 1, lastPosition) : lastPosition;
         current.position = approachDirection < 0 ? last : first;
-        this.timestretch.reset(current.position);
-        passes.startNote(trimRange.startSamples, trimRange.endSamples);
+        this.timestretch.reset();
+        passes.startNote(trimRange.startSamples, trimRange.endSamples, current.position);
       }
 
       this.loopWrapped = false;
@@ -1104,10 +1131,7 @@ export class SamplePlayerVoice {
       if (
         playing &&
         this.loopEnabled &&
-        !(
-          canStretch &&
-          isApproaching(this.timestretch.originalSpeedPosition, approachDirection, loopWindow)
-        )
+        !(canStretch && isApproaching(passes.position, approachDirection, loopWindow))
       ) {
         passes.enterLoop(current.position, approachDirection, loopWindow);
       }
@@ -1132,7 +1156,7 @@ export class SamplePlayerVoice {
           passes.direction(approachDirection),
           this.loopEnabled,
           trimRange,
-          loopWindow,
+          this.#loopShrinkLength,
         );
         this.#passEdge(
           approachDirection,
@@ -1155,6 +1179,7 @@ export class SamplePlayerVoice {
       const timestretchJumpTarget = this.timestretch.prepareJump(
         timestretchActive,
         current.position,
+        passes.position,
         playbackStep,
         inLoop ? playWindow.start : trimRange.startSamples,
         inLoop ? Math.min(trimRange.endSamples, playWindow.end) : trimRange.endSamples,
@@ -1194,12 +1219,22 @@ export class SamplePlayerVoice {
       }
       this.grains.advance(Math.abs(playbackStep));
 
-      current.position = this.timestretch.advance(
-        timestretchActive,
-        current.position,
-        playbackStep,
-        timestretchJumpTarget,
-      );
+      if (timestretchActive) {
+        // The transport moves at the original speed; the playhead follows it in period jumps.
+        current.position = this.timestretch.advance(
+          current.position,
+          playbackStep,
+          timestretchJumpTarget,
+        );
+        passes.advance(playbackStep < 0 ? -1 : 1);
+      } else {
+        this.timestretch.reset();
+        // After stretching, the transport carries on from what is audible.
+        if (this.#stretching) passes.moveTo(current.position);
+        passes.advance(playbackStep);
+        current.position = passes.position;
+      }
+      this.#stretching = timestretchActive;
     }
 
     // The window playing at the last audible sample (latched once in the loop), still

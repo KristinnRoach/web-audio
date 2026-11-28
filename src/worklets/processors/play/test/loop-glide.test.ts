@@ -111,9 +111,16 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
     expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(0.05, 4);
 
     // Cross into a 10 ms pitch loop: glides down from 50 ms instead of snapping to 10 ms.
+    // The latched 50 ms pass plays out first; the next pass latches mid-glide.
     processor.process(
       [],
       [[new Float32Array(128)]],
+      makeParameters({ loopStart: 0, loopEnd: 0.01 }),
+    );
+    expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(0.05, 4);
+    processor.process(
+      [],
+      [[new Float32Array(0.05 * TEST_SAMPLE_RATE)]],
       makeParameters({ loopStart: 0, loopEnd: 0.01 }),
     );
     const midSeconds = windowOf(processor).length / TEST_SAMPLE_RATE;
@@ -127,6 +134,65 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
       makeParameters({ loopStart: 0, loopEnd: 0.01 }),
     );
     expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(0.01, 4);
+  });
+
+  describe('shrink only while the length glides', () => {
+    const LOOP = 0.02; // 960 samples, a pitch loop
+    async function glidingDown(extra: object = {}) {
+      const processor = await startProcessor();
+      send(processor, { type: 'voice:setLoopLengthGlide', value: 0.05 });
+      processor.process([], [[new Float32Array(1)]], makeParameters({ loopEnd: LOOP }));
+      // Mid-pass, a shorter loop starts a downward glide.
+      processor.process(
+        [],
+        [[new Float32Array(400)]],
+        makeParameters({ loopEnd: 0.005, ...extra }),
+      );
+      return processor;
+    }
+
+    it('hears a downward glide from the next pass, not mid-pass', async () => {
+      const processor = await glidingDown();
+      expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(LOOP, 6);
+      processor.process([], [[new Float32Array(600)]], makeParameters({ loopEnd: 0.005 }));
+      const seconds = windowOf(processor).length / TEST_SAMPLE_RATE;
+      expect(seconds).toBeGreaterThan(0.005);
+      expect(seconds).toBeLessThan(LOOP);
+    });
+
+    it('still pulls a gliding pass in at once when trim narrows', async () => {
+      const processor = await glidingDown({ trimEnd: 0.01 });
+      const { start, length } = windowOf(processor);
+      expect(start + length).toBeLessThanOrEqual(0.01 * TEST_SAMPLE_RATE);
+    });
+
+    it('still pulls a gliding pass in at once for a negative loopEnd envelope', async () => {
+      const processor = await startProcessor();
+      send(processor, { type: 'voice:setLoopLengthGlide', value: 0.5 });
+      send(processor, {
+        type: 'voice:setEnvelope',
+        target: 'loopEnd',
+        value: {
+          base: 0,
+          depth: -0.01,
+          shape: {
+            mode: { type: 'once' },
+            sustainPoint: 1,
+            releasePoint: 1,
+            points: [
+              { time: 0, value: 0 },
+              { time: 0.005, value: 1 },
+              { time: 0.1, value: 1 },
+            ],
+          },
+        },
+      });
+      send(processor, { type: 'voice:start' });
+      processor.process([], [[new Float32Array(1)]], makeParameters({ loopEnd: LOOP }));
+      // A slow downward glide is under way while the envelope pulls the end in.
+      processor.process([], [[new Float32Array(400)]], makeParameters({ loopEnd: 0.015 }));
+      expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(LOOP - 0.01, 3);
+    });
   });
 
   it('responds mid-block to an a-rate drop from a long time loop into a pitch loop', async () => {

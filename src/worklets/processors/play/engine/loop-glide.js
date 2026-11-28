@@ -26,6 +26,11 @@ export class LoopGlide {
     return this.lengthGliding || this.positionGliding;
   }
 
+  /** Whether length changes glide; when false they step. */
+  get glidesLength() {
+    return this.#lengthCoefficient !== 1;
+  }
+
   get start() {
     return this.#start;
   }

@@ -16,12 +16,17 @@ const END = 10_000;
 function stretcher(period = PERIOD) {
   const stretch = new PeriodLockStretcher(1000);
   stretch.setPeriods(Float32Array.of(period), 1000);
-  stretch.setEnabled(true, 0);
+  stretch.setEnabled(true);
   return stretch;
 }
 
-const prepare = (stretch: PeriodLockStretcher, position: number, rate: number, end = END) =>
-  stretch.prepareJump(true, position, rate, 0, end);
+const prepare = (
+  stretch: PeriodLockStretcher,
+  position: number,
+  rate: number,
+  end = END,
+  transport = 0,
+) => stretch.prepareJump(true, position, transport, rate, 0, end);
 
 describe('PeriodLockStretcher', () => {
   it('waits for a full period of drift, then jumps whole periods and carries the phase', () => {
@@ -31,9 +36,7 @@ describe('PeriodLockStretcher', () => {
   });
 
   it('jumps forward when the rate is below one', () => {
-    const stretch = stretcher();
-    stretch.reset(500);
-    expect(prepare(stretch, 500 - PERIOD - 1, 0.5)).toBe(500 - 1 + 0.5);
+    expect(prepare(stretcher(), 500 - PERIOD - 1, 0.5, END, 500)).toBe(500 - 1 + 0.5);
   });
 
   it('skips a jump that would land outside the range', () => {
@@ -48,7 +51,7 @@ describe('PeriodLockStretcher', () => {
 
   it('needs pitch periods to stretch', () => {
     const stretch = new PeriodLockStretcher(1000);
-    stretch.setEnabled(true, 0);
+    stretch.setEnabled(true);
     expect(stretch.canStretch).toBe(false);
     stretch.setPeriods(Float32Array.of(PERIOD), 1000);
     expect(stretch.canStretch).toBe(true);
@@ -76,7 +79,7 @@ describe('PeriodLockStretcher', () => {
     prepare(stretch, PERIOD + 1, rate);
     let frames = 0;
     while (stretch.fadeOutPosition !== null) {
-      stretch.advance(true, 0, rate, null);
+      stretch.advance(0, rate, null);
       frames++;
     }
     expect(frames).toBe(expected);
