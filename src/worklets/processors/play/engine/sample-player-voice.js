@@ -5,6 +5,10 @@
 import { findNearestZeroCrossing } from '@/worklets/shared/utils/findNearestZeroCrossing.js';
 import { PeriodLockStretcher } from './period-lock-stretch.js';
 import { GrainPool, MAX_GRAINS, MAX_OUTGOING_GRAINS, MAX_SPAWNED_GRAINS } from './grain-pool.js';
+import {
+  SPAWNED_GRAIN_FADE_FRACTION,
+  SPAWNED_GRAIN_MAX_OFFSET_SECONDS,
+} from '../spawned-grain-shape.ts';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
 import { LoopWindow } from './loop-window.js';
 import { getKeytrackedValue } from './keytrack.js';
@@ -45,9 +49,8 @@ const START_FADE_FRAMES = 16;
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Finite spawned grains (numGrains > 1): default window size, Hann taper and spread.
 // Grain size and offset depth are set per voice; offset depth scales the max offset.
+// Fade fraction and max offset live in spawned-grain-shape.ts, shared with the main thread.
 const SPAWNED_GRAIN_SECONDS = 0.1;
-const SPAWNED_GRAIN_FADE_FRACTION = 0.25;
-const SPAWNED_GRAIN_MAX_OFFSET_SECONDS = 0.5;
 const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;

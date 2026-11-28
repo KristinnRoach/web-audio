@@ -3,6 +3,7 @@
 // mapping a normalized-or-natural knob value onto the player. Lets any
 // frontend render controls without hardcoding per-param knowledge.
 import { maxSafeHz } from '@/nodes/params/audioparam-utils';
+import { SPAWNED_GRAIN_MAX_OFFSET_SECONDS } from '@/worklets/processors/play/spawned-grain-shape';
 
 import type { SamplePlayer } from './SamplePlayer';
 
@@ -397,7 +398,7 @@ export const samplerParams = defineSamplerParams({
     max: 1,
     defaultValue: 0.1,
     curve: 2,
-    format: (v) => `±${Math.round(v * 500)}ms`,
+    format: (v) => `±${Math.round(v * SPAWNED_GRAIN_MAX_OFFSET_SECONDS * 1000)}ms`,
     apply: (p, v) => p.setGrainOffset(v),
   },
 });
