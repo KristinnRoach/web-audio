@@ -115,7 +115,9 @@ export class PassScheduler {
       if (landing === null) return EDGE_NONE;
       this.landing = landing;
       this.turnedAtEdge = turns;
-      this.moved = resolved.start !== this.#startedAt;
+      // A resize pinned to the right edge shifts start while keeping end fixed; not a loop move.
+      const oldEnd = this.#startedAt + this.#startLength;
+      this.moved = resolved.start !== this.#startedAt && Math.abs(resolved.end - oldEnd) > 1e-9;
       if (turns) this.turned = !this.turned;
       this.#latch(resolved);
       return EDGE_LOOP;

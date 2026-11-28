@@ -57,6 +57,9 @@ async function startProcessor(playbackDirection: 'forward' | 'reverse') {
     },
   } as MessageEvent);
   processor.port.onmessage?.({
+    data: { type: 'voice:setLoopLengthGlide', value: 0 },
+  } as MessageEvent);
+  processor.port.onmessage?.({
     data: { type: 'voice:setLoopEnabled', value: true },
   } as MessageEvent);
   if (playbackDirection === 'reverse') {
