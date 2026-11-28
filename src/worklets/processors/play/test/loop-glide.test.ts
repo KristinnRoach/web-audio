@@ -167,4 +167,47 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
     // A normal wrap fade is <= passLength / 4, so at most 1 outgoing grain is active at once.
     expect(maxOutgoing).toBeLessThanOrEqual(1);
   });
+
+  it('applies loopEnd envelope without loopLengthGlide lag or breaking position glide', async () => {
+    const processor = await startProcessor([], [0.004, 0.008]);
+    send(processor, { type: 'voice:setLoopLengthGlide', value: 0.5 }); // slow base glide
+    send(processor, { type: 'voice:setLoopPositionGlide', value: 0.05 });
+    send(processor, {
+      type: 'voice:setEnvelope',
+      target: 'loopEnd',
+      value: {
+        base: 0,
+        depth: 0.004,
+        shape: {
+          mode: { type: 'once' },
+          sustainPoint: 1,
+          releasePoint: 1,
+          points: [
+            { time: 0, value: 0 },
+            { time: 0.005, value: 1 },
+            { time: 0.1, value: 1 },
+          ],
+        },
+      },
+    });
+    send(processor, { type: 'voice:start' });
+
+    // Enter the 4 ms loop, then let the 5 ms envelope reach peak while moving position.
+    processor.process(
+      [],
+      [[new Float32Array(1)]],
+      makeParameters({ loopStart: 0, loopEnd: 0.004 }),
+    );
+    processor.process(
+      [],
+      [[new Float32Array(600)]], // ~12.5 ms: well past 5 ms envelope attack, tiny fraction of 500 ms glide
+      makeParameters({ loopStart: 0.1, loopEnd: 0.104 }),
+    );
+    const { start, length } = windowOf(processor);
+    // Envelope added +4 ms on top of the 4 ms base without waiting on the 500 ms length glide.
+    expect(length / TEST_SAMPLE_RATE).toBeCloseTo(0.008, 3);
+    // Position glide kept gliding instead of snapping to 0.1 s while the envelope moved.
+    expect(start / TEST_SAMPLE_RATE).toBeGreaterThan(0);
+    expect(start / TEST_SAMPLE_RATE).toBeLessThan(0.1);
+  });
 });
