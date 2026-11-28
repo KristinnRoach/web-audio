@@ -4,7 +4,7 @@
 
 import { findNearestZeroCrossing } from '@/worklets/shared/utils/findNearestZeroCrossing.js';
 import { PeriodLockStretcher } from './period-lock-stretch.js';
-import { GrainPool, MAX_GRAINS, MAX_OUTGOING_GRAINS, MAX_SPAWNED_GRAINS } from './grain-pool.js';
+import { GrainPool, MAX_OUTGOING_GRAINS, MAX_SPAWNED_GRAINS } from './grain-pool.js';
 import {
   SPAWNED_GRAIN_FADE_FRACTION,
   SPAWNED_GRAIN_MAX_OFFSET_SECONDS,
@@ -47,7 +47,7 @@ const STOP_FADE_FRAMES = 64;
 const START_FADE_FRAMES = 16;
 // Pan drift glide, so a new roll doesn't step the channel gains and click. Tune by ear.
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
-// Finite spawned grains (numGrains > 1): default window size, Hann taper and spread.
+// Finite spawned grains (grainCount > 0): default window size, Hann taper and spread.
 // Grain size and offset depth are set per voice; offset depth scales the max offset.
 // Fade fraction and max offset live in spawned-grain-shape.ts, shared with the main thread.
 const SPAWNED_GRAIN_SECONDS = 0.1;
@@ -121,6 +121,8 @@ export class SamplePlayerVoice {
   #loopQuantizePeriods;
   #zeroCrossings;
   #postedRanges;
+  #grainsPostTime;
+  #postedGrainCount;
   #needsStartPosition;
   #inLoop;
   #loopRate;
@@ -129,7 +131,7 @@ export class SamplePlayerVoice {
   #smoothedPanDrift;
   #stopFadeFrames;
   #constantFlags;
-  #numGrains;
+  #grainCount;
   #grainSeconds;
   #grainOffsetDepth;
   #spawnCountdown;
@@ -172,7 +174,7 @@ export class SamplePlayerVoice {
     this.enableEdgeFades = true; // Fade a grain out at every edge
     // The playhead, outgoing crossfade grains, and finite spawned grains.
     this.grains = new GrainPool();
-    this.#numGrains = 1;
+    this.#grainCount = 0;
     this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
     this.#grainOffsetDepth = SPAWNED_GRAIN_OFFSET_DEPTH;
     this.#spawnCountdown = 0;
@@ -294,6 +296,8 @@ export class SamplePlayerVoice {
     this.triggerId = triggerId;
     this.#resetNoteLoop();
     this.#postedRanges = {}; // each note posts its first resolved range
+    this.#grainsPostTime = -1;
+    this.#postedGrainCount = 0;
 
     // Set from the trim range on the first audible block
     this.playheadPosition = 0;
@@ -359,14 +363,14 @@ export class SamplePlayerVoice {
     this.timestretch.setEnabled(mode === 'period', this.playheadPosition);
   }
 
-  get numGrains() {
-    return this.#numGrains;
+  get grainCount() {
+    return this.#grainCount;
   }
 
-  /** Number of simultaneous grains per voice (1 = playhead only; >1 spawns finite grains). */
-  setNumGrains(count) {
-    const next = Math.max(1, Math.min(MAX_GRAINS, Math.round(count)));
-    this.#numGrains = Number.isFinite(next) ? next : 1;
+  /** Number of spawned grains per voice (0 = off, playhead only). */
+  setGrainCount(count) {
+    const next = Math.max(0, Math.min(MAX_SPAWNED_GRAINS, Math.round(count)));
+    this.#grainCount = Number.isFinite(next) ? next : 0;
   }
 
   /** Spawned grain length in seconds. */
@@ -492,13 +496,13 @@ export class SamplePlayerVoice {
     this.#driftPending = true;
   }
 
-  // Spotykach-style grain spawner: keeps up to (numGrains - 1) finite windowed grains
+  // Spotykach-style grain spawner: keeps up to grainCount finite windowed grains
   // active alongside the playhead, staggered in time with random offset, detune and pan.
   #maybeSpawnGrain(direction, regionStart, regionEnd, tailEnd) {
-    const targetExtras = this.#numGrains - 1;
-    if (targetExtras <= 0) return;
+    const targetCount = this.#grainCount;
+    if (targetCount <= 0) return;
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
-    if (this.grains.spawnedCount >= targetExtras || this.#spawnCountdown > 0) return;
+    if (this.grains.spawnedCount >= targetCount || this.#spawnCountdown > 0) return;
 
     const length = Math.max(1, Math.round(this.#grainSeconds * this.sampleRate));
     const fadeLength = length * SPAWNED_GRAIN_FADE_FRACTION;
@@ -516,7 +520,7 @@ export class SamplePlayerVoice {
 
     this.grains.spawn(position, direction, rateRatio, pan, length, fadeLength, tailEnd);
     // Stagger the next spawn so overlapping grains don't pulse in unison.
-    const interval = (length / targetExtras) * (0.5 + this.#random() * 0.5);
+    const interval = (length / targetCount) * (0.5 + this.#random() * 0.5);
     this.#spawnCountdown = Math.max(1, Math.round(interval));
   }
 
@@ -1149,7 +1153,7 @@ export class SamplePlayerVoice {
         inLoop ? Math.min(trimRange.endSamples, playWindow.end) : trimRange.endSamples,
       );
 
-      if (current.active && this.#numGrains > 1) {
+      if (current.active && this.#grainCount > 0) {
         const regionStart = inLoop ? playWindow.start : trimRange.startSamples;
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, playWindow.end)
@@ -1159,7 +1163,7 @@ export class SamplePlayerVoice {
 
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
       this.#collectReadHeads(tailGainAt(current.position, passes.pass.tailEnd));
-      const grainNorm = this.#numGrains > 1 ? 1 / Math.sqrt(this.#numGrains) : 1;
+      const grainNorm = this.#grainCount > 0 ? 1 / Math.sqrt(1 + this.#grainCount) : 1;
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
         // Safety check: ensure output channel exists
@@ -1211,6 +1215,32 @@ export class SamplePlayerVoice {
         this.#samplesToNormalized(this.playheadPosition),
       );
       this.#postRange(this.#positionMessage, blockTime, 1 / 60);
+      this.#postGrains(blockTime);
     }
+  }
+
+  /**
+   * Posts `voice:grains`, ~60 Hz, for display: every active spawned grain's `position`
+   * and spawn `start` (fractions of the sample), window `gain`, `pan` offset and `detuneCents`. One empty report follows the last
+   * grain, then nothing until grains spawn again. Allocates only when it posts.
+   */
+  #postGrains(blockTime, interval = 1 / 60) {
+    const count = this.grains.spawnedCount;
+    if (count === 0 && this.#postedGrainCount === 0) return;
+    if (blockTime - this.#grainsPostTime < interval) return;
+    const grains = [];
+    for (let i = 0; i < count; i++) {
+      const { position, start, gain, pan, rateRatio } = this.grains.spawned(i);
+      grains.push({
+        position: this.#samplesToNormalized(position),
+        start: this.#samplesToNormalized(start),
+        gain,
+        pan,
+        detuneCents: 1200 * Math.log2(rateRatio),
+      });
+    }
+    this.#grainsPostTime = blockTime;
+    this.#postedGrainCount = count;
+    this.#postMessage({ type: 'voice:grains', grains, triggerId: this.triggerId });
   }
 }

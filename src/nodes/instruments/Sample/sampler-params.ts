@@ -374,14 +374,14 @@ export const samplerParams = defineSamplerParams({
     format: (v) => `${v.toFixed(0)} cents`,
     apply: (p, v) => p.fineTune(v),
   },
-  numGrains: {
+  grainCount: {
     label: 'Grains',
-    min: 1,
+    min: 0,
     max: 8,
-    defaultValue: 1,
+    defaultValue: 0,
     step: 1,
     format: (v) => `${Math.round(v)}`,
-    apply: (p, v) => p.setNumGrains(v),
+    apply: (p, v) => p.setGrainCount(v),
   },
   grainSize: {
     label: 'Grain Size',

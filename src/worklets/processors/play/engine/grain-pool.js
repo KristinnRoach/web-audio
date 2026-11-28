@@ -10,8 +10,7 @@
 // with their own rate ratio and stereo pan, summed alongside the playhead.
 
 export const MAX_OUTGOING_GRAINS = 4; // reasonable: 2-16
-export const MAX_SPAWNED_GRAINS = 7;
-export const MAX_GRAINS = MAX_SPAWNED_GRAINS + 1;
+export const MAX_SPAWNED_GRAINS = 8;
 
 // Symmetric Hann-tapered window: raised-cosine fade-in and fade-out, flat top in between.
 function windowGain(age, length, fadeLength) {
@@ -41,6 +40,7 @@ export class GrainPool {
   // Active finite spawned grains. Unordered; preallocated and reused.
   #spawned = Array.from({ length: MAX_SPAWNED_GRAINS }, () => ({
     position: 0,
+    start: 0,
     direction: 1,
     rateRatio: 1,
     pan: 0,
@@ -75,7 +75,7 @@ export class GrainPool {
     return this.#outgoing[i];
   }
 
-  /** Active spawned grain `i`: `position`, `rateRatio`, `pan`, `tailEnd`, and window `gain`. */
+  /** Active spawned grain `i`: `position`, spawn `start`, `rateRatio`, `pan`, `tailEnd`, and window `gain`. */
   spawned(i) {
     return this.#spawned[i];
   }
@@ -116,6 +116,7 @@ export class GrainPool {
     if (length < 1 || this.#spawnedCount >= MAX_SPAWNED_GRAINS) return false;
     const grain = this.#spawned[this.#spawnedCount++];
     grain.position = position;
+    grain.start = position;
     grain.direction = direction;
     grain.rateRatio = rateRatio;
     grain.pan = pan;

@@ -52,9 +52,9 @@ How `SamplePlayerVoice` turns `loopStart`/`loopEnd` into what it plays (`engine/
 
 How a voice reads the source (`engine/grain-pool.js`, `engine/pass-scheduler.js`).
 
-- **Grain**: One read of the source: a position, a direction and a fade. The **playhead** is the current grain; at an edge it hands off to an outgoing grain that reads on past the edge and fades out.
+- **Grain**: One read of the source: a position, a direction and a fade. The **playhead** is the current grain; at an edge it hands off to an **outgoing grain** that reads on past the edge and fades out. A **spawned grain** is a finite windowed read (Hann taper, random offset, detune and pan) layered alongside the playhead. Public `grain*` controls and `voice:grains` refer to spawned grains.
   - _Avoid_: "read window" or "`Window`" for a grain. A **read head** is any grain (or the stretcher's fade head) mixed in one sample.
-- **Grain pool**: `GrainPool`. The playhead plus up to `MAX_OUTGOING_GRAINS` outgoing grains, mixed newest inside oldest.
+- **Grain pool**: `GrainPool`. The playhead, up to `MAX_OUTGOING_GRAINS` outgoing grains (mixed newest inside oldest), and up to `MAX_SPAWNED_GRAINS` spawned grains (summed additively).
 - **Pass**: One stretch of playback that ends at an edge in its direction of travel. A note's first pass runs from the note start toward the trim end; each **loop pass** plays the latched loop window.
 - **Pass scheduler**: `PassScheduler`. Decides what happens at each pass's edge: wrap or turn into the next loop pass, play on to the trim end (loop turned off), or stop at the note's last edge. Every edge that moves or stops the playhead uses the same grain fade.
 - **Shrink only**: An edit can pull the current pass's end in, never push it out. Trim pulls a first pass's end in; a shorter resolved loop shortens a loop pass. If the playhead is already past the new end, the pass ends now.

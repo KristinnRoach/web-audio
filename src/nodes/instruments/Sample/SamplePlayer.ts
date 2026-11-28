@@ -137,7 +137,7 @@ export class SamplePlayer {
   #loopPitchPeriods = this.#getNotePeriodsInSeconds([0], 1, 5);
   #positionTracking = false;
   #keytrackLoopAmount: number = samplerParams.keytrackLoop.defaultValue;
-  #numGrains: number = samplerParams.numGrains.defaultValue;
+  #grainCount: number = samplerParams.grainCount.defaultValue;
   #grainSize: number = samplerParams.grainSize.defaultValue;
   #grainOffset: number = samplerParams.grainOffset.defaultValue;
   #hpfCutoff: number = samplerParams.highpassFilter.defaultValue;
@@ -238,7 +238,7 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
-        this.#post({ type: 'voice:setNumGrains', value: this.#numGrains });
+        this.#post({ type: 'voice:setGrainCount', value: this.#grainCount });
         this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
         this.#post({ type: 'voice:setGrainOffset', value: this.#grainOffset });
 
@@ -442,7 +442,8 @@ export class SamplePlayer {
 
       case 'loop:range':
       case 'trim:range':
-      case 'voice:position': {
+      case 'voice:position':
+      case 'voice:grains': {
         // Idle report: the steady loop for the next note, not a playing range.
         if (report.idle) return;
         if (voice.midiNote === null || report.triggerId !== voice.triggerId) return;
@@ -974,7 +975,10 @@ export class SamplePlayer {
     }
   }
 
-  /** Posts `voice:position` (fraction of the sample, can pass 1; ~60 Hz) per sounding voice. Off by default. */
+  /**
+   * Posts `voice:position` (fraction of the sample, can pass 1; ~60 Hz) per sounding voice,
+   * and `voice:grains` (spawned grains' `position`, `start`, `gain`, `pan`, `detuneCents`) while it has any. Off by default.
+   */
   enablePositionTracking(enabled: boolean): this {
     this.#positionTracking = enabled;
     this.#post({ type: 'voice:reportPlayheadPosition', value: enabled });
@@ -1169,18 +1173,18 @@ export class SamplePlayer {
 
   getKeytrackLoopAmount = () => this.#keytrackLoopAmount;
 
-  /** Number of simultaneous grains per voice (1 = playhead only; >1 spawns finite grains). */
-  setNumGrains(count: number): this {
+  /** Number of spawned grains per voice (0 = off, playhead only). */
+  setGrainCount(count: number): this {
     const clamped = Math.max(
-      samplerParams.numGrains.min,
-      Math.min(samplerParams.numGrains.max, Math.round(count)),
+      samplerParams.grainCount.min,
+      Math.min(samplerParams.grainCount.max, Math.round(count)),
     );
-    this.#numGrains = Number.isFinite(clamped) ? clamped : samplerParams.numGrains.defaultValue;
-    this.#post({ type: 'voice:setNumGrains', value: this.#numGrains });
+    this.#grainCount = Number.isFinite(clamped) ? clamped : samplerParams.grainCount.defaultValue;
+    this.#post({ type: 'voice:setGrainCount', value: this.#grainCount });
     return this;
   }
 
-  getNumGrains = () => this.#numGrains;
+  getGrainCount = () => this.#grainCount;
 
   /** Spawned grain length in seconds. */
   setGrainSize(seconds: number): this {

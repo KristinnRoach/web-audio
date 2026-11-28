@@ -77,8 +77,8 @@ describe('GrainPool', () => {
   });
 });
 
-describe('spawned grains (numGrains)', () => {
-  it('spawns staggered grains with independent stereo pan when numGrains > 1', async () => {
+describe('spawned grains (grainCount)', () => {
+  it('spawns staggered grains with independent stereo pan when grainCount > 0', async () => {
     const sine = Float32Array.from({ length: 48_000 }, (_, i) =>
       Math.sin((2 * Math.PI * 220 * i) / 48_000),
     );
@@ -87,7 +87,7 @@ describe('spawned grains (numGrains)', () => {
     send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
     send({ type: 'voice:setPanDriftEnabled', value: false });
-    send({ type: 'voice:setNumGrains', value: 3 });
+    send({ type: 'voice:setGrainCount', value: 2 });
     send({ type: 'voice:start', triggerId: 1 });
 
     const left = new Float32Array(6000);
@@ -108,20 +108,20 @@ describe('spawned grains (numGrains)', () => {
     expect(maxStereoDiff).toBeGreaterThan(0.01);
   });
 
-  it('lets existing spawned grains finish when numGrains drops back to 1', async () => {
+  it('lets existing spawned grains finish when grainCount drops back to 0', async () => {
     const source = new Float32Array(48_000).fill(0.5);
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
-    send({ type: 'voice:setNumGrains', value: 4 });
+    send({ type: 'voice:setGrainCount', value: 3 });
     send({ type: 'voice:start', triggerId: 1 });
 
     const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
     processor.process([], [[new Float32Array(4000), new Float32Array(4000)]], params);
     expect(processor.voice.grains.spawnedCount).toBeGreaterThan(0);
 
-    send({ type: 'voice:setNumGrains', value: 1 });
+    send({ type: 'voice:setGrainCount', value: 0 });
     // After one grain duration (100 ms = 4800 frames), all spawned grains have faded out.
     processor.process([], [[new Float32Array(5000), new Float32Array(5000)]], params);
     expect(processor.voice.grains.spawnedCount).toBe(0);
@@ -133,7 +133,7 @@ describe('spawned grains (numGrains)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: false });
-    send({ type: 'voice:setNumGrains', value: 2 });
+    send({ type: 'voice:setGrainCount', value: 1 });
     processor.port.postMessage.mockClear();
     send({ type: 'voice:start', triggerId: 7 });
 

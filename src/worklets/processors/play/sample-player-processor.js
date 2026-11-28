@@ -192,8 +192,8 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         voice.interpolation = value;
         break;
 
-      case 'voice:setNumGrains':
-        voice.setNumGrains(value);
+      case 'voice:setGrainCount':
+        voice.setGrainCount(value);
         break;
 
       case 'voice:setGrainSize':
