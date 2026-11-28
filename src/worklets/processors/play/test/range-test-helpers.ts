@@ -21,9 +21,10 @@ export type TestProcessor = {
     minRangeSamples: number;
     readonly grains: {
       readonly current: { position: number; active: boolean };
-      readonly count: number;
+      readonly outgoingCount: number;
       readonly spawnedCount: number;
-      outgoing(i: number): { position: number };
+      readonly size: number;
+      grain(i: number): { kind: number; position: number };
     };
     readonly loopWindow: { start: number };
   };

@@ -4,7 +4,13 @@
 
 import { findNearestZeroCrossing } from '@/worklets/shared/utils/findNearestZeroCrossing.js';
 import { PeriodLockStretcher } from './period-lock-stretch.js';
-import { GrainPool, MAX_OUTGOING_GRAINS, MAX_SPAWNED_GRAINS } from './grain-pool.js';
+import {
+  GrainPool,
+  MAX_OUTGOING_GRAINS,
+  MAX_SPAWNED_GRAINS,
+  OUTGOING_GRAIN,
+  SPAWNED_GRAIN,
+} from './grain-pool.js';
 import {
   SPAWNED_GRAIN_FADE_FRACTION,
   SPAWNED_GRAIN_MAX_OFFSET_SECONDS,
@@ -55,9 +61,11 @@ const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
 
-function tailGainAt(position, audioEndSamples, direction = 1) {
-  if (!Number.isFinite(audioEndSamples)) return 1;
-  return Math.max(0, Math.min(1, (direction * (audioEndSamples - position)) / TAIL_FADE_SAMPLES));
+// 1 inside [audibleStart, audibleEnd), ramping to 0 at either edge, 0 outside.
+function audibleGain(position, audibleStart, audibleEnd) {
+  if (audibleStart === -Infinity && audibleEnd === Infinity) return 1;
+  const distance = Math.min(position - audibleStart, audibleEnd - position);
+  return Math.max(0, Math.min(1, distance / TAIL_FADE_SAMPLES));
 }
 
 function panGain(channel, numChannels, pan) {
@@ -514,7 +522,7 @@ export class SamplePlayerVoice {
 
   // Spotykach-style grain spawner: keeps up to grainCount finite windowed grains
   // active alongside the playhead, staggered in time with random offset, detune and pan.
-  #maybeSpawnGrain(direction, regionStart, regionEnd, tailEnd) {
+  #maybeSpawnGrain(direction, regionStart, regionEnd, audibleStart, audibleEnd) {
     const targetCount = this.#grainCount;
     if (targetCount <= 0) return;
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
@@ -534,7 +542,16 @@ export class SamplePlayerVoice {
     const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);
     const pan = (this.#random() * 2 - 1) * SPAWNED_GRAIN_PAN_SPREAD;
 
-    this.grains.spawn(position, direction, rateRatio, pan, length, fadeLength, tailEnd);
+    this.grains.spawn(
+      position,
+      direction,
+      rateRatio,
+      pan,
+      length,
+      fadeLength,
+      audibleStart,
+      audibleEnd,
+    );
     // Stagger the next spawn so overlapping grains don't pulse in unison.
     const interval = (length / targetCount) * (0.5 + this.#random() * 0.5);
     this.#spawnCountdown = Math.max(1, Math.round(interval));
@@ -556,9 +573,14 @@ export class SamplePlayerVoice {
     this.#readHeadCount = 0;
     const grains = this.grains;
     let remaining = 1;
-    for (let i = 0; i < grains.count; i++) {
-      const { position, tailEnd, mix } = grains.outgoing(i);
-      this.#addReadHead(position, tailGainAt(position, tailEnd) * remaining * (1 - mix));
+    for (let i = 0; i < grains.size; i++) {
+      const grain = grains.grain(i);
+      if (grain.kind !== OUTGOING_GRAIN) continue;
+      const { position, audibleStart, audibleEnd, mix } = grain;
+      this.#addReadHead(
+        position,
+        audibleGain(position, audibleStart, audibleEnd) * remaining * (1 - mix),
+      );
       remaining *= mix;
     }
     if (this.timestretch.fadeOutPosition !== null) {
@@ -570,10 +592,12 @@ export class SamplePlayerVoice {
     if (grains.current.active) {
       this.#addReadHead(grains.current.position, tailGain * remaining);
     }
-    for (let i = 0; i < grains.spawnedCount; i++) {
-      const { position, direction, tailEnd, gain, rateRatio, pan } = grains.spawned(i);
+    for (let i = 0; i < grains.size; i++) {
+      const grain = grains.grain(i);
+      if (grain.kind !== SPAWNED_GRAIN) continue;
+      const { position, audibleStart, audibleEnd, gain, rateRatio, pan } = grain;
       if (gain <= 0) continue;
-      const headGain = tailGainAt(position, tailEnd, direction) * gain;
+      const headGain = audibleGain(position, audibleStart, audibleEnd) * gain;
       if (headGain <= 0) continue;
       this.#addReadHead(position, headGain, rateRatio, pan);
     }
@@ -1190,12 +1214,18 @@ export class SamplePlayerVoice {
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, playWindow.end)
           : trimRange.endSamples;
-        const tailEnd = direction < 0 ? trimRange.startSamples : trimRange.endSamples;
-        this.#maybeSpawnGrain(direction, regionStart, regionEnd, tailEnd);
+        // Silent past the trim edge it travels toward.
+        this.#maybeSpawnGrain(
+          direction,
+          regionStart,
+          regionEnd,
+          direction < 0 ? trimRange.startSamples : -Infinity,
+          direction < 0 ? Infinity : trimRange.endSamples,
+        );
       }
 
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
-      this.#collectReadHeads(tailGainAt(current.position, passes.pass.tailEnd));
+      this.#collectReadHeads(audibleGain(current.position, -Infinity, passes.pass.tailEnd));
       const grainNorm = this.#grainCount > 0 ? 1 / Math.sqrt(1 + this.#grainCount) : 1;
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
@@ -1272,8 +1302,10 @@ export class SamplePlayerVoice {
     if (count === 0 && this.#postedGrainCount === 0) return;
     if (blockTime - this.#grainsPostTime < interval) return;
     const grains = [];
-    for (let i = 0; i < count; i++) {
-      const { position, start, gain, pan, rateRatio } = this.grains.spawned(i);
+    for (let i = 0; i < this.grains.size; i++) {
+      const grain = this.grains.grain(i);
+      if (grain.kind !== SPAWNED_GRAIN) continue;
+      const { position, start, gain, pan, rateRatio } = grain;
       grains.push({
         position: this.#samplesToNormalized(position),
         start: this.#samplesToNormalized(start),

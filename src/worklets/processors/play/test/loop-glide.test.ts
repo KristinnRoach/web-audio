@@ -228,7 +228,7 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
         [[new Float32Array(1)]],
         makeParameters({ trimEnd: 0.5, loopStart: 0.496, loopEnd: 0.504 }),
       );
-      maxOutgoing = Math.max(maxOutgoing, processor.voice.grains.count);
+      maxOutgoing = Math.max(maxOutgoing, processor.voice.grains.outgoingCount);
     }
     // A normal wrap fade is <= passLength / 4, so at most 1 outgoing grain is active at once.
     expect(maxOutgoing).toBeLessThanOrEqual(1);

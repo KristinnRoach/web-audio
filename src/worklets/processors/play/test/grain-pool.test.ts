@@ -1,20 +1,30 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { GrainPool, MAX_SPAWNED_GRAINS } from '../engine/grain-pool.js';
+import {
+  GrainPool,
+  MAX_SPAWNED_GRAINS,
+  OUTGOING_GRAIN,
+  SPAWNED_GRAIN,
+} from '../engine/grain-pool.js';
 import { makeParameters, setupProcessorGlobals, startProcessor } from './range-test-helpers';
 
 setupProcessorGlobals();
+
+const ofKind = (pool: GrainPool, kind: number) =>
+  Array.from({ length: pool.size }, (_, i) => pool.grain(i)).filter((g) => g.kind === kind);
+const outgoing = (pool: GrainPool, i: number) => ofKind(pool, OUTGOING_GRAIN)[i];
+const spawned = (pool: GrainPool, i: number) => ofKind(pool, SPAWNED_GRAIN)[i];
 
 describe('GrainPool', () => {
   it('fades each grain over its length in source samples at any rate', () => {
     const fade = new GrainPool();
     fade.current.position = 100;
     fade.fadeOut(-1, 8);
-    expect(fade.outgoing(0).mix).toBe(0);
+    expect(outgoing(fade, 0).mix).toBe(0);
     fade.advance(2);
-    expect(fade.outgoing(0).position).toBe(98);
-    expect(fade.outgoing(0).mix).toBe(0.25);
+    expect(outgoing(fade, 0).position).toBe(98);
+    expect(outgoing(fade, 0).mix).toBe(0.25);
     fade.advance(6);
-    expect(fade.count).toBe(0);
+    expect(fade.outgoingCount).toBe(0);
   });
 
   it('keeps overlapping grains oldest first and drops finished ones', () => {
@@ -24,38 +34,38 @@ describe('GrainPool', () => {
     fade.advance(1);
     fade.current.position = 200;
     fade.fadeOut(1, 8, 1000);
-    expect(fade.count).toBe(2);
-    expect(fade.outgoing(1).position).toBe(200);
+    expect(fade.outgoingCount).toBe(2);
+    expect(outgoing(fade, 1).position).toBe(200);
     fade.advance(3);
-    expect(fade.count).toBe(1);
-    expect(fade.outgoing(0)).toMatchObject({ position: 203, tailEnd: 1000, mix: 3 / 8 });
+    expect(fade.outgoingCount).toBe(1);
+    expect(outgoing(fade, 0)).toMatchObject({ position: 203, audibleEnd: 1000, mix: 3 / 8 });
   });
 
   it('ignores fades shorter than a sample', () => {
     const fade = new GrainPool();
     fade.current.position = 100;
     fade.fadeOut(1, 0.5);
-    expect(fade.count).toBe(0);
+    expect(fade.outgoingCount).toBe(0);
   });
 
   it('spawns finite windowed grains with independent rate and pan until they expire', () => {
     const pool = new GrainPool();
     expect(pool.spawn(50, 1, 1.5, -0.5, 8, 2)).toBe(true);
     expect(pool.spawnedCount).toBe(1);
-    expect(pool.spawned(0)).toMatchObject({ position: 50, rateRatio: 1.5, pan: -0.5, gain: 0 });
+    expect(spawned(pool, 0)).toMatchObject({ position: 50, rateRatio: 1.5, pan: -0.5, gain: 0 });
 
     // Halfway into fade-in (age 1 of 2): Hann ramp is 0.5; position advances by speed * rateRatio.
     pool.advance(2);
-    expect(pool.spawned(0).position).toBeCloseTo(53, 6);
-    expect(pool.spawned(0).gain).toBeCloseTo(0.5, 6);
+    expect(spawned(pool, 0).position).toBeCloseTo(53, 6);
+    expect(spawned(pool, 0).gain).toBeCloseTo(0.5, 6);
 
     // Flat top (age 2..6): gain is 1.
     pool.advance(2);
-    expect(pool.spawned(0).gain).toBeCloseTo(1, 6);
+    expect(spawned(pool, 0).gain).toBeCloseTo(1, 6);
 
     // Advance to fade-out (age 7 of 8, remaining 1 of 2): gain is 0.5.
     for (let i = 0; i < 5; i++) pool.advance(2);
-    expect(pool.spawned(0).gain).toBeCloseTo(0.5, 6);
+    expect(spawned(pool, 0).gain).toBeCloseTo(0.5, 6);
 
     // One more frame expires and removes the grain.
     pool.advance(2);
@@ -250,14 +260,14 @@ describe('loop jump crossfade', () => {
     // Same length (0.125 s), moved start: wraps when originalSpeedPosition reaches 6000.
     const moved = makeParameters({ playbackRate: 2, loopStart: 0.25, loopEnd: 0.375 });
     processor.process([], [[new Float32Array(5901)]], moved);
-    expect(processor.voice.grains.count).toBe(1);
+    expect(processor.voice.grains.outgoingCount).toBe(1);
 
     // 20 ms at 48 kHz = 960 output frames (1920 source samples at rate 2): still active halfway.
     processor.process([], [[new Float32Array(480)]], moved);
-    expect(processor.voice.grains.count).toBe(1);
+    expect(processor.voice.grains.outgoingCount).toBe(1);
 
     processor.process([], [[new Float32Array(480)]], moved);
-    expect(processor.voice.grains.count).toBe(0);
+    expect(processor.voice.grains.outgoingCount).toBe(0);
   });
 });
 
