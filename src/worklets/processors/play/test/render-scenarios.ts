@@ -4,7 +4,7 @@ export const renderScenarios = [
   'moving quantized loop',
   'ping-pong',
   'stretch',
-  // The stretcher's fades overlap the loop crossfade, which pins the read head order.
+  // The timestretch fades overlap the loop crossfade, which pins the read head order.
   'looped stretch',
 ] as const;
 export type RenderScenario = (typeof renderScenarios)[number];

@@ -211,7 +211,7 @@ export class SamplePlayerVoice {
     this.#trimMessage = { type: 'trim:range', trimStart: 0, trimEnd: 0, inverted: false };
     this.#loopMessage = { type: 'loop:range', loopStart: 0, loopEnd: 0, loopMode: 'forward' };
     this.#positionMessage = { type: 'voice:position', position: 0 };
-    // Everything sounding this sample: the playhead, the stretcher's fade-out head,
+    // Everything sounding this sample: the playhead, the timestretch fade-out head,
     // outgoing grains, and finite spawned grains.
     this.readHeads = Array.from({ length: MAX_OUTGOING_GRAINS + MAX_SPAWNED_GRAINS + 2 }, () => ({
       position: 0,
@@ -533,7 +533,7 @@ export class SamplePlayerVoice {
     head.pan = pan;
   }
 
-  // Collects every active read head with its additive weight. The playhead, stretcher
+  // Collects every active read head with its additive weight. The playhead, timestretch
   // fade head and outgoing grains resolve their nested crossfade into plain weights
   // (outermost to innermost, summing to 1); spawned grains add on top with their own
   // envelope gain, rate ratio and pan.

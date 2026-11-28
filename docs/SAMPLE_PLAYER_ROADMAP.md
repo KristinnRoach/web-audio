@@ -10,7 +10,7 @@ How the voice works today:
 2. **Pitch loop vs time loop,** decided once per window:
    - **Pitch loop:** quantize, length and position glide. Morphing goes here.
    - **Time loop:** keytrack, zero-crossing snap, tempo sync later.
-3. **Grains:** the playhead is the current grain; every edge (wrap, turn, trim end) fades an outgoing grain. Grains and the stretcher's fade head mix in one list of read heads, each reading the source through a `SourceReader` and an interpolation kernel.
+3. **Grains:** the playhead is the current grain; every edge (wrap, turn, trim end) fades an outgoing grain. Grains and the timestretch fade head mix in one list of read heads, each reading the source through a `SourceReader` and an interpolation kernel.
 
 Features that need the source buffer or playhead live in the voice; audio-in, audio-out effects can be separate processors. Add engine files when a feature arrives, and move code to `shared/` only once it is clearly generic.
 
