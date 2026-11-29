@@ -58,7 +58,8 @@ const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Fade fraction and max offset live in spawned-grain-shape.ts, shared with the main thread.
 const SPAWNED_GRAIN_SECONDS = 0.1;
 const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
-// Defaults for the experimental grain detune (± cents) and spread (± pan) controls.
+// Spawned grain pitch (semitones), detune (± cents) and spread (± pan) defaults and limits.
+const SPAWNED_GRAIN_MAX_PITCH_SEMITONES = 24;
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
@@ -149,6 +150,7 @@ export class SamplePlayerVoice {
   #grainOffsetDepth;
   #spawnCountdown;
   #grainLoop;
+  #grainPitchSemitones;
   #grainDetuneCents;
   #grainSpread;
   #grainLoopWindow;
@@ -200,6 +202,7 @@ export class SamplePlayerVoice {
     this.#grainOffsetDepth = SPAWNED_GRAIN_OFFSET_DEPTH;
     this.#spawnCountdown = 0;
     this.#grainLoop = false;
+    this.#grainPitchSemitones = 0;
     this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
     this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
     this.#grainLevelCoefficient = glideCoefficient(SPAWNED_GRAIN_LEVEL_GLIDE_SECONDS, sampleRate);
@@ -430,21 +433,31 @@ export class SamplePlayerVoice {
   }
 
   /**
-   * Experimental. Grain loop: a spawned grain that starts during a loop pass wraps or
-   * turns inside the loop window latched when it spawned. Off: it reads straight through.
+   * Grain loop: a spawned grain that starts during a loop pass wraps or turns inside
+   * the loop window latched when it spawned. Off: it reads straight through.
    */
   setGrainLoop(enabled) {
     this.#grainLoop = Boolean(enabled);
   }
 
-  /** Experimental. Spawned grain detune: random within ± this many cents (0-50). */
+  /** Spawned grain pitch offset in semitones (-24 to 24). */
+  setGrainPitch(semitones) {
+    this.#grainPitchSemitones = Number.isFinite(semitones)
+      ? Math.max(
+          -SPAWNED_GRAIN_MAX_PITCH_SEMITONES,
+          Math.min(SPAWNED_GRAIN_MAX_PITCH_SEMITONES, semitones),
+        )
+      : 0;
+  }
+
+  /** Spawned grain detune: random within ± this many cents (0-50). */
   setGrainDetune(cents) {
     this.#grainDetuneCents = Number.isFinite(cents)
       ? Math.max(0, Math.min(SPAWNED_GRAIN_MAX_DETUNE_CENTS, cents))
       : SPAWNED_GRAIN_DETUNE_CENTS;
   }
 
-  /** Experimental. Spawned grain stereo spread: random pan offset within ± this (0-1). */
+  /** Spawned grain stereo spread: random pan offset within ± this (0-1). */
   setGrainSpread(spread) {
     this.#grainSpread = Number.isFinite(spread)
       ? Math.max(0, Math.min(1, spread))
@@ -587,7 +600,8 @@ export class SamplePlayerVoice {
     const offset = (this.#random() * 2 - 1) * maxOffset;
     const maxPos = Math.max(regionStart, regionEnd - 1);
     const position = Math.min(Math.max(this.grains.current.position + offset, regionStart), maxPos);
-    const detuneCents = (this.#random() * 2 - 1) * this.#grainDetuneCents;
+    const detuneCents =
+      this.#grainPitchSemitones * 100 + (this.#random() * 2 - 1) * this.#grainDetuneCents;
     const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);
     const pan = (this.#random() * 2 - 1) * this.#grainSpread;
 

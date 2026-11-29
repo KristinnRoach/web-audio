@@ -401,7 +401,6 @@ export const samplerParams = defineSamplerParams({
     format: (v) => `±${Math.round(v * SPAWNED_GRAIN_MAX_OFFSET_SECONDS * 1000)}ms`,
     apply: (p, v) => p.setGrainOffset(v),
   },
-  // Experimental: may be renamed or removed after listening tests.
   grainLoop: {
     label: 'Grain Loop',
     min: 0,
@@ -410,6 +409,16 @@ export const samplerParams = defineSamplerParams({
     step: 1,
     format: (v) => (v >= 0.5 ? 'On' : 'Off'),
     apply: (p, v) => p.setGrainLoop(v >= 0.5),
+  },
+  grainPitch: {
+    label: 'Grain Pitch',
+    min: -24,
+    max: 24,
+    defaultValue: 0,
+    step: 1,
+    allowedValues: [-24, -19, -12, -7, 0, 7, 12, 19, 24],
+    format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)} st`,
+    apply: (p, v) => p.setGrainPitch(v),
   },
   grainDetune: {
     label: 'Grain Detune',

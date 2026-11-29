@@ -141,6 +141,7 @@ export class SamplePlayer {
   #grainSize: number = samplerParams.grainSize.defaultValue;
   #grainOffset: number = samplerParams.grainOffset.defaultValue;
   #grainLoop = samplerParams.grainLoop.defaultValue === 1;
+  #grainPitch: number = samplerParams.grainPitch.defaultValue;
   #grainDetune: number = samplerParams.grainDetune.defaultValue;
   #grainSpread: number = samplerParams.grainSpread.defaultValue;
   #hpfCutoff: number = samplerParams.highpassFilter.defaultValue;
@@ -245,6 +246,7 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
         this.#post({ type: 'voice:setGrainOffset', value: this.#grainOffset });
         this.#post({ type: 'voice:setGrainLoop', value: this.#grainLoop });
+        this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
         this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
         this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
 
@@ -1215,9 +1217,9 @@ export class SamplePlayer {
   getGrainOffset = () => this.#grainOffset;
 
   /**
-   * Experimental, may be renamed or removed. Grain loop: on, a spawned grain that starts
-   * while the voice loops wraps or turns inside that loop window (with a short fade at
-   * each edge); off, it reads straight through the sample.
+   * Grain loop: on, a spawned grain that starts while the voice loops wraps or turns
+   * inside that loop window (with a short fade at each edge); off, it reads straight
+   * through the sample.
    */
   setGrainLoop(enabled: boolean): this {
     this.#grainLoop = Boolean(enabled);
@@ -1227,7 +1229,19 @@ export class SamplePlayer {
 
   getGrainLoop = () => this.#grainLoop;
 
-  /** Experimental, may be renamed or removed. Spawned grain detune: random within ± `cents` (0-50). */
+  /** Spawned grain pitch offset in semitones (-24 to 24). */
+  setGrainPitch(semitones: number): this {
+    const { min, max, defaultValue } = samplerParams.grainPitch;
+    this.#grainPitch = Number.isFinite(semitones)
+      ? Math.max(min, Math.min(max, semitones))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
+    return this;
+  }
+
+  getGrainPitch = () => this.#grainPitch;
+
+  /** Spawned grain detune: random within ± `cents` (0-50). */
   setGrainDetune(cents: number): this {
     const { min, max, defaultValue } = samplerParams.grainDetune;
     this.#grainDetune = Number.isFinite(cents) ? Math.max(min, Math.min(max, cents)) : defaultValue;
@@ -1237,7 +1251,7 @@ export class SamplePlayer {
 
   getGrainDetune = () => this.#grainDetune;
 
-  /** Experimental, may be renamed or removed. Spawned grain stereo spread: random pan within ± `spread` (0-1). */
+  /** Spawned grain stereo spread: random pan within ± `spread` (0-1). */
   setGrainSpread(spread: number): this {
     const { min, max, defaultValue } = samplerParams.grainSpread;
     this.#grainSpread = Number.isFinite(spread)

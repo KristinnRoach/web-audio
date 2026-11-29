@@ -205,8 +205,9 @@ describe('spawned grains (grainCount)', () => {
     expect(Math.max(...straight.map((g) => g.position))).toBeGreaterThan(LOOP_END);
   });
 
-  it('sets spawned grain detune and spread', async () => {
+  it('sets spawned grain pitch, detune and spread', async () => {
     const centered = await pitchLoopGrains([
+      { type: 'voice:setGrainPitch', value: 0 },
       { type: 'voice:setGrainDetune', value: 0 },
       { type: 'voice:setGrainSpread', value: 0 },
     ]);
@@ -214,15 +215,23 @@ describe('spawned grains (grainCount)', () => {
       expect(Math.abs(pan)).toBe(0);
       expect(rateRatio).toBe(1);
     }
-    // Rolls near the top of the range: detune and pan land near their maximum.
+    const octaveUp = await pitchLoopGrains([
+      { type: 'voice:setGrainPitch', value: 12 },
+      { type: 'voice:setGrainDetune', value: 0 },
+    ]);
+    for (const { rateRatio } of octaveUp) {
+      expect(rateRatio).toBeCloseTo(2, 6);
+    }
+    // Rolls near the top of the range: pitch, detune and pan combine cleanly.
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.995);
     const wide = await pitchLoopGrains([
+      { type: 'voice:setGrainPitch', value: -12 },
       { type: 'voice:setGrainDetune', value: 50 },
       { type: 'voice:setGrainSpread', value: 1 },
     ]);
     random.mockRestore();
     for (const { pan, rateRatio } of wide) {
-      expect(1200 * Math.log2(rateRatio)).toBeCloseTo(49.5, 6);
+      expect(1200 * Math.log2(rateRatio)).toBeCloseTo(-1150.5, 6);
       expect(pan).toBeCloseTo(0.99, 6);
     }
   });
