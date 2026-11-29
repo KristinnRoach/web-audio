@@ -62,6 +62,8 @@ const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
+// Glide for the 1 / sqrt(1 + grains) level when the grain count changes mid-note.
+const SPAWNED_GRAIN_LEVEL_GLIDE_SECONDS = 0.02;
 
 // 1 inside [audibleStart, audibleEnd), ramping to 0 at either edge, 0 outside.
 function audibleGain(position, audibleStart, audibleEnd) {
@@ -150,6 +152,8 @@ export class SamplePlayerVoice {
   #grainDetuneCents;
   #grainSpread;
   #grainLoopWindow;
+  #grainLevel;
+  #grainLevelCoefficient;
   #loopShrinkLength;
   #stretching;
 
@@ -198,6 +202,7 @@ export class SamplePlayerVoice {
     this.#grainLoop = false;
     this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
     this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
+    this.#grainLevelCoefficient = glideCoefficient(SPAWNED_GRAIN_LEVEL_GLIDE_SECONDS, sampleRate);
     // Reused per spawn: the loop window a looping spawned grain copies.
     this.#grainLoopWindow = {
       start: 0,
@@ -474,6 +479,8 @@ export class SamplePlayerVoice {
     this.#stretching = false;
     this.grains.reset();
     this.#spawnCountdown = 0;
+    // Each note starts at its grain level; mid-note count changes glide.
+    this.#grainLevel = 1 / Math.sqrt(1 + this.#grainCount);
     this.#loopGlide.reset(); // new notes start on the target range
     this.#previousRequestedLoop.start = null;
     this.#previousRequestedLoop.end = null;
@@ -1276,20 +1283,26 @@ export class SamplePlayerVoice {
             ? this.#crossfadeLength(latched.length, false, 0)
             : 0;
         }
-        // Silent past the trim edge it travels toward.
+        // Silent past the trim edge it travels toward. A looping grain can turn, so it
+        // follows the playhead's rule instead: its edge fades read past the loop edge,
+        // and it is silent only in a loop's silent tail.
         this.#maybeSpawnGrain(
           direction,
           regionStart,
           regionEnd,
-          direction < 0 ? trimRange.startSamples : -Infinity,
-          direction < 0 ? Infinity : trimRange.endSamples,
+          loop || direction > 0 ? -Infinity : trimRange.startSamples,
+          loop ? passes.pass.tailEnd : direction < 0 ? Infinity : trimRange.endSamples,
           loop,
         );
       }
 
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
       this.#collectReadHeads(audibleGain(current.position, -Infinity, passes.pass.tailEnd));
-      const grainNorm = this.#grainCount > 0 ? 1 / Math.sqrt(1 + this.#grainCount) : 1;
+      // Grains still fading after the count drops keep their share of the level.
+      const grainTarget = 1 / Math.sqrt(1 + Math.max(this.#grainCount, this.grains.spawnedCount));
+      this.#grainLevel += (grainTarget - this.#grainLevel) * this.#grainLevelCoefficient;
+      if (Math.abs(grainTarget - this.#grainLevel) < 1e-6) this.#grainLevel = grainTarget;
+      const grainNorm = this.#grainLevel;
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
         // Safety check: ensure output channel exists

@@ -246,6 +246,52 @@ describe('spawned grains (grainCount)', () => {
     expect(processor.voice.grains.spawnedCount).toBe(0);
   });
 
+  it('keeps the grain level while spawned grains finish after grainCount drops to 0', async () => {
+    const source = new Float32Array(48_000).fill(0.6);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainSpread', value: 0 });
+    send({ type: 'voice:start', triggerId: 1 });
+    const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
+    const output: number[] = [];
+    const block = (frames: number) => {
+      const left = new Float32Array(frames);
+      processor.process([], [[left, new Float32Array(frames)]], params);
+      output.push(...left);
+    };
+    block(2400); // mid-window: the grain is at full gain
+    send({ type: 'voice:setGrainCount', value: 0 });
+    block(9600); // the grain fades out, then the level glides back to unity
+    const steps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
+    expect(Math.max(...steps)).toBeLessThan(0.002);
+    expect(output.at(-1)).toBeCloseTo(0.6, 3);
+  });
+
+  it('lets a looping grain fade past a loop edge at the trim edge', async () => {
+    // Constant audio past the trim end: a grain that reads on past it stays level.
+    const source = new Float32Array(48_000).fill(0.5);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainSize', value: 0.5 });
+    send({ type: 'voice:setGrainLoop', value: true });
+    send({ type: 'voice:setGrainDetune', value: 0 });
+    send({ type: 'voice:setGrainSpread', value: 0 });
+    send({ type: 'voice:start', triggerId: 1 });
+    const left = new Float32Array(18_000);
+    processor.process(
+      [],
+      [[left, new Float32Array(left.length)]],
+      makeParameters({ loopStart: 0, loopEnd: 0.004, trimEnd: 0.004 }),
+    );
+    // On the grain's flat top, every wrap crossfades within constant audio.
+    const flat = left.subarray(6500, 17_500);
+    expect(Math.min(...flat)).toBeCloseTo(Math.max(...flat), 6);
+  });
+
   it('waits for spawned grains to finish fading before ending a one-shot note', async () => {
     const source = new Float32Array(48_000).fill(0.5);
     const processor = await startProcessor();
