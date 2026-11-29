@@ -1,20 +1,30 @@
-import { describe, expect, it } from 'vite-plus/test';
-import { GrainPool } from '../engine/grain-pool.js';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import {
+  GrainPool,
+  MAX_SPAWNED_GRAINS,
+  OUTGOING_GRAIN,
+  SPAWNED_GRAIN,
+} from '../engine/grain-pool.js';
 import { makeParameters, setupProcessorGlobals, startProcessor } from './range-test-helpers';
 
 setupProcessorGlobals();
+
+const ofKind = (pool: GrainPool, kind: number) =>
+  Array.from({ length: pool.size }, (_, i) => pool.grain(i)).filter((g) => g.kind === kind);
+const outgoing = (pool: GrainPool, i: number) => ofKind(pool, OUTGOING_GRAIN)[i];
+const spawned = (pool: GrainPool, i: number) => ofKind(pool, SPAWNED_GRAIN)[i];
 
 describe('GrainPool', () => {
   it('fades each grain over its length in source samples at any rate', () => {
     const fade = new GrainPool();
     fade.current.position = 100;
     fade.fadeOut(-1, 8);
-    expect(fade.outgoing(0).mix).toBe(0);
+    expect(outgoing(fade, 0).mix).toBe(0);
     fade.advance(2);
-    expect(fade.outgoing(0).position).toBe(98);
-    expect(fade.outgoing(0).mix).toBe(0.25);
+    expect(outgoing(fade, 0).position).toBe(98);
+    expect(outgoing(fade, 0).mix).toBe(0.25);
     fade.advance(6);
-    expect(fade.count).toBe(0);
+    expect(fade.outgoingCount).toBe(0);
   });
 
   it('keeps overlapping grains oldest first and drops finished ones', () => {
@@ -24,18 +34,328 @@ describe('GrainPool', () => {
     fade.advance(1);
     fade.current.position = 200;
     fade.fadeOut(1, 8, 1000);
-    expect(fade.count).toBe(2);
-    expect(fade.outgoing(1).position).toBe(200);
+    expect(fade.outgoingCount).toBe(2);
+    expect(outgoing(fade, 1).position).toBe(200);
     fade.advance(3);
-    expect(fade.count).toBe(1);
-    expect(fade.outgoing(0)).toMatchObject({ position: 203, tailEnd: 1000, mix: 3 / 8 });
+    expect(fade.outgoingCount).toBe(1);
+    expect(outgoing(fade, 0)).toMatchObject({ position: 203, audibleEnd: 1000, mix: 3 / 8 });
   });
 
   it('ignores fades shorter than a sample', () => {
     const fade = new GrainPool();
     fade.current.position = 100;
     fade.fadeOut(1, 0.5);
-    expect(fade.count).toBe(0);
+    expect(fade.outgoingCount).toBe(0);
+  });
+
+  it('spawns finite windowed grains with independent rate and pan until they expire', () => {
+    const pool = new GrainPool();
+    expect(pool.spawn(50, 1, 1.5, -0.5, 8, 2)).toBe(true);
+    expect(pool.spawnedCount).toBe(1);
+    expect(spawned(pool, 0)).toMatchObject({ position: 50, rateRatio: 1.5, pan: -0.5, gain: 0 });
+
+    // Halfway into fade-in (age 1 of 2): Hann ramp is 0.5; position advances by speed * rateRatio.
+    pool.advance(2);
+    expect(spawned(pool, 0).position).toBeCloseTo(53, 6);
+    expect(spawned(pool, 0).gain).toBeCloseTo(0.5, 6);
+
+    // Flat top (age 2..6): gain is 1.
+    pool.advance(2);
+    expect(spawned(pool, 0).gain).toBeCloseTo(1, 6);
+
+    // Advance to fade-out (age 7 of 8, remaining 1 of 2): gain is 0.5.
+    for (let i = 0; i < 5; i++) pool.advance(2);
+    expect(spawned(pool, 0).gain).toBeCloseTo(0.5, 6);
+
+    // One more frame expires and removes the grain.
+    pool.advance(2);
+    expect(pool.spawnedCount).toBe(0);
+  });
+
+  it('caps spawned grains at MAX_SPAWNED_GRAINS and keeps the pool non-silent while active', () => {
+    const pool = new GrainPool();
+    for (let i = 0; i < MAX_SPAWNED_GRAINS; i++) {
+      expect(pool.spawn(i * 10, 1, 1, 0, 4, 1)).toBe(true);
+    }
+    expect(pool.spawn(999, 1, 1, 0, 4, 1)).toBe(false);
+    expect(pool.spawnedCount).toBe(MAX_SPAWNED_GRAINS);
+
+    pool.endCurrent();
+    expect(pool.isSilent).toBe(false);
+    for (let i = 0; i < 4; i++) pool.advance(1);
+    expect(pool.isSilent).toBe(true);
+  });
+});
+
+describe('looping spawned grains', () => {
+  const loop = (overrides: object = {}) => ({
+    start: 100,
+    length: 16,
+    direction: 1 as const,
+    pingPong: false,
+    edgeFadeLength: 4,
+    ...overrides,
+  });
+
+  it('wraps inside its loop window and fades a tail read on past the edge', () => {
+    const pool = new GrainPool();
+    pool.spawn(110, 1, 1, 0, 100, 0, -Infinity, Infinity, loop());
+    for (let i = 0; i < 6; i++) pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ position: 100, phase: 0, tailPosition: 116 });
+    expect(spawned(pool, 0).tailMix).toBe(0);
+    pool.advance(2);
+    expect(spawned(pool, 0)).toMatchObject({ position: 102, tailPosition: 118, tailMix: 0.5 });
+    pool.advance(2);
+    expect(spawned(pool, 0)).toMatchObject({ position: 104, tailLength: 0, tailMix: 1 });
+  });
+
+  it('turns at both edges in ping-pong, carrying the overshoot', () => {
+    const pool = new GrainPool();
+    pool.spawn(114, 1, 1.5, 0, 100, 0, -Infinity, Infinity, loop({ pingPong: true }));
+    pool.advance(2); // phase 14 + 3 = 17: one past the end, turns
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 15, position: 115 });
+    for (let i = 0; i < 5; i++) pool.advance(2); // 15 - 15 = 0: still inside
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 0 });
+    pool.advance(2); // -3: turns at the start
+    expect(spawned(pool, 0)).toMatchObject({ direction: 1, phase: 3 });
+  });
+
+  it('turns once in a reverse loop, then wraps', () => {
+    const pool = new GrainPool();
+    pool.spawn(115, 1, 1, 0, 100, 0, -Infinity, Infinity, loop({ direction: -1 }));
+    pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 16 });
+    for (let i = 0; i < 17; i++) pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ direction: -1, phase: 15 });
+  });
+
+  it('wraps without a tail when edge fades are off', () => {
+    const pool = new GrainPool();
+    pool.spawn(115, 1, 1, 0, 100, 0, -Infinity, Infinity, loop({ edgeFadeLength: 0 }));
+    pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ phase: 0, tailLength: 0 });
+  });
+});
+
+describe('spawned grains (grainCount)', () => {
+  it('spawns staggered grains with independent stereo pan when grainCount > 0', async () => {
+    const sine = Float32Array.from({ length: 48_000 }, (_, i) =>
+      Math.sin((2 * Math.PI * 220 * i) / 48_000),
+    );
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: true });
+    send({ type: 'voice:setPanDriftEnabled', value: false });
+    send({ type: 'voice:setGrainCount', value: 2 });
+    send({ type: 'voice:start', triggerId: 1 });
+
+    const left = new Float32Array(6000);
+    const right = new Float32Array(6000);
+    processor.process(
+      [],
+      [[left, right]],
+      makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 }),
+    );
+
+    // Playhead + 2 spawned grains active.
+    expect(processor.voice.grains.spawnedCount).toBe(2);
+    // Mono source with centered voice pan becomes stereo from per-grain pan offsets.
+    let maxStereoDiff = 0;
+    for (let i = 0; i < left.length; i++) {
+      maxStereoDiff = Math.max(maxStereoDiff, Math.abs(left[i] - right[i]));
+    }
+    expect(maxStereoDiff).toBeGreaterThan(0.01);
+  });
+
+  async function pitchLoopGrains(messages: object[]) {
+    const sine = Float32Array.from({ length: 48_000 }, (_, i) =>
+      Math.sin((2 * Math.PI * 250 * i) / 48_000),
+    );
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: true });
+    send({ type: 'voice:setGrainCount', value: 4 });
+    for (const message of messages) send(message);
+    send({ type: 'voice:start', triggerId: 1 });
+    const params = makeParameters({ loopStart: 0, loopEnd: 0.004, loopDurationDriftAmount: 0 });
+    const grains: { position: number; pan: number; rateRatio: number }[] = [];
+    for (let frame = 0; frame < 3000; frame++) {
+      processor.process([], [[new Float32Array(1), new Float32Array(1)]], params);
+      const pool = processor.voice.grains;
+      for (let i = 0; i < pool.size; i++) {
+        const grain = pool.grain(i);
+        if (grain.kind === SPAWNED_GRAIN) grains.push({ ...grain });
+      }
+    }
+    expect(grains.length).toBeGreaterThan(0);
+    return grains;
+  }
+
+  it('keeps spawned grains inside the loop window with grain loop on', async () => {
+    const LOOP_END = 0.004 * 48_000;
+    const looping = await pitchLoopGrains([{ type: 'voice:setGrainLoop', value: true }]);
+    for (const { position } of looping) {
+      expect(position).toBeGreaterThanOrEqual(0);
+      expect(position).toBeLessThanOrEqual(LOOP_END);
+    }
+    // Off, grains read straight past the loop end, as before.
+    const straight = await pitchLoopGrains([]);
+    expect(Math.max(...straight.map((g) => g.position))).toBeGreaterThan(LOOP_END);
+  });
+
+  it('sets spawned grain pitch, detune and spread', async () => {
+    const centered = await pitchLoopGrains([
+      { type: 'voice:setGrainPitch', value: 0 },
+      { type: 'voice:setGrainDetune', value: 0 },
+      { type: 'voice:setGrainSpread', value: 0 },
+    ]);
+    for (const { pan, rateRatio } of centered) {
+      expect(Math.abs(pan)).toBe(0);
+      expect(rateRatio).toBe(1);
+    }
+    const octaveUp = await pitchLoopGrains([
+      { type: 'voice:setGrainPitch', value: 12 },
+      { type: 'voice:setGrainDetune', value: 0 },
+    ]);
+    for (const { rateRatio } of octaveUp) {
+      expect(rateRatio).toBeCloseTo(2, 6);
+    }
+    // Rolls near the top of the range: pitch, detune and pan combine cleanly.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.995);
+    const wide = await pitchLoopGrains([
+      { type: 'voice:setGrainPitch', value: -12 },
+      { type: 'voice:setGrainDetune', value: 50 },
+      { type: 'voice:setGrainSpread', value: 1 },
+    ]);
+    random.mockRestore();
+    for (const { pan, rateRatio } of wide) {
+      expect(1200 * Math.log2(rateRatio)).toBeCloseTo(-1150.5, 6);
+      expect(pan).toBeCloseTo(0.99, 6);
+    }
+  });
+
+  it('lets existing spawned grains finish when grainCount drops back to 0', async () => {
+    const source = new Float32Array(48_000).fill(0.5);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: true });
+    send({ type: 'voice:setGrainCount', value: 3 });
+    send({ type: 'voice:start', triggerId: 1 });
+
+    const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
+    processor.process([], [[new Float32Array(4000), new Float32Array(4000)]], params);
+    expect(processor.voice.grains.spawnedCount).toBeGreaterThan(0);
+
+    send({ type: 'voice:setGrainCount', value: 0 });
+    // After one grain duration (100 ms = 4800 frames), all spawned grains have faded out.
+    processor.process([], [[new Float32Array(5000), new Float32Array(5000)]], params);
+    expect(processor.voice.grains.spawnedCount).toBe(0);
+  });
+
+  it('keeps the grain level while spawned grains finish after grainCount drops to 0', async () => {
+    const source = new Float32Array(48_000).fill(0.6);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainSpread', value: 0 });
+    send({ type: 'voice:start', triggerId: 1 });
+    const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
+    const output: number[] = [];
+    const block = (frames: number) => {
+      const left = new Float32Array(frames);
+      processor.process([], [[left, new Float32Array(frames)]], params);
+      output.push(...left);
+    };
+    block(2400); // mid-window: the grain is at full gain
+    send({ type: 'voice:setGrainCount', value: 0 });
+    block(9600); // the grain fades out, then the level glides back to unity
+    const steps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
+    expect(Math.max(...steps)).toBeLessThan(0.002);
+    expect(output.at(-1)).toBeCloseTo(0.6, 3);
+  });
+
+  it('lets a looping grain fade past a loop edge at the trim edge', async () => {
+    // Constant audio past the trim end: a grain that reads on past it stays level.
+    const source = new Float32Array(48_000).fill(0.5);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainSize', value: 0.5 });
+    send({ type: 'voice:setGrainLoop', value: true });
+    send({ type: 'voice:setGrainDetune', value: 0 });
+    send({ type: 'voice:setGrainSpread', value: 0 });
+    send({ type: 'voice:start', triggerId: 1 });
+    const left = new Float32Array(18_000);
+    processor.process(
+      [],
+      [[left, new Float32Array(left.length)]],
+      makeParameters({ loopStart: 0, loopEnd: 0.004, trimEnd: 0.004 }),
+    );
+    // On the grain's flat top, every wrap crossfades within constant audio.
+    const flat = left.subarray(6500, 17_500);
+    expect(Math.min(...flat)).toBeCloseTo(Math.max(...flat), 6);
+  });
+
+  it('waits for spawned grains to finish fading before ending a one-shot note', async () => {
+    const source = new Float32Array(48_000).fill(0.5);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: false });
+    send({ type: 'voice:setGrainCount', value: 1 });
+    processor.port.postMessage.mockClear();
+    send({ type: 'voice:start', triggerId: 7 });
+
+    const endedIds = () =>
+      processor.port.postMessage.mock.calls
+        .map((call) => call[0] as { type: string; triggerId?: number })
+        .filter((msg) => msg.type === 'voice:ended')
+        .map((msg) => msg.triggerId);
+
+    // Short 10 ms one-shot: playhead reaches trimEnd while the 100 ms spawned grain is still active.
+    const params = makeParameters({ trimStart: 0, trimEnd: 0.01 });
+    processor.process([], [[new Float32Array(1000), new Float32Array(1000)]], params);
+    expect(processor.voice.grains.current.active).toBe(false);
+    expect(processor.voice.grains.spawnedCount).toBe(1);
+    expect(endedIds()).toEqual([]);
+
+    // Once the spawned grain finishes its 100 ms window, the voice ends cleanly.
+    processor.process([], [[new Float32Array(5000), new Float32Array(5000)]], params);
+    expect(endedIds()).toEqual([7]);
+  });
+
+  it('fades reverse spawned grains out at trimStart instead of reading before trim', async () => {
+    // Loud audio before trimStart (0.5 s), silence inside [0.5 s, 0.52 s].
+    const source = new Float32Array(48_000);
+    source.fill(1, 0, 24_000);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:setLoopEnabled', value: false });
+    send({ type: 'voice:setPlaybackDirection', playbackDirection: 'reverse' });
+    send({ type: 'voice:setGrainCount', value: 2 });
+    send({ type: 'voice:start', triggerId: 1 });
+
+    const left = new Float32Array(6000);
+    const right = new Float32Array(6000);
+    processor.process(
+      [],
+      [[left, right]],
+      makeParameters({ trimStart: 0.5, trimEnd: 0.52, loopDurationDriftAmount: 0 }),
+    );
+
+    // After the 20 ms trim (960 frames) + the playhead's short edge fade (<= 240 frames),
+    // spawned grains continue backward past trimStart for ~75 ms and must remain muted.
+    let tailPeak = 0;
+    for (let i = 1500; i < left.length; i++) {
+      tailPeak = Math.max(tailPeak, Math.abs(left[i]), Math.abs(right[i]));
+    }
+    expect(tailPeak).toBe(0);
   });
 });
 
@@ -104,14 +424,14 @@ describe('loop jump crossfade', () => {
     // Same length (0.125 s), moved start: wraps when originalSpeedPosition reaches 6000.
     const moved = makeParameters({ playbackRate: 2, loopStart: 0.25, loopEnd: 0.375 });
     processor.process([], [[new Float32Array(5901)]], moved);
-    expect(processor.voice.grains.count).toBe(1);
+    expect(processor.voice.grains.outgoingCount).toBe(1);
 
     // 20 ms at 48 kHz = 960 output frames (1920 source samples at rate 2): still active halfway.
     processor.process([], [[new Float32Array(480)]], moved);
-    expect(processor.voice.grains.count).toBe(1);
+    expect(processor.voice.grains.outgoingCount).toBe(1);
 
     processor.process([], [[new Float32Array(480)]], moved);
-    expect(processor.voice.grains.count).toBe(0);
+    expect(processor.voice.grains.outgoingCount).toBe(0);
   });
 });
 

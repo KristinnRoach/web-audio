@@ -2,17 +2,17 @@
 const UNCLEAR_PITCH_PERIOD_MS = 10;
 
 /**
- * Keeps the playhead near the original-speed position by jumping whole pitch periods.
- * A jump of whole periods continues the same waveform, so the pitch follows the playback rate exactly,
- * and jumps recur at a rate tied to the pitch.
- * Periods come from detectPitchPeriods.
+ * Keeps the playhead near the transport (the original-speed position) by jumping whole
+ * pitch periods. A jump of whole periods continues the same waveform, so the pitch follows
+ * the playback rate exactly, and jumps recur at a rate tied to the pitch.
+ * Periods come from detectPitchPeriods. Positions are absolute source samples; the voice
+ * owns the transport and the playhead.
  */
 export class PeriodLockStretcher {
   #enabled = false;
   #periods = null;
   #hopSamples = 1;
   #unclearPitchPeriod;
-  #originalSpeedPosition = 0;
   #fadeOutPosition = null;
   #fadeIndex = 0;
   #fadeLength = 0;
@@ -42,17 +42,13 @@ export class PeriodLockStretcher {
     return t * t * (3 - 2 * t);
   }
 
-  get originalSpeedPosition() {
-    return this.#originalSpeedPosition;
-  }
-
-  setEnabled(enabled, playheadPosition) {
+  setEnabled(enabled) {
     this.#enabled = enabled;
-    this.reset(playheadPosition);
+    this.reset();
   }
 
-  reset(position = 0) {
-    this.#originalSpeedPosition = position;
+  /** Drops the fade head, after the playhead has been moved. */
+  reset() {
     this.#fadeOutPosition = null;
   }
 
@@ -62,9 +58,10 @@ export class PeriodLockStretcher {
 
   /**
    * Decides before the current output sample is rendered whether the head jumps after it.
+   * @param {number} transportPosition The original-speed position the playhead follows.
    * @returns {number | null} Where the head lands, to pass to `advance`, or null for no jump.
    */
-  prepareJump(active, playheadPosition, playbackRate, startSamples, endSamples) {
+  prepareJump(active, playheadPosition, transportPosition, playbackRate, startSamples, endSamples) {
     if (this.#fadeOutPosition !== null) {
       if (
         !active ||
@@ -82,8 +79,8 @@ export class PeriodLockStretcher {
     }
     if (!active) return null;
 
-    const period = this.#periodAt(this.#originalSpeedPosition);
-    const drift = playheadPosition - this.#originalSpeedPosition;
+    const period = this.#periodAt(transportPosition);
+    const drift = playheadPosition - transportPosition;
     if (Math.abs(drift) <= period) return null;
 
     // The head lands where it would be next sample, less whole periods, so the phase carries over.
@@ -111,25 +108,13 @@ export class PeriodLockStretcher {
     return jumpTarget;
   }
 
-  /**
-   * Advances the original-speed position by one sample, or syncs it to the playhead when inactive.
-   * Returns the next playhead position.
-   */
-  advance(active, playheadPosition, playbackRate, jumpTarget) {
+  /** While stretching: advances the fade head by one sample and returns the next playhead position. */
+  advance(playheadPosition, playbackRate, jumpTarget) {
     const nextPosition = jumpTarget ?? playheadPosition + playbackRate;
-
-    if (!active) {
-      this.reset(nextPosition);
-      return nextPosition;
-    }
-
     if (this.#fadeOutPosition !== null) {
       this.#fadeOutPosition += playbackRate;
       if (++this.#fadeIndex >= this.#fadeLength) this.#fadeOutPosition = null;
     }
-
-    const direction = playbackRate < 0 ? -1 : 1;
-    this.#originalSpeedPosition += direction;
     return nextPosition;
   }
 

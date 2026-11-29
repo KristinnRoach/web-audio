@@ -3,6 +3,7 @@
 // mapping a normalized-or-natural knob value onto the player. Lets any
 // frontend render controls without hardcoding per-param knowledge.
 import { maxSafeHz } from '@/nodes/params/audioparam-utils';
+import { SPAWNED_GRAIN_MAX_OFFSET_SECONDS } from '@/worklets/processors/play/spawned-grain-shape';
 
 import type { SamplePlayer } from './SamplePlayer';
 
@@ -372,6 +373,68 @@ export const samplerParams = defineSamplerParams({
     step: 1,
     format: (v) => `${v.toFixed(0)} cents`,
     apply: (p, v) => p.fineTune(v),
+  },
+  grainCount: {
+    label: 'Grains',
+    min: 0,
+    max: 8,
+    defaultValue: 0,
+    step: 1,
+    format: (v) => `${Math.round(v)}`,
+    apply: (p, v) => p.setGrainCount(v),
+  },
+  grainSize: {
+    label: 'Grain Size',
+    min: 0.01,
+    max: 0.5,
+    defaultValue: 0.1,
+    curve: 2,
+    format: (v) => `${Math.round(v * 1000)}ms`,
+    apply: (p, v) => p.setGrainSize(v),
+  },
+  grainOffset: {
+    label: 'Grain Offset',
+    min: 0,
+    max: 1,
+    defaultValue: 0.1,
+    curve: 2,
+    format: (v) => `±${Math.round(v * SPAWNED_GRAIN_MAX_OFFSET_SECONDS * 1000)}ms`,
+    apply: (p, v) => p.setGrainOffset(v),
+  },
+  grainLoop: {
+    label: 'Grain Loop',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 1,
+    format: (v) => (v >= 0.5 ? 'On' : 'Off'),
+    apply: (p, v) => p.setGrainLoop(v >= 0.5),
+  },
+  grainPitch: {
+    label: 'Grain Pitch',
+    min: -24,
+    max: 24,
+    defaultValue: 0,
+    step: 1,
+    allowedValues: [-24, -19, -12, -7, 0, 7, 12, 19, 24],
+    format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)} st`,
+    apply: (p, v) => p.setGrainPitch(v),
+  },
+  grainDetune: {
+    label: 'Grain Detune',
+    min: 0,
+    max: 50,
+    defaultValue: 12,
+    format: (v) => `±${v.toFixed(0)} cents`,
+    apply: (p, v) => p.setGrainDetune(v),
+  },
+  grainSpread: {
+    label: 'Grain Spread',
+    min: 0,
+    max: 1,
+    defaultValue: 0.7,
+    format: percent,
+    apply: (p, v) => p.setGrainSpread(v),
   },
 });
 

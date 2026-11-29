@@ -191,6 +191,34 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
       case 'voice:setInterpolation':
         voice.interpolation = value;
         break;
+
+      case 'voice:setGrainCount':
+        voice.setGrainCount(value);
+        break;
+
+      case 'voice:setGrainSize':
+        voice.setGrainSize(value);
+        break;
+
+      case 'voice:setGrainOffset':
+        voice.setGrainOffset(value);
+        break;
+
+      case 'voice:setGrainLoop':
+        voice.setGrainLoop(value);
+        break;
+
+      case 'voice:setGrainPitch':
+        voice.setGrainPitch(value);
+        break;
+
+      case 'voice:setGrainDetune':
+        voice.setGrainDetune(value);
+        break;
+
+      case 'voice:setGrainSpread':
+        voice.setGrainSpread(value);
+        break;
     }
   }
 

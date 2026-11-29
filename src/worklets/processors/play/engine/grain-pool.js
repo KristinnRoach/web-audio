@@ -1,12 +1,34 @@
-// Grains are reads of the source. The current grain is the playhead. At an edge
-// (wrap, turn, trim end) it hands off: an outgoing grain reads on from where the
-// playhead was, in the direction it was going, and fades out, while the playhead
-// relocates, or stops at the note's last edge. Outgoing grains nest: a newer one
-// fades from what was audible when it started, older ones included, so overlapping
-// edges stay continuous. Fade length and progress are in source samples, so a fade
-// covers the same stretch of audio at any playback rate.
+// Grains are reads of the source. The current grain is the playhead; every other grain
+// is one record in one ordered list (oldest first), of one of two kinds:
+//
+// - An outgoing grain is how the playhead hands off at an edge (wrap, turn, trim end): it
+//   reads on from where the playhead was, in the direction it was going, and fades out,
+//   while the playhead relocates, or stops at the note's last edge. Outgoing grains nest:
+//   a newer one fades from what was audible when it started, older ones included, so
+//   overlapping edges stay continuous (unity gain). Fade length and progress are in source
+//   samples, so a fade covers the same stretch of audio at any playback rate.
+// - A spawned grain is a finite windowed read (Hann fade-in, sustain, Hann fade-out) with
+//   its own rate ratio and stereo pan, summed on top of the playhead. Its window runs in
+//   output frames. A looping spawned grain (grain loop on) reads as a phase in its own
+//   copy of the loop window latched when it spawned, and wraps or turns inside it per
+//   the loop mode, with a short fade at each edge through its own tail read.
 
 export const MAX_OUTGOING_GRAINS = 4; // reasonable: 2-16
+export const MAX_SPAWNED_GRAINS = 8;
+
+/** Grain kind: hands off at an edge; nested crossfade over source samples. */
+export const OUTGOING_GRAIN = 0;
+/** Grain kind: layered on top; Hann window over output frames. */
+export const SPAWNED_GRAIN = 1;
+
+// Symmetric Hann-tapered window: raised-cosine fade-in and fade-out, flat top in between.
+function windowGain(age, length, fadeLength) {
+  if (fadeLength <= 0) return 1;
+  if (age < fadeLength) return 0.5 - 0.5 * Math.cos((Math.PI * age) / fadeLength);
+  const remaining = length - age;
+  if (remaining < fadeLength) return 0.5 - 0.5 * Math.cos((Math.PI * remaining) / fadeLength);
+  return 1;
+}
 
 export class GrainPool {
   /**
@@ -15,32 +37,71 @@ export class GrainPool {
    */
   current = { position: 0, active: true };
   // Oldest first. Preallocated and reused: this runs on the audio thread.
-  #outgoing = Array.from({ length: MAX_OUTGOING_GRAINS }, () => ({
+  #grains = Array.from({ length: MAX_OUTGOING_GRAINS + MAX_SPAWNED_GRAINS }, () => ({
+    kind: OUTGOING_GRAIN,
     position: 0,
+    /** Where the grain started reading. */
+    start: 0,
     direction: 1,
-    tailEnd: Infinity,
-    mix: 0,
+    rateRatio: 1,
+    pan: 0,
+    /** Source range the grain can be heard in; it fades to silence at either edge. */
+    audibleStart: -Infinity,
+    audibleEnd: Infinity,
+    /** Length and progress: source samples for outgoing grains, output frames for spawned. */
     length: 0,
     progress: 0,
+    /** Spawned grains: Hann fade-in and fade-out length. */
+    fadeLength: 0,
+    /** Outgoing grains: the weight of what plays inside it (0 when it starts, rising to 1). */
+    mix: 0,
+    /** Spawned grains: the window gain. */
+    gain: 0,
+    /** Looping spawned grains: reads as `loopStart + phase` inside its loop window. */
+    loops: false,
+    loopStart: 0,
+    loopLength: 0,
+    /** The direction it wraps in; travelling against it turns at the next edge. */
+    loopDirection: 1,
+    loopPingPong: false,
+    phase: 0,
+    /** Edge fade length in source samples; 0 for bare wraps. */
+    edgeFadeLength: 0,
+    /** The tail read fading out after an edge; `tailLength` 0 when there is none. */
+    tailPosition: 0,
+    tailDirection: 1,
+    tailLength: 0,
+    tailProgress: 0,
+    /** The grain's own weight while its tail fades (0 at the edge, rising to 1). */
+    tailMix: 1,
   }));
-  #count = 0;
+  #size = 0;
+  #outgoingCount = 0;
+  #spawnedCount = 0;
+
+  /** Number of grains, both kinds. */
+  get size() {
+    return this.#size;
+  }
 
   /** Number of outgoing grains still fading. */
-  get count() {
-    return this.#count;
+  get outgoingCount() {
+    return this.#outgoingCount;
   }
 
-  /** Nothing left to hear: the playhead has stopped and every outgoing grain has faded. */
+  /** Number of spawned grains still sounding. */
+  get spawnedCount() {
+    return this.#spawnedCount;
+  }
+
+  /** Nothing left to hear: the playhead has stopped and every grain has finished. */
   get isSilent() {
-    return !this.current.active && this.#count === 0;
+    return !this.current.active && this.#size === 0;
   }
 
-  /**
-   * Outgoing grain `i`, oldest first: its read `position`, its `tailEnd`,
-   * and its `mix`, the weight of what plays inside it (0 when it starts, rising to 1).
-   */
-  outgoing(i) {
-    return this.#outgoing[i];
+  /** Grain `i`, oldest first. */
+  grain(i) {
+    return this.#grains[i];
   }
 
   /**
@@ -49,48 +110,159 @@ export class GrainPool {
    * @param {1 | -1} direction The playhead's direction before the edge (differs
    *   from its next direction only for a turn).
    * @param {number} length Fade length in source samples.
-   * @param {number} tailEnd Where that position's loop runs into silence, or Infinity.
+   * @param {number} audibleEnd Where that position's loop runs into silence, or Infinity.
    *   Trim can move during the fade; the grain keeps reading what was audible.
    */
-  fadeOut(direction, length, tailEnd = Infinity) {
+  fadeOut(direction, length, audibleEnd = Infinity) {
     if (length < 1) return;
     // ponytail: drops the oldest grain at the cap, a small step if it was still fading
-    if (this.#count === MAX_OUTGOING_GRAINS) this.#remove(0);
-    const grain = this.#outgoing[this.#count++];
-    grain.position = this.current.position;
-    grain.direction = direction;
-    grain.tailEnd = tailEnd;
+    if (this.#outgoingCount === MAX_OUTGOING_GRAINS) this.#remove(this.#oldest(OUTGOING_GRAIN));
+    const grain = this.#add(OUTGOING_GRAIN, this.current.position, direction, length);
+    grain.audibleEnd = audibleEnd;
     grain.mix = 0;
-    grain.length = length;
-    grain.progress = 0;
   }
 
-  /** Stops the playhead at the note's last edge; outgoing grains fade on. */
+  /**
+   * Starts a spawned grain (Hann fade-in, sustain, Hann fade-out).
+   * @param {number} position Starting source position in samples.
+   * @param {1 | -1} direction Direction of travel.
+   * @param {number} rateRatio Speed multiplier relative to the voice's rate.
+   * @param {number} pan Pan offset in [-1, 1], added to the voice's pan.
+   * @param {number} length Total duration in output frames.
+   * @param {number} fadeLength Fade-in / fade-out length in output frames.
+   * @param {number} [audibleStart=-Infinity] Below this the grain is silent.
+   * @param {number} [audibleEnd=Infinity] From this on the grain is silent.
+   * @param {{ start: number, length: number, direction: 1 | -1, pingPong: boolean,
+   *   edgeFadeLength: number } | null} [loop=null] The loop window to wrap or turn in, read
+   *   once: `direction` is the one it wraps in, `edgeFadeLength` in source samples.
+   */
+  spawn(
+    position,
+    direction,
+    rateRatio,
+    pan,
+    length,
+    fadeLength,
+    audibleStart = -Infinity,
+    audibleEnd = Infinity,
+    loop = null,
+  ) {
+    if (length < 1 || this.#spawnedCount >= MAX_SPAWNED_GRAINS) return false;
+    const grain = this.#add(SPAWNED_GRAIN, position, direction, length);
+    grain.rateRatio = rateRatio;
+    grain.pan = pan;
+    grain.audibleStart = audibleStart;
+    grain.audibleEnd = audibleEnd;
+    grain.fadeLength = Math.min(Math.max(0, fadeLength), length / 2);
+    grain.gain = grain.fadeLength > 0 ? 0 : 1;
+    grain.loops = loop !== null && loop.length > 0;
+    if (grain.loops) {
+      grain.loopStart = loop.start;
+      grain.loopLength = loop.length;
+      grain.loopDirection = loop.direction;
+      grain.loopPingPong = loop.pingPong;
+      grain.edgeFadeLength = loop.edgeFadeLength;
+      grain.phase = position - loop.start;
+    }
+    return true;
+  }
+
+  /** Stops the playhead at the note's last edge; remaining grains finish fading. */
   endCurrent() {
     this.current.active = false;
   }
 
-  /** Moves every outgoing grain on by the playhead's speed, each in its own direction. */
+  /** Advances every grain by one output frame at the voice's `speed`. */
   advance(speed) {
-    for (let i = this.#count - 1; i >= 0; i--) {
-      const grain = this.#outgoing[i];
-      grain.position += grain.direction * speed;
-      grain.progress += speed;
-      if (grain.progress >= grain.length) this.#remove(i);
-      else grain.mix = grain.progress / grain.length;
+    for (let i = this.#size - 1; i >= 0; i--) {
+      const grain = this.#grains[i];
+      if (grain.kind === OUTGOING_GRAIN) {
+        grain.position += grain.direction * speed;
+        grain.progress += speed;
+        if (grain.progress >= grain.length) this.#remove(i);
+        else grain.mix = grain.progress / grain.length;
+      } else {
+        if (grain.loops) this.#advanceLooping(grain, speed * grain.rateRatio);
+        else grain.position += grain.direction * speed * grain.rateRatio;
+        grain.progress += 1;
+        if (grain.progress >= grain.length) this.#remove(i);
+        else grain.gain = windowGain(grain.progress, grain.length, grain.fadeLength);
+      }
     }
   }
 
   reset() {
-    this.#count = 0;
+    this.#size = 0;
+    this.#outgoingCount = 0;
+    this.#spawnedCount = 0;
     this.current.active = true;
+  }
+
+  // One step of a looping spawned grain, by the same edge rule as the playhead's loop passes.
+  #advanceLooping(grain, step) {
+    if (grain.tailLength > 0) {
+      grain.tailPosition += grain.tailDirection * step;
+      grain.tailProgress += step;
+      if (grain.tailProgress >= grain.tailLength) {
+        grain.tailLength = 0;
+        grain.tailMix = 1;
+      } else {
+        grain.tailMix = grain.tailProgress / grain.tailLength;
+      }
+    }
+    const direction = grain.direction;
+    const length = grain.loopLength;
+    grain.phase += direction * step;
+    const overshoot = direction > 0 ? grain.phase - length : -grain.phase;
+    if (direction > 0 ? overshoot >= 0 : overshoot > 0) {
+      // The tail reads on past the edge in the old direction while the grain relocates.
+      if (grain.edgeFadeLength >= 1) {
+        grain.tailPosition = grain.loopStart + grain.phase;
+        grain.tailDirection = direction;
+        grain.tailLength = grain.edgeFadeLength;
+        grain.tailProgress = 0;
+        grain.tailMix = 0;
+      }
+      const into = overshoot < length ? overshoot : 0;
+      const turns = grain.loopPingPong || direction !== grain.loopDirection;
+      if (turns) grain.direction = -direction;
+      grain.phase = direction > 0 !== turns ? into : length - into;
+    }
+    grain.position = grain.loopStart + grain.phase;
+  }
+
+  #add(kind, position, direction, length) {
+    const grain = this.#grains[this.#size++];
+    if (kind === OUTGOING_GRAIN) this.#outgoingCount++;
+    else this.#spawnedCount++;
+    grain.kind = kind;
+    grain.position = position;
+    grain.start = position;
+    grain.direction = direction;
+    grain.rateRatio = 1;
+    grain.pan = 0;
+    grain.audibleStart = -Infinity;
+    grain.audibleEnd = Infinity;
+    grain.length = length;
+    grain.progress = 0;
+    grain.loops = false;
+    grain.tailLength = 0;
+    grain.tailMix = 1;
+    return grain;
+  }
+
+  #oldest(kind) {
+    for (let i = 0; i < this.#size; i++) if (this.#grains[i].kind === kind) return i;
+    return -1;
   }
 
   // Keeps order; the removed object moves past the live grains for reuse.
   #remove(i) {
-    const grain = this.#outgoing[i];
-    for (let j = i; j < this.#count - 1; j++) this.#outgoing[j] = this.#outgoing[j + 1];
-    this.#outgoing[this.#count - 1] = grain;
-    this.#count--;
+    const grain = this.#grains[i];
+    if (grain.kind === OUTGOING_GRAIN) this.#outgoingCount--;
+    else this.#spawnedCount--;
+    for (let j = i; j < this.#size - 1; j++) this.#grains[j] = this.#grains[j + 1];
+    this.#grains[this.#size - 1] = grain;
+    this.#size--;
   }
 }
