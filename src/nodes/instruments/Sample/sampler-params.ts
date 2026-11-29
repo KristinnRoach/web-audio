@@ -382,15 +382,6 @@ export const samplerParams = defineSamplerParams({
     format: (v) => `${Math.round(v * 100)}%`,
     apply: (p, v) => p.setGrainMix(v),
   },
-  maxGrainCount: {
-    label: 'Max Grains',
-    min: 1,
-    max: 8,
-    defaultValue: 8,
-    step: 1,
-    format: (v) => `${Math.round(v)}`,
-    apply: (p, v) => p.setMaxGrainCount(v),
-  },
   grainSize: {
     label: 'Grain Size',
     min: 0.01,

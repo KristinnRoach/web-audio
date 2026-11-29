@@ -147,9 +147,8 @@ describe('spawned grains (grainMix)', () => {
     send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
     send({ type: 'voice:setPanDriftEnabled', value: false });
-    send({ type: 'voice:setMaxGrainCount', value: 2 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
-    // Dense enough that the cap is full: gaps of 5-15 ms against 100 ms grains.
+    // Gaps of 5-15 ms against 100 ms grains: several overlap.
     send({ type: 'voice:setGrainDensity', value: 100 });
     send({ type: 'voice:start', triggerId: 1 });
 
@@ -161,8 +160,7 @@ describe('spawned grains (grainMix)', () => {
       makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 }),
     );
 
-    // Playhead + 2 spawned grains active.
-    expect(processor.voice.grains.spawnedCount).toBe(2);
+    expect(processor.voice.grains.spawnedCount).toBeGreaterThanOrEqual(2);
     // Mono source with centered voice pan becomes stereo from per-grain pan offsets.
     let maxStereoDiff = 0;
     for (let i = 0; i < left.length; i++) {
@@ -179,7 +177,6 @@ describe('spawned grains (grainMix)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
-    send({ type: 'voice:setMaxGrainCount', value: 4 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     for (const message of messages) send(message);
     send({ type: 'voice:start', triggerId: 1 });
@@ -246,7 +243,6 @@ describe('spawned grains (grainMix)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
-    send({ type: 'voice:setMaxGrainCount', value: 3 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:start', triggerId: 1 });
 
@@ -265,7 +261,6 @@ describe('spawned grains (grainMix)', () => {
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
-    send({ type: 'voice:setMaxGrainCount', value: 1 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:setGrainSpread', value: 0 });
     send({ type: 'voice:start', triggerId: 1 });
@@ -290,9 +285,10 @@ describe('spawned grains (grainMix)', () => {
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
-    send({ type: 'voice:setMaxGrainCount', value: 1 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:setGrainSize', value: 0.5 });
+    // One grain: the next waits at least 0.5 s, past the end of this render.
+    send({ type: 'voice:setGrainDensity', value: 1 });
     send({ type: 'voice:setGrainLoop', value: true });
     send({ type: 'voice:setGrainDetune', value: 0 });
     send({ type: 'voice:setGrainSpread', value: 0 });
@@ -314,7 +310,6 @@ describe('spawned grains (grainMix)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: false });
-    send({ type: 'voice:setMaxGrainCount', value: 1 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     processor.port.postMessage.mockClear();
     send({ type: 'voice:start', triggerId: 7 });
@@ -346,7 +341,6 @@ describe('spawned grains (grainMix)', () => {
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: false });
     send({ type: 'voice:setPlaybackDirection', playbackDirection: 'reverse' });
-    send({ type: 'voice:setMaxGrainCount', value: 2 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:start', triggerId: 1 });
 

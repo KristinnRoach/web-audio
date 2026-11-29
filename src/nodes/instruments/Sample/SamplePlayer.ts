@@ -138,7 +138,6 @@ export class SamplePlayer {
   #positionTracking = false;
   #keytrackLoopAmount: number = samplerParams.keytrackLoop.defaultValue;
   #grainMix: number = samplerParams.grainMix.defaultValue;
-  #maxGrainCount: number = samplerParams.maxGrainCount.defaultValue;
   #grainSize: number = samplerParams.grainSize.defaultValue;
   #grainStartRandom: number = samplerParams.grainStartRandom.defaultValue;
   #grainDensity: number = samplerParams.grainDensity.defaultValue;
@@ -246,7 +245,6 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
         this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
-        this.#post({ type: 'voice:setMaxGrainCount', value: this.#maxGrainCount });
         this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
         this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
         this.#post({ type: 'voice:setGrainDensity', value: this.#grainDensity });
@@ -1200,18 +1198,6 @@ export class SamplePlayer {
 
   getGrainMix = () => this.#grainMix;
 
-  /** Most spawned grains sounding at once per voice (1-8). */
-  setMaxGrainCount(count: number): this {
-    const { min, max, defaultValue } = samplerParams.maxGrainCount;
-    this.#maxGrainCount = Number.isFinite(count)
-      ? Math.max(min, Math.min(max, Math.round(count)))
-      : defaultValue;
-    this.#post({ type: 'voice:setMaxGrainCount', value: this.#maxGrainCount });
-    return this;
-  }
-
-  getMaxGrainCount = () => this.#maxGrainCount;
-
   /** Spawned grain length in seconds. */
   setGrainSize(seconds: number): this {
     const { min, max, defaultValue } = samplerParams.grainSize;
@@ -1236,7 +1222,7 @@ export class SamplePlayer {
 
   getGrainStartRandom = () => this.#grainStartRandom;
 
-  /** Spawned grains started per second on average (1-100), at most maxGrainCount at once. */
+  /** Spawned grains started per second on average (1-100), at most 8 at once. */
   setGrainDensity(perSecond: number): this {
     const { min, max, defaultValue } = samplerParams.grainDensity;
     this.#grainDensity = Number.isFinite(perSecond)

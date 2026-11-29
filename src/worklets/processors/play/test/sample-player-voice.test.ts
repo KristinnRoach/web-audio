@@ -176,7 +176,6 @@ it('reports spawned grains while position tracking is on, then one empty report'
   const voice = new SamplePlayerVoice({ sampleRate: SR, random: () => 0.5, postMessage });
   voice.setBuffer([new Float32Array(SR).fill(0.5)]);
   voice.reportPlayheadPosition = true;
-  voice.setMaxGrainCount(2);
   voice.setGrainMix(0.5);
   voice.start(1, 0);
   const parameters = makeParameters();
@@ -221,7 +220,6 @@ it('posts an unthrottled empty voice:grains report before voice:ended on stop an
     const voice = new SamplePlayerVoice({ sampleRate: SR, random: () => 0.5, postMessage });
     voice.setBuffer([new Float32Array(Math.round(SR * 0.25)).fill(0.5)]);
     voice.reportPlayheadPosition = true;
-    voice.setMaxGrainCount(2);
     voice.setGrainMix(0.5);
     voice.start(7, 0);
     const parameters = makeParameters({ loopStart: 0, loopEnd: 0.25 });

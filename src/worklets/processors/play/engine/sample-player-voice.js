@@ -150,7 +150,6 @@ export class SamplePlayerVoice {
   #smoothedPanDrift;
   #stopFadeFrames;
   #constantFlags;
-  #maxGrainCount;
   #grainMix;
   #grainSeconds;
   #grainStartRandom;
@@ -206,7 +205,6 @@ export class SamplePlayerVoice {
     this.enableEdgeFades = true; // Fade a grain out at every edge
     // The playhead, outgoing crossfade grains, and finite spawned grains.
     this.grains = new GrainPool();
-    this.#maxGrainCount = MAX_SPAWNED_GRAINS;
     this.#grainMix = 0;
     this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
     this.#grainStartRandom = SPAWNED_GRAIN_START_RANDOM;
@@ -422,12 +420,6 @@ export class SamplePlayerVoice {
     this.#passes.moveTo(this.grains.current.position);
   }
 
-  /** Most spawned grains sounding at once per voice (1 to MAX_SPAWNED_GRAINS). */
-  setMaxGrainCount(count) {
-    const next = Math.max(1, Math.min(MAX_SPAWNED_GRAINS, Math.round(count)));
-    this.#maxGrainCount = Number.isFinite(next) ? next : MAX_SPAWNED_GRAINS;
-  }
-
   /** Playhead / spawned grain balance in [0, 1]: 0 = playhead only (no spawning), 1 = grains only. */
   setGrainMix(mix) {
     this.#grainMix = Number.isFinite(mix) ? Math.max(0, Math.min(1, mix)) : 0;
@@ -440,7 +432,7 @@ export class SamplePlayerVoice {
   }
 
   #grainMixTarget() {
-    const overlap = Math.min(this.#maxGrainCount, this.#grainDensity * this.#grainSeconds);
+    const overlap = Math.min(MAX_SPAWNED_GRAINS, this.#grainDensity * this.#grainSeconds);
     return Math.sin(this.#grainMix * Math.PI * 0.5) / Math.sqrt(Math.max(1, overlap));
   }
 
@@ -456,7 +448,8 @@ export class SamplePlayerVoice {
       : SPAWNED_GRAIN_START_RANDOM;
   }
 
-  /** Spawned grains started per second, on average. Capped by maxGrainCount overlapping. */
+  /** Spawned grains started per second, on average. At most MAX_SPAWNED_GRAINS overlap,
+  // so the actual rate tops out at MAX_SPAWNED_GRAINS / grainSize. */
   setGrainDensity(perSecond) {
     this.#grainDensity =
       Number.isFinite(perSecond) && perSecond > 0 ? perSecond : SPAWNED_GRAIN_DENSITY;
@@ -624,11 +617,11 @@ export class SamplePlayerVoice {
   }
 
   // Grain spawner: starts grainDensity grains per second on average, with a random gap
-  // so they don't pulse in unison, keeping at most maxGrainCount sounding alongside the
+  // so they don't pulse in unison, keeping at most MAX_SPAWNED_GRAINS sounding alongside the
   // playhead. Each grain gets a random start, detune and pan.
   #maybeSpawnGrain(direction, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
-    if (this.grains.spawnedCount >= this.#maxGrainCount || this.#spawnCountdown > 0) return;
+    if (this.grains.spawnedCount >= MAX_SPAWNED_GRAINS || this.#spawnCountdown > 0) return;
 
     const length = Math.max(1, Math.round(this.#grainSeconds * this.sampleRate));
     const fadeLength = length * this.#grainShape * 0.5;
