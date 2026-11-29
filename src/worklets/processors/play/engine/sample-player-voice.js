@@ -11,7 +11,6 @@ import {
   OUTGOING_GRAIN,
   SPAWNED_GRAIN,
 } from './grain-pool.js';
-import { SPAWNED_GRAIN_MAX_START_RANDOM_RANGE_SECONDS } from '../spawned-grain-shape.ts';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
 import { LoopWindow } from './loop-window.js';
 import { getKeytrackedValue } from './keytrack.js';
@@ -51,10 +50,10 @@ const START_FADE_FRAMES = 16;
 // Pan drift glide, so a new roll doesn't step the channel gains and click. Tune by ear.
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Finite spawned grains (grainMix > 0): defaults for size, start random, density and shape.
-// Start random scales the max start random range in spawned-grain-shape.ts (shared with
-// the main thread). Shape 0 is a box, 1 a full Hann window; each fade lasts shape / 2.
+// Start random 1 shifts a grain's start up to ± half the region (loop window or trim range).
+// Shape 0 is a box, 1 a full Hann window; each fade lasts shape / 2.
 const SPAWNED_GRAIN_SECONDS = 0.1;
-const SPAWNED_GRAIN_START_RANDOM = 0.1; // ±50 ms
+const SPAWNED_GRAIN_START_RANDOM = 0.1; // ±5% of the region
 const SPAWNED_GRAIN_DENSITY = 20; // grains per second
 const SPAWNED_GRAIN_SHAPE = 0.5; // 25% fade in, 25% fade out
 // Spawned grain pitch (semitones), detune (± cents) and spread (± pan) defaults and limits.
@@ -441,7 +440,7 @@ export class SamplePlayerVoice {
     this.#grainSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : SPAWNED_GRAIN_SECONDS;
   }
 
-  /** Spawned grain start random in [0, 1], scaling the max start random range. */
+  /** Spawned grain start random in [0, 1]: 1 = up to ± half the region from the playhead. */
   setGrainStartRandom(amount) {
     this.#grainStartRandom = Number.isFinite(amount)
       ? Math.max(0, Math.min(1, amount))
@@ -626,13 +625,15 @@ export class SamplePlayerVoice {
     const length = Math.max(1, Math.round(this.#grainSeconds * this.sampleRate));
     const fadeLength = length * this.#grainShape * 0.5;
     const regionLength = Math.max(0, regionEnd - regionStart);
-    const startRandomRange = Math.min(
-      this.#grainStartRandom * SPAWNED_GRAIN_MAX_START_RANDOM_RANGE_SECONDS * this.sampleRate,
-      regionLength * 0.5,
-    );
+    const startRandomRange = this.#grainStartRandom * regionLength * 0.5;
     const offset = (this.#random() * 2 - 1) * startRandomRange;
-    const maxPos = Math.max(regionStart, regionEnd - 1);
-    const position = Math.min(Math.max(this.grains.current.position + offset, regionStart), maxPos);
+    // Wrap starts past a region edge back inside, so they spread evenly instead of
+    // piling up at the edges.
+    const fromStart = this.grains.current.position + offset - regionStart;
+    const position =
+      regionLength > 0
+        ? regionStart + (((fromStart % regionLength) + regionLength) % regionLength)
+        : regionStart;
     const detuneCents =
       this.#grainPitchSemitones * 100 + (this.#random() * 2 - 1) * this.#grainDetuneCents;
     const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);

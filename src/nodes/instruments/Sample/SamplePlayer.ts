@@ -1210,7 +1210,10 @@ export class SamplePlayer {
 
   getGrainSize = () => this.#grainSize;
 
-  /** Random shift of each spawned grain's start in [0, 1]: 1 = within ±500 ms of the playhead. */
+  /**
+   * Random shift of each spawned grain's start in [0, 1]: 1 = up to ± half the region from
+   * the playhead (the loop window while looping, otherwise the trim range), wrapping inside it.
+   */
   setGrainStartRandom(amount: number): this {
     const { defaultValue } = samplerParams.grainStartRandom;
     this.#grainStartRandom = Number.isFinite(amount)
