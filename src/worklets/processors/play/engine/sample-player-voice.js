@@ -29,6 +29,8 @@ import { LoopGlide } from './loop-glide.js';
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
 const LOOP_CROSSFADE_SAMPLES = 256; // reasonable: 32 - 1024
+// Looping spawned-grain wrap/turn crossfade in output seconds, capped to a quarter of the loop.
+const GRAIN_LOOP_CROSSFADE_SECONDS = 0.012; // reasonable: 0.005 - 0.025
 // Crossfade at the edge where a loop moves to a new start, in output seconds, so it
 // sounds the same at every note. Longer than a plain wrap to smooth scanning between
 // different waveforms. Short loops can exceed MAX_OUTGOING_GRAINS while moving, dropping
@@ -618,7 +620,7 @@ export class SamplePlayerVoice {
   // Grain spawner: starts grainDensity grains per second on average, with a random gap
   // so they don't pulse in unison, keeping at most MAX_SPAWNED_GRAINS sounding alongside the
   // playhead. Each grain gets a random start, detune and pan.
-  #maybeSpawnGrain(direction, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
+  #maybeSpawnGrain(direction, speed, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
     if (this.grains.spawnedCount >= MAX_SPAWNED_GRAINS || this.#spawnCountdown > 0) return;
 
@@ -638,6 +640,15 @@ export class SamplePlayerVoice {
       this.#grainPitchSemitones * 100 + (this.#random() * 2 - 1) * this.#grainDetuneCents;
     const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);
     const pan = (this.#random() * 2 - 1) * this.#grainSpread;
+
+    if (loop) {
+      loop.edgeFadeLength = this.enableEdgeFades
+        ? Math.min(
+            GRAIN_LOOP_CROSSFADE_SECONDS * this.sampleRate * Math.max(1, speed * rateRatio),
+            loop.length / 4,
+          )
+        : 0;
+    }
 
     this.grains.spawn(
       position,
@@ -1331,15 +1342,13 @@ export class SamplePlayerVoice {
           loop.length = latched.length;
           loop.direction = latched.direction < 0 ? -approachDirection : approachDirection;
           loop.pingPong = this.loopPingPong;
-          loop.edgeFadeLength = this.enableEdgeFades
-            ? this.#crossfadeLength(latched.length, false, 0)
-            : 0;
         }
         // Silent past the trim edge it travels toward. A looping grain can turn, so it
         // follows the playhead's rule instead: its edge fades read past the loop edge,
         // and it is silent only in a loop's silent tail.
         this.#maybeSpawnGrain(
           direction,
+          Math.abs(playbackStep),
           regionStart,
           regionEnd,
           loop || direction > 0 ? -Infinity : trimRange.startSamples,

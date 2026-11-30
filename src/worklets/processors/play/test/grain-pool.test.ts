@@ -103,8 +103,11 @@ describe('looping spawned grains', () => {
     for (let i = 0; i < 6; i++) pool.advance(1);
     expect(spawned(pool, 0)).toMatchObject({ position: 100, phase: 0, tailPosition: 116 });
     expect(spawned(pool, 0).tailMix).toBe(0);
-    pool.advance(2);
-    expect(spawned(pool, 0)).toMatchObject({ position: 102, tailPosition: 118, tailMix: 0.5 });
+    pool.advance(1);
+    expect(spawned(pool, 0).tailMix).toBeCloseTo(0.5 - 0.5 * Math.cos(Math.PI / 4), 6);
+    pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ position: 102, tailPosition: 118 });
+    expect(spawned(pool, 0).tailMix).toBeCloseTo(0.5, 6);
     pool.advance(2);
     expect(spawned(pool, 0)).toMatchObject({ position: 104, tailLength: 0, tailMix: 1 });
   });
