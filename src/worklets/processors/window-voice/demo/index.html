@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Window voice demo</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 560px;
+        margin: 2rem auto;
+        padding: 0 16px;
+      }
+      label,
+      button,
+      input {
+        display: block;
+        margin: 0.75rem 0;
+      }
+      input[type='range'] {
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Window voice</h1>
+    <input type="file" id="file" accept="audio/*" />
+    <button id="toggle" disabled>Play</button>
+    <label for="length">Loop length: <output id="readout"></output></label>
+    <input type="range" id="length" min="0" max="1000" value="1000" />
+    <label for="position">Loop start: <output id="position-readout"></output></label>
+    <input type="range" id="position" min="0" max="10000" value="0" />
+    <button id="move" disabled>Move loop</button>
+    <label for="move-rate">Move rate: <output id="move-rate-readout"></output></label>
+    <input type="range" id="move-rate" min="-2" max="2" step="0.01" value="1" />
+
+    <script type="module">
+      const C4_HZ = 261.63;
+      const MAX_SECONDS = 0.2;
+      const MOVE_RANGE_SECONDS = 0.5;
+      const SPEED = 1; // the voice's time position speed (WindowVoice default)
+
+      const ctx = new AudioContext();
+      await ctx.audioWorklet.addModule('../window-voice-processor.js');
+      const node = new AudioWorkletNode(ctx, 'window-voice-processor', {
+        numberOfInputs: 0,
+        outputChannelCount: [2],
+      });
+      node.connect(ctx.destination);
+
+      const fileInput = document.getElementById('file');
+      const toggle = document.getElementById('toggle');
+      const slider = document.getElementById('length');
+      const readout = document.getElementById('readout');
+      const position = document.getElementById('position');
+      const positionReadout = document.getElementById('position-readout');
+      const move = document.getElementById('move');
+      const moveRate = document.getElementById('move-rate');
+      const moveRateReadout = document.getElementById('move-rate-readout');
+      let sourceLength = 0;
+      let moving = false;
+      let sourceRate = ctx.sampleRate;
+      let playing = false;
+
+      // Log scale from quantized C4 (slider 0) to MAX_SECONDS (slider max).
+      function loopLength() {
+        const c4 = sourceRate / C4_HZ;
+        const max = sourceRate * MAX_SECONDS;
+        const t = slider.value / slider.max;
+        return t === 0 ? c4 : c4 * (max / c4) ** t;
+      }
+
+      function sendLength() {
+        const length = loopLength();
+        const ms = (length / sourceRate) * 1000;
+        readout.textContent = `${ms.toFixed(2)} ms (${(sourceRate / length).toFixed(2)} Hz)${
+          slider.value === '0' ? ' = C4' : ''
+        }`;
+        node.port.postMessage({ type: 'setLoopLength', length });
+      }
+
+      // Near the end of the source the voice clamps the start so the loop fits.
+      function sendStart() {
+        const start = (position.value / position.max) * sourceLength;
+        positionReadout.textContent = `${(start / sourceRate).toFixed(3)} s`;
+        node.port.postMessage({ type: 'setLoopStart', start });
+      }
+
+      function sendMoveRate() {
+        const factor = Number(moveRate.value);
+        moveRateReadout.textContent = `${factor.toFixed(2)}x playback rate`;
+        node.port.postMessage({ type: 'setLoopMoveRate', rate: moving ? factor * SPEED : 0 });
+        move.textContent = moving ? 'Stop moving' : 'Move loop';
+      }
+
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files[0];
+        if (!file) return;
+        const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+        sourceRate = buffer.sampleRate;
+        sourceLength = buffer.length;
+        const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) =>
+          buffer.getChannelData(i).slice(),
+        );
+        node.port.postMessage(
+          { type: 'setSource', channels },
+          channels.map((c) => c.buffer),
+        );
+        node.port.postMessage({ type: 'setLoopMoveRange', range: MOVE_RANGE_SECONDS * sourceRate });
+        sendLength();
+        sendStart();
+        playing = false;
+        toggle.textContent = 'Play';
+        toggle.disabled = false;
+        move.disabled = false;
+      });
+
+      toggle.addEventListener('click', async () => {
+        await ctx.resume();
+        playing = !playing;
+        node.port.postMessage({ type: playing ? 'play' : 'stop' });
+        toggle.textContent = playing ? 'Stop' : 'Play';
+      });
+
+      move.addEventListener('click', () => {
+        moving = !moving;
+        sendMoveRate();
+      });
+
+      slider.addEventListener('input', sendLength);
+      position.addEventListener('input', sendStart);
+      moveRate.addEventListener('input', sendMoveRate);
+      sendLength();
+      sendStart();
+      sendMoveRate();
+    </script>
+  </body>
+</html>
