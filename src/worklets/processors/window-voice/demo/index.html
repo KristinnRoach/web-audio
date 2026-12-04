@@ -24,7 +24,18 @@
   </head>
   <body>
     <h1>Window voice</h1>
+    <p>Keyboard picks the note (major keymap, C4 plays at 1x): <output id="note"></output></p>
     <input type="file" id="file" accept="audio/*" />
+    <label for="speed">Speed: <output id="speed-readout"></output></label>
+    <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
+    <button id="read-rate">Read rate: note</button>
+    <label for="read-mul">Read rate multiplier: <output id="read-mul-readout"></output></label>
+    <input type="range" id="read-mul" min="-2" max="2" step="0.01" value="1" />
+    <button id="window-rule">Window rule: loop (shrink for short loops)</button>
+    <label for="window">Window length (longest): <output id="window-readout"></output></label>
+    <input type="range" id="window" min="0" max="1000" value="659" />
+    <label for="fade">Fade ratio: <output id="fade-readout"></output></label>
+    <input type="range" id="fade" min="0.01" max="0.5" step="0.01" value="0.33" />
     <button id="toggle" disabled>Play</button>
     <label for="length">Loop length: <output id="readout"></output></label>
     <input type="range" id="length" min="0" max="1000" value="1000" />
@@ -35,10 +46,17 @@
     <input type="range" id="move-rate" min="-2" max="2" step="0.01" value="1" />
 
     <script type="module">
+      import { keymaps, DEFAULT_KEYMAP_KEY } from '/src/io/mapping/keymap.ts';
+      import {
+        midiToFrequency,
+        midiToPlaybackRate,
+      } from '/src/utils/music-theory/utils/core-utils.ts';
+
       const C4_HZ = 261.63;
       const MAX_SECONDS = 0.2;
       const MOVE_RANGE_SECONDS = 0.5;
-      const SPEED = 1; // the voice's time position speed (WindowVoice default)
+      const keymap = keymaps[DEFAULT_KEYMAP_KEY];
+      let rate = 1; // playback rate from the played note
 
       const ctx = new AudioContext();
       await ctx.audioWorklet.addModule('../window-voice-processor.js');
@@ -89,7 +107,7 @@
       function sendMoveRate() {
         const factor = Number(moveRate.value);
         moveRateReadout.textContent = `${factor.toFixed(2)}x playback rate`;
-        node.port.postMessage({ type: 'setLoopMoveRate', rate: moving ? factor * SPEED : 0 });
+        node.port.postMessage({ type: 'setLoopMoveRate', rate: moving ? factor * speed() : 0 });
         move.textContent = moving ? 'Stop moving' : 'Move loop';
       }
 
@@ -127,12 +145,85 @@
         sendMoveRate();
       });
 
+      const noteReadout = document.getElementById('note');
+      // Speed = note rate x speed slider. Read rate = (note rate or 1x) x multiplier.
+      const speedSlider = document.getElementById('speed');
+      const speedReadout = document.getElementById('speed-readout');
+      const readRate = document.getElementById('read-rate');
+      const readMul = document.getElementById('read-mul');
+      const readMulReadout = document.getElementById('read-mul-readout');
+      let readAtNote = true;
+      const speed = () => rate * Number(speedSlider.value);
+      function sendRate() {
+        const pitch = (readAtNote ? rate : 1) * Number(readMul.value);
+        node.port.postMessage({ type: 'setRate', speed: speed(), pitch });
+        readRate.textContent = `Read rate: ${readAtNote ? 'note' : '1x'}`;
+        speedReadout.textContent = `${Number(speedSlider.value).toFixed(2)}x note rate`;
+        readMulReadout.textContent = `${Number(readMul.value).toFixed(2)}x`;
+        sendMoveRate();
+      }
+      readRate.addEventListener('click', () => {
+        readAtNote = !readAtNote;
+        sendRate();
+      });
+      speedSlider.addEventListener('input', sendRate);
+      readMul.addEventListener('input', sendRate);
+
+      function setNote(midiNote) {
+        rate = midiToPlaybackRate(midiNote);
+        noteReadout.textContent = `MIDI ${midiNote} (${rate.toFixed(3)}x)`;
+        sendRate();
+        const gap = ctx.sampleRate / midiToFrequency(midiNote);
+        node.port.postMessage({ type: 'setNoteGap', gap });
+      }
+
+      window.addEventListener('keydown', (event) => {
+        const midiNote = keymap[event.code];
+        if (midiNote === undefined || event.repeat || event.metaKey || event.ctrlKey) return;
+        setNote(midiNote);
+      });
+
+      // Log scale, 1 ms to 500 ms; default ~60 ms (Spotykach).
+      const windowSlider = document.getElementById('window');
+      const windowReadout = document.getElementById('window-readout');
+      function sendWindow() {
+        const ms = 500 ** (windowSlider.value / windowSlider.max);
+        windowReadout.textContent = `${ms.toFixed(1)} ms`;
+        node.port.postMessage({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
+      }
+      windowSlider.addEventListener('input', sendWindow);
+      sendWindow();
+
+      const fade = document.getElementById('fade');
+      const fadeReadout = document.getElementById('fade-readout');
+      function sendFade() {
+        const ratio = Number(fade.value);
+        fadeReadout.textContent = `${ratio.toFixed(2)} of the window (gap ${(1 - ratio).toFixed(2)})`;
+        node.port.postMessage({ type: 'setFadeRatio', ratio });
+      }
+      fade.addEventListener('input', sendFade);
+      sendFade();
+
+      const windowRule = document.getElementById('window-rule');
+      const rules = {
+        loop: 'loop (shrink for short loops)',
+        note: 'note (start once per note period)',
+        fixed: 'fixed (Spotykach)',
+      };
+      const ruleNames = Object.keys(rules);
+      let rule = 'loop';
+      windowRule.addEventListener('click', () => {
+        rule = ruleNames[(ruleNames.indexOf(rule) + 1) % ruleNames.length];
+        node.port.postMessage({ type: 'setWindowRule', rule });
+        windowRule.textContent = `Window rule: ${rules[rule]}`;
+      });
+
       slider.addEventListener('input', sendLength);
       position.addEventListener('input', sendStart);
       moveRate.addEventListener('input', sendMoveRate);
       sendLength();
       sendStart();
-      sendMoveRate();
+      setNote(60);
     </script>
   </body>
 </html>

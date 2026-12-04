@@ -2,25 +2,27 @@
 // A time position moves through the loop at `speed`. Each window starts where the time
 // position is, reads the source at `pitch` and lasts a fixed number of output samples.
 // The next window starts one fade before the current one ends, so every new start is
-// crossfaded. Windows latch the loop when they start: loop edits are heard at the next start.
-// Reads wrap inside the window's loop, so loops shorter than a window still repeat.
+// crossfaded. Only the time position wraps at the loop edge; a window reads straight on, so
+// loop wraps and loop edits are heard at the next window start, as in Spotykach.
+// Reads wrap around the whole source, like Spotykach's Buffer::read_linear.
 // The loop start can move at `loopMoveRate`, wrapping within `loopMoveRange` from where
 // it was set (or the whole source).
+// Windows latch their length when they start. The fade is a third of the window, Spotykach's
+// default ratio (60 ms window, 20 ms slope); Spotykach itself keeps the slope fixed at 20 ms.
 // Host-independent: no `port`, `currentTime` or `sampleRate` globals.
 
 const WINDOW_SECONDS = 0.06; // Spotykach kDefaultWindowSize: 2880 @ 48k
-const FADE_SECONDS = 0.02; // Spotykach kWindowSlope: 960 @ 48k
 const WINDOW_COUNT = 2;
 
 const wrap = (x, length) => ((x % length) + length) % length;
 
 class Window {
   active = false;
-  iterator = 0; // output samples since start
+  iterator = 0; // output samples since start; fractional, so starts fall between samples
   offset = 0; // source samples read since start, relative to `start`
-  start = 0; // time position at start, relative to the window's `loopStart`
-  loopStart = 0;
-  loopLength = 1;
+  start = 0; // time position at start
+  size = 3; // output samples, fractional
+  fade = 1; // output samples, fractional
 }
 
 export class WindowVoice {
@@ -32,6 +34,15 @@ export class WindowVoice {
   loopMoveRange = Infinity; // source samples the loop start travels before wrapping
   position = 0; // time position in the source, kept inside the loop
   playing = false;
+  // Fade length as a share of the window (0–0.5). The gap between starts is window - fade.
+  fadeRatio = 1 / 3; // Spotykach kWindowSlope / kDefaultWindowSize
+  // How long each window is:
+  // 'loop' (default): min(windowLength, gap of loop length / speed), so loops shorter than the
+  //   window gap start windows one loop length apart and every window reads the same offset.
+  // 'note': gap of noteGap, so windows start once per period of the played note.
+  // 'fixed': windowLength, as in Spotykach.
+  windowRule = 'loop';
+  noteGap = 1; // output samples per period of the played note
   #channels = [];
   #sourceLength = 0;
   #requestedLength = 1; // kept so the loop regains its length after a clamp
@@ -40,8 +51,12 @@ export class WindowVoice {
 
   /** @param {number} sampleRate Output sample rate in Hz. */
   constructor(sampleRate) {
-    this.windowSize = Math.round(WINDOW_SECONDS * sampleRate);
-    this.fadeLength = Math.round(FADE_SECONDS * sampleRate);
+    this.setWindowLength(WINDOW_SECONDS * sampleRate);
+  }
+
+  /** Longest window, in output samples. Heard from the next window start. */
+  setWindowLength(length) {
+    this.windowLength = length;
   }
 
   /** @param {Float32Array[]} channels Source channels (1 or 2). */
@@ -89,29 +104,30 @@ export class WindowVoice {
   /** No new windows; active ones fade out. */
   stop() {
     this.playing = false;
-    const fadeOutStart = this.windowSize - this.fadeLength;
     for (const w of this.#windows) {
-      if (w.active) w.iterator = Math.max(w.iterator, fadeOutStart);
+      if (w.active) w.iterator = Math.max(w.iterator, w.size - w.fade);
     }
   }
 
   /** Renders `left.length` frames. */
   process(left, right) {
-    const fadeOutStart = this.windowSize - this.fadeLength;
     for (let i = 0; i < left.length; i++) {
       let l = 0;
       let r = 0;
-      let startNext = false;
+      let lateness = -1; // output samples since the next window was due, or -1
       for (const w of this.#windows) {
         if (!w.active) continue;
-        const gain = this.#gain(w.iterator);
-        const index = w.loopStart + wrap(w.start + w.offset, w.loopLength);
-        l += gain * this.#read(0, index, w);
-        r += gain * this.#read(1, index, w);
+        const gain = this.#gain(w);
+        const index = wrap(w.start + w.offset, this.#sourceLength);
+        l += gain * this.#read(0, index);
+        r += gain * this.#read(1, index);
         w.offset += this.pitch;
-        w.iterator++;
-        if (w.iterator === fadeOutStart && this.playing) startNext = true;
-        if (w.iterator >= this.windowSize) w.active = false;
+        const fadeOutStart = w.size - w.fade;
+        const before = w.iterator++;
+        if (before < fadeOutStart && w.iterator >= fadeOutStart && this.playing) {
+          lateness = w.iterator - fadeOutStart;
+        }
+        if (w.iterator >= w.size) w.active = false;
       }
       left[i] = l;
       right[i] = r;
@@ -123,35 +139,57 @@ export class WindowVoice {
       }
       this.position =
         this.loopStart + wrap(this.position + this.speed - this.loopStart, this.loopLength);
-      if (startNext) this.#startWindow();
+      if (lateness >= 0) this.#startWindow(lateness);
     }
   }
 
-  #startWindow() {
-    const w = this.#windows.find((candidate) => !candidate.active);
-    if (!w) return;
+  /** @param {number} lateness Output samples (0–1) since the window was due. */
+  #startWindow(lateness = 0) {
+    const w = this.#windows.find((candidate) => !candidate.active) ?? this.#oldestWindow();
+    let length = this.windowLength;
+    if (this.windowRule === 'loop') {
+      length = Math.min(length, this.#lengthForGap(this.loopLength / (Math.abs(this.speed) || 1)));
+    } else if (this.windowRule === 'note') {
+      length = this.#lengthForGap(this.noteGap);
+    }
     w.active = true;
-    w.iterator = 0;
-    w.offset = 0;
-    w.loopStart = Math.floor(this.loopStart);
-    w.loopLength = this.loopLength;
-    w.start = this.position - w.loopStart;
+    // Start as if at the exact due time: back-date the time position, read ahead by the lateness.
+    w.iterator = lateness;
+    w.offset = lateness * this.pitch;
+    w.start =
+      this.loopStart +
+      wrap(this.position - lateness * this.speed - this.loopStart, this.loopLength);
+    w.size = Math.max(3, length);
+    w.fade = Math.max(1, w.size * this.fadeRatio);
+  }
+
+  // Added for testing, not in Spotykach: its windows never change length, so one is always
+  // free. Here a much shorter window can reach its fade-out while the other is still fading,
+  // and without this no window would ever start again. Takes over the oldest window (cuts its
+  // fade). Remove if the final model keeps window length fixed.
+  #oldestWindow() {
+    return this.#windows.reduce((a, b) => (b.iterator > a.iterator ? b : a));
+  }
+
+  // Window length whose gap between starts (window - fade) is `gap`.
+  #lengthForGap(gap) {
+    return gap / (1 - this.fadeRatio);
   }
 
   // sin² fades: an outgoing and incoming window sum to 1 over the overlap.
-  #gain(iterator) {
-    const edge = Math.min(iterator, this.windowSize - iterator);
-    if (edge >= this.fadeLength) return 1;
-    const s = Math.sin((Math.PI / 2) * (edge / this.fadeLength));
+  #gain(w) {
+    const edge = Math.min(w.iterator, w.size - w.iterator);
+    if (edge >= w.fade) return 1;
+    const s = Math.sin((Math.PI / 2) * (edge / w.fade));
     return s * s;
   }
 
-  // Linear interpolation; the next sample wraps to the window's loop start.
-  #read(channel, index, w) {
+  // Linear interpolation; the next sample wraps to the source start.
+  #read(channel, index) {
     const data = this.#channels[channel] ?? this.#channels[0];
     const i0 = Math.floor(index);
     const frac = index - i0;
-    const next = i0 + 1 >= w.loopStart + w.loopLength ? w.loopStart : i0 + 1;
+    const next = i0 + 1 === this.#sourceLength ? 0 : i0 + 1;
     return data[i0] + frac * (data[next] - data[i0]);
   }
 }
