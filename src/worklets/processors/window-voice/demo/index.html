@@ -53,8 +53,11 @@
     <div class="bar">
       <input type="file" id="file" accept="audio/*" />
       <button id="toggle" disabled>Play</button>
+      <button id="reset">Reset all</button>
     </div>
+    <p>Sample: <output id="sample">none</output></p>
     <p>Note (keyboard, C4 = 1x): <output id="note"></output></p>
+    <p class="hint">Double-click a slider to reset it.</p>
 
     <fieldset>
       <legend>Rates</legend>
@@ -110,6 +113,8 @@
       const C4_HZ = 261.63;
       const MAX_LOOP_SECONDS = 0.2;
       const MOVE_RANGE_SECONDS = 0.5;
+      const DEFAULT_NOTE = 60;
+      const STORAGE_KEY = 'window-voice-demo';
       const keymap = keymaps[DEFAULT_KEYMAP_KEY];
       const $ = (id) => document.getElementById(id);
 
@@ -122,6 +127,7 @@
       node.connect(ctx.destination);
       const send = (message) => node.port.postMessage(message);
 
+      let note = DEFAULT_NOTE;
       let noteRate = 1; // playback rate of the played note
       let sourceLength = 0;
       let sourceRate = ctx.sampleRate;
@@ -146,6 +152,7 @@
       }
 
       function setNote(midiNote) {
+        note = midiNote;
         noteRate = midiToPlaybackRate(midiNote);
         $('note').textContent = `MIDI ${midiNote} (${noteRate.toFixed(3)}x)`;
         sendRate();
@@ -209,10 +216,9 @@
       }
 
       // --- Source and transport
-      $('file').addEventListener('change', async () => {
-        const file = $('file').files[0];
-        if (!file) return;
+      async function loadSample(file) {
         const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+        $('sample').textContent = file.name;
         sourceRate = buffer.sampleRate;
         sourceLength = buffer.length;
         const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) =>
@@ -228,6 +234,13 @@
         playing = false;
         $('toggle').textContent = 'Play';
         $('toggle').disabled = false;
+      }
+
+      $('file').addEventListener('change', async () => {
+        const file = $('file').files[0];
+        if (!file) return;
+        await loadSample(file);
+        saveSample(file);
       });
 
       $('toggle').addEventListener('click', async () => {
@@ -241,8 +254,91 @@
         const midiNote = keymap[event.code];
         if (midiNote === undefined || event.metaKey || event.ctrlKey) return;
         event.preventDefault(); // keep note keys from changing a focused select
-        if (!event.repeat) setNote(midiNote);
+        if (event.repeat) return;
+        setNote(midiNote);
+        saveControls();
       });
+
+      // --- Defaults and storage
+      // Defaults are the value/checked/selected attributes in the HTML above.
+      const controls = [...document.querySelectorAll('fieldset input, fieldset select')];
+
+      function readControl(el) {
+        return el.type === 'checkbox' ? el.checked : el.value;
+      }
+      function writeControl(el, value) {
+        if (el.type === 'checkbox') el.checked = value;
+        else el.value = value;
+      }
+      function defaultOf(el) {
+        if (el.type === 'checkbox') return el.defaultChecked;
+        if (el.tagName === 'SELECT')
+          return [...el.options].find((o) => o.defaultSelected)?.value ?? el.options[0].value;
+        return el.defaultValue;
+      }
+
+      // Re-sends every control, after changing several at once.
+      function sendAll() {
+        sendRule();
+        sendFade();
+        sendLength();
+        sendStart();
+        setNote(note);
+      }
+
+      function saveControls() {
+        const values = Object.fromEntries(controls.map((el) => [el.id, readControl(el)]));
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ values, note }));
+        } catch {}
+      }
+
+      function restoreControls() {
+        let saved;
+        try {
+          saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        } catch {}
+        if (!saved) return;
+        for (const el of controls) {
+          if (el.id in saved.values) writeControl(el, saved.values[el.id]);
+        }
+        if (Number.isFinite(saved.note)) note = saved.note;
+      }
+
+      $('reset').addEventListener('click', () => {
+        for (const el of controls) writeControl(el, defaultOf(el));
+        note = DEFAULT_NOTE;
+        sendAll();
+        saveControls();
+      });
+
+      document.addEventListener('dblclick', (event) => {
+        const el = event.target;
+        if (!(el instanceof HTMLInputElement) || el.type !== 'range' || el.disabled) return;
+        el.value = el.defaultValue;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      document.addEventListener('input', saveControls);
+      document.addEventListener('change', saveControls);
+
+      // The sample is kept in IndexedDB: audio files are too big for localStorage.
+      function sampleStore(mode, request) {
+        return new Promise((resolve, reject) => {
+          const open = indexedDB.open(STORAGE_KEY, 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('files');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('files', mode);
+            const req = request(tx.objectStore('files'));
+            tx.oncomplete = () => resolve(req.result);
+            tx.onerror = () => reject(tx.error);
+          };
+        });
+      }
+      const saveSample = (file) =>
+        sampleStore('readwrite', (store) => store.put(file, 'sample')).catch(() => {});
+      const restoreSample = () =>
+        sampleStore('readonly', (store) => store.get('sample')).catch(() => undefined);
 
       $('speed').addEventListener('input', sendRate);
       $('pitch').addEventListener('input', sendRate);
@@ -255,11 +351,10 @@
       $('window').addEventListener('input', sendWindow);
       $('fade').addEventListener('input', sendFade);
 
-      sendRule();
-      sendFade();
-      sendLength();
-      sendStart();
-      setNote(60);
+      restoreControls();
+      sendAll();
+      const savedSample = await restoreSample();
+      if (savedSample) await loadSample(savedSample).catch(() => {});
     </script>
   </body>
 </html>
