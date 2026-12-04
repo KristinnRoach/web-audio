@@ -11,10 +11,6 @@ import {
   OUTGOING_GRAIN,
   SPAWNED_GRAIN,
 } from './grain-pool.js';
-import {
-  SPAWNED_GRAIN_FADE_FRACTION,
-  SPAWNED_GRAIN_MAX_OFFSET_SECONDS,
-} from '../spawned-grain-shape.ts';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
 import { LoopWindow } from './loop-window.js';
 import { getKeytrackedValue } from './keytrack.js';
@@ -33,6 +29,8 @@ import { LoopGlide } from './loop-glide.js';
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
 const LOOP_CROSSFADE_SAMPLES = 256; // reasonable: 32 - 1024
+// Looping spawned-grain wrap/turn crossfade in output seconds, capped to a quarter of the loop.
+const GRAIN_LOOP_CROSSFADE_SECONDS = 0.012; // reasonable: 0.005 - 0.025
 // Crossfade at the edge where a loop moves to a new start, in output seconds, so it
 // sounds the same at every note. Longer than a plain wrap to smooth scanning between
 // different waveforms. Short loops can exceed MAX_OUTGOING_GRAINS while moving, dropping
@@ -53,18 +51,26 @@ const STOP_FADE_FRAMES = 64;
 const START_FADE_FRAMES = 16;
 // Pan drift glide, so a new roll doesn't step the channel gains and click. Tune by ear.
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
-// Finite spawned grains (grainCount > 0): default window size, Hann taper and spread.
-// Grain size and offset depth are set per voice; offset depth scales the max offset.
-// Fade fraction and max offset live in spawned-grain-shape.ts, shared with the main thread.
+// Finite spawned grains (grainMix > 0): defaults for size, start random, density and shape.
+// Start random 1 shifts a grain's start up to ± half the region (loop window or trim range).
+// Shape 0 is a box, 1 a full Hann window; each fade lasts shape / 2.
 const SPAWNED_GRAIN_SECONDS = 0.1;
-const SPAWNED_GRAIN_OFFSET_DEPTH = 0.1; // 50 ms
+const SPAWNED_GRAIN_START_RANDOM = 0.1; // ±5% of the region
+const SPAWNED_GRAIN_DENSITY = 20; // grains per second
+const SPAWNED_GRAIN_SHAPE = 0.5; // 25% fade in, 25% fade out
 // Spawned grain pitch (semitones), detune (± cents) and spread (± pan) defaults and limits.
 const SPAWNED_GRAIN_MAX_PITCH_SEMITONES = 24;
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
-// Glide for the 1 / sqrt(1 + grains) level when the grain count changes mid-note.
-const SPAWNED_GRAIN_LEVEL_GLIDE_SECONDS = 0.02;
+// Glide for the playhead and grain mix gains when grainMix or the expected overlap changes.
+const SPAWNED_GRAIN_MIX_GLIDE_SECONDS = 0.02;
+
+// One-pole glide step toward `target`, snapping once within 1e-6.
+function glideTo(value, target, coefficient) {
+  const next = value + (target - value) * coefficient;
+  return Math.abs(target - next) < 1e-6 ? target : next;
+}
 
 // 1 inside [audibleStart, audibleEnd), ramping to 0 at either edge, 0 outside.
 function audibleGain(position, audibleStart, audibleEnd) {
@@ -145,17 +151,20 @@ export class SamplePlayerVoice {
   #smoothedPanDrift;
   #stopFadeFrames;
   #constantFlags;
-  #grainCount;
+  #grainMix;
   #grainSeconds;
-  #grainOffsetDepth;
+  #grainStartRandom;
+  #grainDensity;
+  #grainShape;
   #spawnCountdown;
   #grainLoop;
   #grainPitchSemitones;
   #grainDetuneCents;
   #grainSpread;
   #grainLoopWindow;
-  #grainLevel;
-  #grainLevelCoefficient;
+  #playheadMixGain;
+  #grainMixGain;
+  #grainMixCoefficient;
   #loopShrinkLength;
   #stretching;
 
@@ -197,15 +206,17 @@ export class SamplePlayerVoice {
     this.enableEdgeFades = true; // Fade a grain out at every edge
     // The playhead, outgoing crossfade grains, and finite spawned grains.
     this.grains = new GrainPool();
-    this.#grainCount = 0;
+    this.#grainMix = 0;
     this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
-    this.#grainOffsetDepth = SPAWNED_GRAIN_OFFSET_DEPTH;
+    this.#grainStartRandom = SPAWNED_GRAIN_START_RANDOM;
+    this.#grainDensity = SPAWNED_GRAIN_DENSITY;
+    this.#grainShape = SPAWNED_GRAIN_SHAPE;
     this.#spawnCountdown = 0;
     this.#grainLoop = false;
     this.#grainPitchSemitones = 0;
     this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
     this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
-    this.#grainLevelCoefficient = glideCoefficient(SPAWNED_GRAIN_LEVEL_GLIDE_SECONDS, sampleRate);
+    this.#grainMixCoefficient = glideCoefficient(SPAWNED_GRAIN_MIX_GLIDE_SECONDS, sampleRate);
     // Reused per spawn: the loop window a looping spawned grain copies.
     this.#grainLoopWindow = {
       start: 0,
@@ -410,14 +421,20 @@ export class SamplePlayerVoice {
     this.#passes.moveTo(this.grains.current.position);
   }
 
-  get grainCount() {
-    return this.#grainCount;
+  /** Playhead / spawned grain balance in [0, 1]: 0 = playhead only (no spawning), 1 = grains only. */
+  setGrainMix(mix) {
+    this.#grainMix = Number.isFinite(mix) ? Math.max(0, Math.min(1, mix)) : 0;
   }
 
-  /** Number of spawned grains per voice (0 = off, playhead only). */
-  setGrainCount(count) {
-    const next = Math.max(0, Math.min(MAX_SPAWNED_GRAINS, Math.round(count)));
-    this.#grainCount = Number.isFinite(next) ? next : 0;
+  // Equal-power crossfade between the playhead and spawned grains. Grains are scaled by
+  // the overlap the settings imply, not a live count, so the level doesn't pump.
+  #playheadMixTarget() {
+    return Math.cos(this.#grainMix * Math.PI * 0.5);
+  }
+
+  #grainMixTarget() {
+    const overlap = Math.min(MAX_SPAWNED_GRAINS, this.#grainDensity * this.#grainSeconds);
+    return Math.sin(this.#grainMix * Math.PI * 0.5) / Math.sqrt(Math.max(1, overlap));
   }
 
   /** Spawned grain length in seconds. */
@@ -425,11 +442,28 @@ export class SamplePlayerVoice {
     this.#grainSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : SPAWNED_GRAIN_SECONDS;
   }
 
-  /** Spawned grain start offset depth in [0, 1], scaling the max offset from the playhead. */
-  setGrainOffset(depth) {
-    this.#grainOffsetDepth = Number.isFinite(depth)
-      ? Math.max(0, Math.min(1, depth))
-      : SPAWNED_GRAIN_OFFSET_DEPTH;
+  /** Spawned grain start random in [0, 1]: 1 = up to ± half the region from the playhead. */
+  setGrainStartRandom(amount) {
+    this.#grainStartRandom = Number.isFinite(amount)
+      ? Math.max(0, Math.min(1, amount))
+      : SPAWNED_GRAIN_START_RANDOM;
+  }
+
+  /** Spawned grains started per second, on average. At most MAX_SPAWNED_GRAINS overlap,
+  // so the actual rate tops out at MAX_SPAWNED_GRAINS / grainSize. */
+  setGrainDensity(perSecond) {
+    this.#grainDensity =
+      Number.isFinite(perSecond) && perSecond > 0 ? perSecond : SPAWNED_GRAIN_DENSITY;
+    // Don't wait out a gap from a lower density.
+    const maxGap = Math.round((1.5 * this.sampleRate) / this.#grainDensity);
+    this.#spawnCountdown = Math.min(this.#spawnCountdown, maxGap);
+  }
+
+  /** Spawned grain window in [0, 1]: 0 = box, 1 = full Hann; each fade lasts shape / 2. */
+  setGrainShape(shape) {
+    this.#grainShape = Number.isFinite(shape)
+      ? Math.max(0, Math.min(1, shape))
+      : SPAWNED_GRAIN_SHAPE;
   }
 
   /**
@@ -492,8 +526,9 @@ export class SamplePlayerVoice {
     this.#stretching = false;
     this.grains.reset();
     this.#spawnCountdown = 0;
-    // Each note starts at its grain level; mid-note count changes glide.
-    this.#grainLevel = 1 / Math.sqrt(1 + this.#grainCount);
+    // Each note starts at its mix; mid-note changes glide.
+    this.#playheadMixGain = this.#playheadMixTarget();
+    this.#grainMixGain = this.#grainMixTarget();
     this.#loopGlide.reset(); // new notes start on the target range
     this.#previousRequestedLoop.start = null;
     this.#previousRequestedLoop.end = null;
@@ -582,28 +617,38 @@ export class SamplePlayerVoice {
     this.#driftPending = true;
   }
 
-  // Spotykach-style grain spawner: keeps up to grainCount finite windowed grains
-  // active alongside the playhead, staggered in time with random offset, detune and pan.
-  #maybeSpawnGrain(direction, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
-    const targetCount = this.#grainCount;
-    if (targetCount <= 0) return;
+  // Grain spawner: starts grainDensity grains per second on average, with a random gap
+  // so they don't pulse in unison, keeping at most MAX_SPAWNED_GRAINS sounding alongside the
+  // playhead. Each grain gets a random start, detune and pan.
+  #maybeSpawnGrain(direction, speed, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
-    if (this.grains.spawnedCount >= targetCount || this.#spawnCountdown > 0) return;
+    if (this.grains.spawnedCount >= MAX_SPAWNED_GRAINS || this.#spawnCountdown > 0) return;
 
     const length = Math.max(1, Math.round(this.#grainSeconds * this.sampleRate));
-    const fadeLength = length * SPAWNED_GRAIN_FADE_FRACTION;
+    const fadeLength = length * this.#grainShape * 0.5;
     const regionLength = Math.max(0, regionEnd - regionStart);
-    const maxOffset = Math.min(
-      this.#grainOffsetDepth * SPAWNED_GRAIN_MAX_OFFSET_SECONDS * this.sampleRate,
-      regionLength * 0.5,
-    );
-    const offset = (this.#random() * 2 - 1) * maxOffset;
-    const maxPos = Math.max(regionStart, regionEnd - 1);
-    const position = Math.min(Math.max(this.grains.current.position + offset, regionStart), maxPos);
+    const startRandomRange = this.#grainStartRandom * regionLength * 0.5;
+    const offset = (this.#random() * 2 - 1) * startRandomRange;
+    // Wrap starts past a region edge back inside, so they spread evenly instead of
+    // piling up at the edges.
+    const fromStart = this.grains.current.position + offset - regionStart;
+    const position =
+      regionLength > 0
+        ? regionStart + (((fromStart % regionLength) + regionLength) % regionLength)
+        : regionStart;
     const detuneCents =
       this.#grainPitchSemitones * 100 + (this.#random() * 2 - 1) * this.#grainDetuneCents;
     const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);
     const pan = (this.#random() * 2 - 1) * this.#grainSpread;
+
+    if (loop) {
+      loop.edgeFadeLength = this.enableEdgeFades
+        ? Math.min(
+            GRAIN_LOOP_CROSSFADE_SECONDS * this.sampleRate * Math.max(1, speed * rateRatio),
+            loop.length / 4,
+          )
+        : 0;
+    }
 
     this.grains.spawn(
       position,
@@ -616,9 +661,9 @@ export class SamplePlayerVoice {
       audibleEnd,
       loop,
     );
-    // Stagger the next spawn so overlapping grains don't pulse in unison.
-    const interval = (length / targetCount) * (0.5 + this.#random() * 0.5);
-    this.#spawnCountdown = Math.max(1, Math.round(interval));
+    // Gap to the next spawn: 0.5-1.5x the average, so the average rate is grainDensity.
+    const gap = (this.sampleRate / this.#grainDensity) * (0.5 + this.#random());
+    this.#spawnCountdown = Math.max(1, Math.round(gap));
   }
 
   #addReadHead(position, gain, rateRatio = 1, pan = 0) {
@@ -633,10 +678,10 @@ export class SamplePlayerVoice {
   // fade head and outgoing grains resolve their nested crossfade into plain weights
   // (outermost to innermost, summing to 1); spawned grains add on top with their own
   // envelope gain, rate ratio and pan.
-  #collectReadHeads(tailGain) {
+  #collectReadHeads(tailGain, playheadMixGain, grainMixGain) {
     this.#readHeadCount = 0;
     const grains = this.grains;
-    let remaining = 1;
+    let remaining = playheadMixGain;
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
       if (grain.kind !== OUTGOING_GRAIN) continue;
@@ -659,7 +704,8 @@ export class SamplePlayerVoice {
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
       if (grain.kind !== SPAWNED_GRAIN) continue;
-      const { position, audibleStart, audibleEnd, gain, rateRatio, pan, tailLength } = grain;
+      const { position, audibleStart, audibleEnd, rateRatio, pan, tailLength } = grain;
+      const gain = grain.gain * grainMixGain;
       if (gain <= 0) continue;
       if (tailLength > 0) {
         // A looping grain's edge fade: its tail reads on past the edge, fading out.
@@ -1114,6 +1160,9 @@ export class SamplePlayerVoice {
 
     // ===== AUDIO PROCESSING =====
 
+    const playheadMixTarget = this.#playheadMixTarget();
+    const grainMixTarget = this.#grainMixTarget();
+
     for (let sample = startOffset; sample < outputChannels[0].length; sample++) {
       const startGain =
         this.startFadeFrames < START_FADE_FRAMES ? this.startFadeFrames++ / START_FADE_FRAMES : 1;
@@ -1279,7 +1328,7 @@ export class SamplePlayerVoice {
         inLoop ? Math.min(trimRange.endSamples, playWindow.end) : trimRange.endSamples,
       );
 
-      if (current.active && this.#grainCount > 0) {
+      if (current.active && this.#grainMix > 0) {
         const regionStart = inLoop ? playWindow.start : trimRange.startSamples;
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, playWindow.end)
@@ -1293,15 +1342,13 @@ export class SamplePlayerVoice {
           loop.length = latched.length;
           loop.direction = latched.direction < 0 ? -approachDirection : approachDirection;
           loop.pingPong = this.loopPingPong;
-          loop.edgeFadeLength = this.enableEdgeFades
-            ? this.#crossfadeLength(latched.length, false, 0)
-            : 0;
         }
         // Silent past the trim edge it travels toward. A looping grain can turn, so it
         // follows the playhead's rule instead: its edge fades read past the loop edge,
         // and it is silent only in a loop's silent tail.
         this.#maybeSpawnGrain(
           direction,
+          Math.abs(playbackStep),
           regionStart,
           regionEnd,
           loop || direction > 0 ? -Infinity : trimRange.startSamples,
@@ -1310,13 +1357,18 @@ export class SamplePlayerVoice {
         );
       }
 
+      this.#playheadMixGain = glideTo(
+        this.#playheadMixGain,
+        playheadMixTarget,
+        this.#grainMixCoefficient,
+      );
+      this.#grainMixGain = glideTo(this.#grainMixGain, grainMixTarget, this.#grainMixCoefficient);
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
-      this.#collectReadHeads(audibleGain(current.position, -Infinity, passes.pass.tailEnd));
-      // Grains still fading after the count drops keep their share of the level.
-      const grainTarget = 1 / Math.sqrt(1 + Math.max(this.#grainCount, this.grains.spawnedCount));
-      this.#grainLevel += (grainTarget - this.#grainLevel) * this.#grainLevelCoefficient;
-      if (Math.abs(grainTarget - this.#grainLevel) < 1e-6) this.#grainLevel = grainTarget;
-      const grainNorm = this.#grainLevel;
+      this.#collectReadHeads(
+        audibleGain(current.position, -Infinity, passes.pass.tailEnd),
+        this.#playheadMixGain,
+        this.#grainMixGain,
+      );
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
         // Safety check: ensure output channel exists
@@ -1328,8 +1380,7 @@ export class SamplePlayerVoice {
           Math.abs(playbackStep),
           effectivePan,
         );
-        const finalSample =
-          mixed * grainNorm * velocityGain * envelopeGain * masterGain * startGain * stopGain;
+        const finalSample = mixed * velocityGain * envelopeGain * masterGain * startGain * stopGain;
 
         // Basic hard limiting
         outputChannels[channel][sample] = Math.max(

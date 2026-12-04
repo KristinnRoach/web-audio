@@ -207,7 +207,7 @@ export class GrainPool {
         grain.tailLength = 0;
         grain.tailMix = 1;
       } else {
-        grain.tailMix = grain.tailProgress / grain.tailLength;
+        grain.tailMix = 0.5 - 0.5 * Math.cos((Math.PI * grain.tailProgress) / grain.tailLength);
       }
     }
     const direction = grain.direction;
