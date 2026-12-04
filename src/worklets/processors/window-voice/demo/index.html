@@ -11,39 +11,94 @@
         margin: 2rem auto;
         padding: 0 16px;
       }
-      label,
-      button,
-      input {
+      fieldset {
+        margin: 1rem 0;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+      }
+      legend {
+        font-weight: 600;
+      }
+      .hint {
+        margin: 0 0 0.5rem;
+        color: #666;
+        font-size: 0.9em;
+      }
+      label {
         display: block;
-        margin: 0.75rem 0;
+        margin: 0.75rem 0 0.25rem;
+      }
+      label:has(input[type='checkbox']) {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
       }
       input[type='range'] {
+        display: block;
         width: 100%;
+      }
+      label:has(+ input:disabled) {
+        opacity: 0.4;
+      }
+      .bar {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        flex-wrap: wrap;
       }
     </style>
   </head>
   <body>
     <h1>Window voice</h1>
-    <p>Keyboard picks the note (major keymap, C4 plays at 1x): <output id="note"></output></p>
-    <input type="file" id="file" accept="audio/*" />
-    <label for="speed">Speed: <output id="speed-readout"></output></label>
-    <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
-    <button id="read-rate">Read rate: note</button>
-    <label for="read-mul">Read rate multiplier: <output id="read-mul-readout"></output></label>
-    <input type="range" id="read-mul" min="-2" max="2" step="0.01" value="1" />
-    <button id="window-rule">Window rule: loop (shrink for short loops)</button>
-    <label for="window">Window length (longest): <output id="window-readout"></output></label>
-    <input type="range" id="window" min="0" max="1000" value="659" />
-    <label for="fade">Fade ratio: <output id="fade-readout"></output></label>
-    <input type="range" id="fade" min="0.01" max="0.5" step="0.01" value="0.33" />
-    <button id="toggle" disabled>Play</button>
-    <label for="length">Loop length: <output id="readout"></output></label>
-    <input type="range" id="length" min="0" max="1000" value="1000" />
-    <label for="position">Loop start: <output id="position-readout"></output></label>
-    <input type="range" id="position" min="0" max="10000" value="0" />
-    <button id="move" disabled>Move loop</button>
-    <label for="move-rate">Move rate: <output id="move-rate-readout"></output></label>
-    <input type="range" id="move-rate" min="-2" max="2" step="0.01" value="1" />
+    <div class="bar">
+      <input type="file" id="file" accept="audio/*" />
+      <button id="toggle" disabled>Play</button>
+    </div>
+    <p>Note (keyboard, C4 = 1x): <output id="note"></output></p>
+
+    <fieldset>
+      <legend>Rates</legend>
+      <p class="hint">
+        Speed moves the time position through the loop. Pitch is how fast each window reads the
+        source. Equal = tape.
+      </p>
+      <label for="speed">Speed: <output id="speed-readout"></output></label>
+      <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
+      <label><input type="checkbox" id="pitch-follows" checked /> Pitch follows note</label>
+      <label for="pitch">Pitch: <output id="pitch-readout"></output></label>
+      <input type="range" id="pitch" min="-2" max="2" step="0.01" value="1" />
+      <p class="hint" id="rate-summary"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Loop</legend>
+      <p class="hint">The range the time position wraps inside.</p>
+      <label for="length">Length: <output id="length-readout"></output></label>
+      <input type="range" id="length" min="0" max="1000" value="1000" />
+      <label for="position">Start: <output id="position-readout"></output></label>
+      <input type="range" id="position" min="0" max="10000" value="0" />
+      <label><input type="checkbox" id="move" /> Move loop start</label>
+      <label for="move-rate">Move rate: <output id="move-rate-readout"></output></label>
+      <input type="range" id="move-rate" min="-2" max="2" step="0.01" value="1" />
+    </fieldset>
+
+    <fieldset>
+      <legend>Windows</legend>
+      <p class="hint">
+        Each window starts at the time position and fades in and out. The next one starts when the
+        current one begins its fade-out.
+      </p>
+      <label for="window-rule">Rule</label>
+      <select id="window-rule">
+        <option value="loop">loop: shrink so short loops get one start per pass</option>
+        <option value="note">note: one start per period of the played note</option>
+        <option value="fixed">fixed: always the set length (Spotykach)</option>
+      </select>
+      <label for="window">Length: <output id="window-readout"></output></label>
+      <input type="range" id="window" min="0" max="1000" value="659" />
+      <label for="fade">Fade: <output id="fade-readout"></output></label>
+      <input type="range" id="fade" min="0.01" max="0.5" step="0.01" value="0.33" />
+    </fieldset>
 
     <script type="module">
       import { keymaps, DEFAULT_KEYMAP_KEY } from '/src/io/mapping/keymap.ts';
@@ -53,10 +108,10 @@
       } from '/src/utils/music-theory/utils/core-utils.ts';
 
       const C4_HZ = 261.63;
-      const MAX_SECONDS = 0.2;
+      const MAX_LOOP_SECONDS = 0.2;
       const MOVE_RANGE_SECONDS = 0.5;
       const keymap = keymaps[DEFAULT_KEYMAP_KEY];
-      let rate = 1; // playback rate from the played note
+      const $ = (id) => document.getElementById(id);
 
       const ctx = new AudioContext();
       await ctx.audioWorklet.addModule('../window-voice-processor.js');
@@ -65,54 +120,97 @@
         outputChannelCount: [2],
       });
       node.connect(ctx.destination);
+      const send = (message) => node.port.postMessage(message);
 
-      const fileInput = document.getElementById('file');
-      const toggle = document.getElementById('toggle');
-      const slider = document.getElementById('length');
-      const readout = document.getElementById('readout');
-      const position = document.getElementById('position');
-      const positionReadout = document.getElementById('position-readout');
-      const move = document.getElementById('move');
-      const moveRate = document.getElementById('move-rate');
-      const moveRateReadout = document.getElementById('move-rate-readout');
+      let noteRate = 1; // playback rate of the played note
       let sourceLength = 0;
-      let moving = false;
       let sourceRate = ctx.sampleRate;
       let playing = false;
 
-      // Log scale from quantized C4 (slider 0) to MAX_SECONDS (slider max).
-      function loopLength() {
-        const c4 = sourceRate / C4_HZ;
-        const max = sourceRate * MAX_SECONDS;
-        const t = slider.value / slider.max;
-        return t === 0 ? c4 : c4 * (max / c4) ** t;
+      // --- Rates: speed = note rate x speed slider; pitch = (note rate or 1) x pitch slider.
+      const speed = () => noteRate * Number($('speed').value);
+      const pitch = () => ($('pitch-follows').checked ? noteRate : 1) * Number($('pitch').value);
+
+      function sendRate() {
+        const s = speed();
+        const p = pitch();
+        send({ type: 'setRate', speed: s, pitch: p });
+        $('speed-readout').textContent = `${Number($('speed').value).toFixed(2)} × note`;
+        $('pitch-readout').textContent = `${Number($('pitch').value).toFixed(2)} × ${
+          $('pitch-follows').checked ? 'note' : '1x'
+        }`;
+        $('rate-summary').textContent = `Speed ${s.toFixed(3)}x, pitch ${p.toFixed(3)}x${
+          Math.abs(s - p) < 1e-9 ? ' (tape)' : ''
+        }`;
+        sendMoveRate();
       }
 
+      function setNote(midiNote) {
+        noteRate = midiToPlaybackRate(midiNote);
+        $('note').textContent = `MIDI ${midiNote} (${noteRate.toFixed(3)}x)`;
+        sendRate();
+        send({ type: 'setNoteGap', gap: ctx.sampleRate / midiToFrequency(midiNote) });
+      }
+
+      // --- Loop
+      // Log scale from one C4 period (slider 0) to MAX_LOOP_SECONDS (slider max).
       function sendLength() {
-        const length = loopLength();
+        const slider = $('length');
+        const c4 = sourceRate / C4_HZ;
+        const max = sourceRate * MAX_LOOP_SECONDS;
+        const t = slider.value / slider.max;
+        const length = t === 0 ? c4 : c4 * (max / c4) ** t;
         const ms = (length / sourceRate) * 1000;
-        readout.textContent = `${ms.toFixed(2)} ms (${(sourceRate / length).toFixed(2)} Hz)${
-          slider.value === '0' ? ' = C4' : ''
-        }`;
-        node.port.postMessage({ type: 'setLoopLength', length });
+        $('length-readout').textContent = `${ms.toFixed(2)} ms (${(sourceRate / length).toFixed(
+          2,
+        )} Hz)${t === 0 ? ' = C4' : ''}`;
+        send({ type: 'setLoopLength', length });
       }
 
       // Near the end of the source the voice clamps the start so the loop fits.
       function sendStart() {
-        const start = (position.value / position.max) * sourceLength;
-        positionReadout.textContent = `${(start / sourceRate).toFixed(3)} s`;
-        node.port.postMessage({ type: 'setLoopStart', start });
+        const start = ($('position').value / $('position').max) * sourceLength;
+        $('position-readout').textContent = `${(start / sourceRate).toFixed(3)} s`;
+        send({ type: 'setLoopStart', start });
       }
 
       function sendMoveRate() {
-        const factor = Number(moveRate.value);
-        moveRateReadout.textContent = `${factor.toFixed(2)}x playback rate`;
-        node.port.postMessage({ type: 'setLoopMoveRate', rate: moving ? factor * speed() : 0 });
-        move.textContent = moving ? 'Stop moving' : 'Move loop';
+        const factor = Number($('move-rate').value);
+        const moving = $('move').checked;
+        $('move-rate').disabled = !moving;
+        $('move-rate-readout').textContent = `${factor.toFixed(2)} × speed`;
+        send({ type: 'setLoopMoveRate', rate: moving ? factor * speed() : 0 });
       }
 
-      fileInput.addEventListener('change', async () => {
-        const file = fileInput.files[0];
+      // --- Windows
+      function sendRule() {
+        const rule = $('window-rule').value;
+        send({ type: 'setWindowRule', rule });
+        // 'note' ignores the length; 'loop' uses it as the longest window.
+        $('window').disabled = rule === 'note';
+        sendWindow();
+      }
+
+      // Log scale, 1 ms to 500 ms; default ~60 ms (Spotykach).
+      function sendWindow() {
+        const ms = 500 ** ($('window').value / $('window').max);
+        const rule = $('window-rule').value;
+        $('window-readout').textContent =
+          rule === 'note'
+            ? 'set by the note'
+            : `${ms.toFixed(1)} ms${rule === 'loop' ? ' (longest)' : ''}`;
+        send({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
+      }
+
+      function sendFade() {
+        const ratio = Number($('fade').value);
+        $('fade-readout').textContent = `${Math.round(ratio * 100)}% of the window at each end`;
+        send({ type: 'setFadeRatio', ratio });
+      }
+
+      // --- Source and transport
+      $('file').addEventListener('change', async () => {
+        const file = $('file').files[0];
         if (!file) return;
         const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
         sourceRate = buffer.sampleRate;
@@ -120,107 +218,45 @@
         const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) =>
           buffer.getChannelData(i).slice(),
         );
-        node.port.postMessage(
+        send(
           { type: 'setSource', channels },
           channels.map((c) => c.buffer),
         );
-        node.port.postMessage({ type: 'setLoopMoveRange', range: MOVE_RANGE_SECONDS * sourceRate });
+        send({ type: 'setLoopMoveRange', range: MOVE_RANGE_SECONDS * sourceRate });
         sendLength();
         sendStart();
         playing = false;
-        toggle.textContent = 'Play';
-        toggle.disabled = false;
-        move.disabled = false;
+        $('toggle').textContent = 'Play';
+        $('toggle').disabled = false;
       });
 
-      toggle.addEventListener('click', async () => {
+      $('toggle').addEventListener('click', async () => {
         await ctx.resume();
         playing = !playing;
-        node.port.postMessage({ type: playing ? 'play' : 'stop' });
-        toggle.textContent = playing ? 'Stop' : 'Play';
+        send({ type: playing ? 'play' : 'stop' });
+        $('toggle').textContent = playing ? 'Stop' : 'Play';
       });
-
-      move.addEventListener('click', () => {
-        moving = !moving;
-        sendMoveRate();
-      });
-
-      const noteReadout = document.getElementById('note');
-      // Speed = note rate x speed slider. Read rate = (note rate or 1x) x multiplier.
-      const speedSlider = document.getElementById('speed');
-      const speedReadout = document.getElementById('speed-readout');
-      const readRate = document.getElementById('read-rate');
-      const readMul = document.getElementById('read-mul');
-      const readMulReadout = document.getElementById('read-mul-readout');
-      let readAtNote = true;
-      const speed = () => rate * Number(speedSlider.value);
-      function sendRate() {
-        const pitch = (readAtNote ? rate : 1) * Number(readMul.value);
-        node.port.postMessage({ type: 'setRate', speed: speed(), pitch });
-        readRate.textContent = `Read rate: ${readAtNote ? 'note' : '1x'}`;
-        speedReadout.textContent = `${Number(speedSlider.value).toFixed(2)}x note rate`;
-        readMulReadout.textContent = `${Number(readMul.value).toFixed(2)}x`;
-        sendMoveRate();
-      }
-      readRate.addEventListener('click', () => {
-        readAtNote = !readAtNote;
-        sendRate();
-      });
-      speedSlider.addEventListener('input', sendRate);
-      readMul.addEventListener('input', sendRate);
-
-      function setNote(midiNote) {
-        rate = midiToPlaybackRate(midiNote);
-        noteReadout.textContent = `MIDI ${midiNote} (${rate.toFixed(3)}x)`;
-        sendRate();
-        const gap = ctx.sampleRate / midiToFrequency(midiNote);
-        node.port.postMessage({ type: 'setNoteGap', gap });
-      }
 
       window.addEventListener('keydown', (event) => {
         const midiNote = keymap[event.code];
-        if (midiNote === undefined || event.repeat || event.metaKey || event.ctrlKey) return;
-        setNote(midiNote);
+        if (midiNote === undefined || event.metaKey || event.ctrlKey) return;
+        event.preventDefault(); // keep note keys from changing a focused select
+        if (!event.repeat) setNote(midiNote);
       });
 
-      // Log scale, 1 ms to 500 ms; default ~60 ms (Spotykach).
-      const windowSlider = document.getElementById('window');
-      const windowReadout = document.getElementById('window-readout');
-      function sendWindow() {
-        const ms = 500 ** (windowSlider.value / windowSlider.max);
-        windowReadout.textContent = `${ms.toFixed(1)} ms`;
-        node.port.postMessage({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
-      }
-      windowSlider.addEventListener('input', sendWindow);
-      sendWindow();
+      $('speed').addEventListener('input', sendRate);
+      $('pitch').addEventListener('input', sendRate);
+      $('pitch-follows').addEventListener('change', sendRate);
+      $('length').addEventListener('input', sendLength);
+      $('position').addEventListener('input', sendStart);
+      $('move').addEventListener('change', sendMoveRate);
+      $('move-rate').addEventListener('input', sendMoveRate);
+      $('window-rule').addEventListener('change', sendRule);
+      $('window').addEventListener('input', sendWindow);
+      $('fade').addEventListener('input', sendFade);
 
-      const fade = document.getElementById('fade');
-      const fadeReadout = document.getElementById('fade-readout');
-      function sendFade() {
-        const ratio = Number(fade.value);
-        fadeReadout.textContent = `${ratio.toFixed(2)} of the window (gap ${(1 - ratio).toFixed(2)})`;
-        node.port.postMessage({ type: 'setFadeRatio', ratio });
-      }
-      fade.addEventListener('input', sendFade);
+      sendRule();
       sendFade();
-
-      const windowRule = document.getElementById('window-rule');
-      const rules = {
-        loop: 'loop (shrink for short loops)',
-        note: 'note (start once per note period)',
-        fixed: 'fixed (Spotykach)',
-      };
-      const ruleNames = Object.keys(rules);
-      let rule = 'loop';
-      windowRule.addEventListener('click', () => {
-        rule = ruleNames[(ruleNames.indexOf(rule) + 1) % ruleNames.length];
-        node.port.postMessage({ type: 'setWindowRule', rule });
-        windowRule.textContent = `Window rule: ${rules[rule]}`;
-      });
-
-      slider.addEventListener('input', sendLength);
-      position.addEventListener('input', sendStart);
-      moveRate.addEventListener('input', sendMoveRate);
       sendLength();
       sendStart();
       setNote(60);
