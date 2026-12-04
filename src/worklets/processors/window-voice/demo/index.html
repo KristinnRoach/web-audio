@@ -40,6 +40,14 @@
       label:has(+ input:disabled) {
         opacity: 0.4;
       }
+      #diagram {
+        display: block;
+        width: 100%;
+        height: 260px;
+        background: #fafafa;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+      }
       .bar {
         display: flex;
         gap: 1rem;
@@ -58,6 +66,13 @@
     <p>Sample: <output id="sample">none</output></p>
     <p>Note (keyboard, C4 = 1x): <output id="note"></output></p>
     <p class="hint">Double-click a slider to reset it.</p>
+    <canvas id="diagram"></canvas>
+    <p id="diagram-summary"></p>
+    <p class="hint">
+      First four windows from Play, with the current settings. Up = position in the source, right =
+      output time. Red: the time position, wrapping inside the grey loop. Coloured lines: what each
+      window reads, fading with its gain. Bottom: each window's gain.
+    </p>
 
     <fieldset>
       <legend>Rates</legend>
@@ -125,7 +140,10 @@
         outputChannelCount: [2],
       });
       node.connect(ctx.destination);
-      const send = (message) => node.port.postMessage(message);
+      const send = (message, transfer) => {
+        node.port.postMessage(message, transfer);
+        track(message);
+      };
 
       let note = DEFAULT_NOTE;
       let noteRate = 1; // playback rate of the played note
@@ -214,6 +232,192 @@
         $('fade-readout').textContent = `${Math.round(ratio * 100)}% of the window at each end`;
         send({ type: 'setFadeRatio', ratio });
       }
+
+      // --- Diagram: the first windows after Play, worked out from the settings sent to the
+      // voice (not from playback). Mirrors WindowVoice; time position starts at the loop start.
+      const SHOWN_WINDOWS = 4;
+      const COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea'];
+      const model = {
+        speed: 1,
+        pitch: 1,
+        loopLength: 1, // source samples
+        windowLength: 1, // output samples
+        fadeRatio: 1 / 3,
+        rule: 'loop',
+        noteGap: 1, // output samples
+      };
+      let drawPending = false;
+
+      function track(message) {
+        switch (message.type) {
+          case 'setRate':
+            model.speed = message.speed;
+            model.pitch = message.pitch;
+            break;
+          case 'setLoopLength':
+            model.loopLength = message.length;
+            break;
+          case 'setWindowLength':
+            model.windowLength = message.length;
+            break;
+          case 'setWindowRule':
+            model.rule = message.rule;
+            break;
+          case 'setFadeRatio':
+            model.fadeRatio = message.ratio;
+            break;
+          case 'setNoteGap':
+            model.noteGap = message.gap;
+            break;
+          default:
+            return;
+        }
+        if (drawPending) return;
+        drawPending = true;
+        requestAnimationFrame(() => {
+          drawPending = false;
+          drawDiagram();
+        });
+      }
+
+      const wrap = (x, length) => ((x % length) + length) % length;
+
+      // Same as WindowVoice#startWindow.
+      function windowShape() {
+        const { rule, fadeRatio } = model;
+        const forGap = (gap) => gap / (1 - fadeRatio);
+        let length = model.windowLength;
+        if (rule === 'loop') {
+          length = Math.min(length, forGap(model.loopLength / (Math.abs(model.speed) || 1)));
+        } else if (rule === 'note') {
+          length = forGap(model.noteGap);
+        }
+        const size = Math.max(3, length);
+        const fade = Math.max(1, size * fadeRatio);
+        return { size, fade, gap: size - fade };
+      }
+
+      // Same as WindowVoice#gain (sin² fades).
+      function gainAt(t, size, fade) {
+        const edge = Math.min(t, size - t);
+        if (edge >= fade) return 1;
+        return Math.sin((Math.PI / 2) * (edge / fade)) ** 2;
+      }
+
+      function drawDiagram() {
+        const canvas = $('diagram');
+        const g = canvas.getContext('2d');
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        const dpr = devicePixelRatio;
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+
+        const { speed, pitch, loopLength: loop } = model;
+        const { size, fade, gap } = windowShape();
+        const windows = Array.from({ length: SHOWN_WINDOWS }, (_, k) => ({
+          t: k * gap,
+          start: wrap(speed * k * gap, loop),
+        }));
+        const tEnd = (SHOWN_WINDOWS - 1) * gap + size;
+
+        // Source range: the loop plus everything a window reads (reads run past the loop).
+        let lo = 0;
+        let hi = loop;
+        for (const { start } of windows) {
+          lo = Math.min(lo, start + pitch * size);
+          hi = Math.max(hi, start + pitch * size);
+        }
+        const pad = (hi - lo) * 0.05;
+        lo -= pad;
+        hi += pad;
+
+        const left = 8;
+        const right = w - 8;
+        const srcTop = 8;
+        const srcBottom = h - 80;
+        const envTop = h - 70;
+        const envBottom = h - 24;
+        const x = (t) => left + (t / tEnd) * (right - left);
+        const y = (p) => srcBottom - ((p - lo) / (hi - lo)) * (srcBottom - srcTop);
+        const outMs = (samples) => `${((samples / ctx.sampleRate) * 1000).toFixed(1)} ms`;
+
+        // Loop
+        g.fillStyle = '#e5e5e5';
+        g.fillRect(left, y(loop), right - left, y(0) - y(loop));
+        g.fillStyle = '#777';
+        g.font = '11px system-ui, sans-serif';
+        g.fillText('loop', left + 4, y(loop) + 12);
+
+        // Windows: each reads from its start at `pitch`, faded by its gain.
+        const pieces = 48;
+        windows.forEach(({ t: t0, start }, k) => {
+          const color = COLORS[k % COLORS.length];
+          g.strokeStyle = color;
+          g.fillStyle = color;
+          g.lineWidth = 3;
+          for (let i = 0; i < pieces; i++) {
+            const a = (i / pieces) * size;
+            const b = ((i + 1) / pieces) * size;
+            g.globalAlpha = Math.max(0.08, gainAt((a + b) / 2, size, fade));
+            g.beginPath();
+            g.moveTo(x(t0 + a), y(start + pitch * a));
+            g.lineTo(x(t0 + b), y(start + pitch * b));
+            g.stroke();
+          }
+          g.globalAlpha = 1;
+          g.beginPath();
+          g.arc(x(t0), y(start), 3.5, 0, Math.PI * 2);
+          g.fill();
+
+          // Gain
+          g.globalAlpha = 0.25;
+          g.beginPath();
+          g.moveTo(x(t0), envBottom);
+          for (let i = 0; i <= pieces; i++) {
+            const a = (i / pieces) * size;
+            g.lineTo(x(t0 + a), envBottom - gainAt(a, size, fade) * (envBottom - envTop));
+          }
+          g.closePath();
+          g.fill();
+          g.globalAlpha = 1;
+          g.lineWidth = 1.5;
+          g.stroke();
+        });
+
+        // Time position: moves at `speed`, wraps inside the loop. Drawn per loop pass m,
+        // where the unwrapped position speed * t lies in [m * loop, (m + 1) * loop).
+        g.strokeStyle = '#dc2626';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        const u1 = speed * tEnd;
+        const mFirst = Math.floor(Math.min(0, u1) / loop);
+        const mLast = Math.min(Math.floor(Math.max(0, u1) / loop), mFirst + 5000);
+        for (let m = mFirst; m <= mLast; m++) {
+          const ua = Math.max(Math.min(0, u1), m * loop);
+          const ub = Math.min(Math.max(0, u1), (m + 1) * loop);
+          if (ub <= ua && speed !== 0) continue;
+          const ta = speed === 0 ? 0 : ua / speed;
+          const tb = speed === 0 ? tEnd : ub / speed;
+          g.moveTo(x(ta), y(ua - m * loop));
+          g.lineTo(x(tb), y(ub - m * loop));
+        }
+        g.stroke();
+
+        g.fillStyle = '#777';
+        g.fillText('0', left, h - 8);
+        g.textAlign = 'right';
+        g.fillText(`${outMs(tEnd)} output time`, right, h - 8);
+        g.textAlign = 'left';
+
+        const passes = (speed * gap) / loop;
+        $('diagram-summary').textContent =
+          `Window ${outMs(size)}, fade ${outMs(fade)}, a new window every ${outMs(gap)}. ` +
+          `Between starts the time position moves ${passes.toFixed(2)} loops.`;
+      }
+      window.addEventListener('resize', drawDiagram);
 
       // --- Source and transport
       async function loadSample(file) {
