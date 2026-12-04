@@ -60,18 +60,21 @@
     <h1>Window voice</h1>
     <div class="bar">
       <input type="file" id="file" accept="audio/*" />
-      <button id="toggle" disabled>Play</button>
+      <label><input type="checkbox" id="hold" /> Hold</label>
       <button id="reset">Reset all</button>
     </div>
     <p>Sample: <output id="sample">none</output></p>
-    <p>Note (keyboard, C4 = 1x): <output id="note"></output></p>
+    <p>
+      Keys play notes (C4 = 1x, up to 6 at once). Hold keeps them on after you let go. Last note:
+      <output id="note"></output>
+    </p>
     <p class="hint">Double-click a slider to reset it.</p>
     <canvas id="diagram"></canvas>
     <p id="diagram-summary"></p>
     <p class="hint">
-      First four windows from Play, with the current settings. Up = position in the source, right =
-      output time. Red: the time position, wrapping inside the grey loop. Coloured lines: what each
-      window reads, fading with its gain. Bottom: each window's gain.
+      First four windows of the last note, with the current settings. Up = position in the source,
+      right = output time. Red: the time position, wrapping inside the grey loop. Coloured lines:
+      what each window reads, fading with its gain. Bottom: each window's gain.
     </p>
 
     <fieldset>
@@ -90,9 +93,13 @@
 
     <fieldset>
       <legend>Loop</legend>
-      <p class="hint">The range the time position wraps inside.</p>
+      <p class="hint">
+        The range the time position wraps inside. Off: notes play on from the loop start to the end
+        of the source.
+      </p>
+      <label><input type="checkbox" id="loop" checked /> Loop (Caps Lock)</label>
       <label for="length">Length: <output id="length-readout"></output></label>
-      <input type="range" id="length" min="0" max="1000" value="1000" />
+      <input type="range" id="length" min="0" max="1000" value="711" />
       <label for="position">Start: <output id="position-readout"></output></label>
       <input type="range" id="position" min="0" max="10000" value="0" />
       <label><input type="checkbox" id="move" /> Move loop start</label>
@@ -126,7 +133,7 @@
       } from '/src/utils/music-theory/utils/core-utils.ts';
 
       const C4_HZ = 261.63;
-      const MAX_LOOP_SECONDS = 0.2;
+      const MAX_LOOP_SECONDS = 1;
       const MOVE_RANGE_SECONDS = 0.5;
       const DEFAULT_NOTE = 60;
       const STORAGE_KEY = 'window-voice-demo';
@@ -145,40 +152,70 @@
         track(message);
       };
 
-      let note = DEFAULT_NOTE;
-      let noteRate = 1; // playback rate of the played note
+      let note = DEFAULT_NOTE; // last note played; the diagram and readouts show it
       let sourceLength = 0;
       let sourceRate = ctx.sampleRate;
-      let playing = false;
+      const sounding = new Set(); // notes on: keys down, or kept by Hold
+      const down = new Set(); // note keys down
 
-      // --- Rates: speed = note rate x speed slider; pitch = (note rate or 1) x pitch slider.
-      const speed = () => noteRate * Number($('speed').value);
-      const pitch = () => ($('pitch-follows').checked ? noteRate : 1) * Number($('pitch').value);
+      // --- Notes: speed = note rate x speed slider; pitch = (note rate or 1) x pitch slider.
+      function noteSettings(midiNote) {
+        const rate = midiToPlaybackRate(midiNote);
+        const speed = rate * Number($('speed').value);
+        const pitch = ($('pitch-follows').checked ? rate : 1) * Number($('pitch').value);
+        const moveRate = $('move').checked ? Number($('move-rate').value) * speed : 0;
+        const noteGap = ctx.sampleRate / midiToFrequency(midiNote);
+        return { note: midiNote, speed, pitch, noteGap, moveRate };
+      }
 
-      function sendRate() {
-        const s = speed();
-        const p = pitch();
-        send({ type: 'setRate', speed: s, pitch: p });
+      function showLastNote() {
+        const settings = noteSettings(note);
+        const { speed: s, pitch: p } = settings;
+        $('note').textContent = `MIDI ${note} (${midiToPlaybackRate(note).toFixed(3)}x)`;
         $('speed-readout').textContent = `${Number($('speed').value).toFixed(2)} × note`;
         $('pitch-readout').textContent = `${Number($('pitch').value).toFixed(2)} × ${
           $('pitch-follows').checked ? 'note' : '1x'
         }`;
-        $('rate-summary').textContent = `Speed ${s.toFixed(3)}x, pitch ${p.toFixed(3)}x${
-          Math.abs(s - p) < 1e-9 ? ' (tape)' : ''
-        }`;
-        sendMoveRate();
+        $('rate-summary').textContent = `Last note: speed ${s.toFixed(3)}x, pitch ${p.toFixed(
+          3,
+        )}x${Math.abs(s - p) < 1e-9 ? ' (tape)' : ''}`;
+        showNote(settings);
       }
 
-      function setNote(midiNote) {
+      // After a rate or move setting changes: update every note that is on.
+      function sendNotes() {
+        for (const n of sounding) send({ type: 'setNote', ...noteSettings(n) });
+        showLastNote();
+      }
+
+      function noteOn(midiNote) {
+        ctx.resume();
         note = midiNote;
-        noteRate = midiToPlaybackRate(midiNote);
-        $('note').textContent = `MIDI ${midiNote} (${noteRate.toFixed(3)}x)`;
-        sendRate();
-        send({ type: 'setNoteGap', gap: ctx.sampleRate / midiToFrequency(midiNote) });
+        sounding.add(midiNote);
+        send({ type: 'noteOn', ...noteSettings(midiNote) });
+        showLastNote();
+        saveControls();
+      }
+
+      function noteOff(midiNote) {
+        if (!sounding.delete(midiNote)) return;
+        send({ type: 'noteOff', note: midiNote });
+      }
+
+      function keyUp(midiNote) {
+        down.delete(midiNote);
+        if (!$('hold').checked) noteOff(midiNote);
       }
 
       // --- Loop
+      function sendLoop() {
+        const on = $('loop').checked;
+        $('length').disabled = !on;
+        send({ type: 'setLoop', on });
+      }
+
       // Log scale from one C4 period (slider 0) to MAX_LOOP_SECONDS (slider max).
+      // Default 711 ≈ 200 ms.
       function sendLength() {
         const slider = $('length');
         const c4 = sourceRate / C4_HZ;
@@ -204,7 +241,7 @@
         const moving = $('move').checked;
         $('move-rate').disabled = !moving;
         $('move-rate-readout').textContent = `${factor.toFixed(2)} × speed`;
-        send({ type: 'setLoopMoveRate', rate: moving ? factor * speed() : 0 });
+        sendNotes();
       }
 
       // --- Windows
@@ -240,6 +277,7 @@
       const model = {
         speed: 1,
         pitch: 1,
+        loop: true,
         loopLength: 1, // source samples
         windowLength: 1, // output samples
         fadeRatio: 1 / 3,
@@ -250,10 +288,6 @@
 
       function track(message) {
         switch (message.type) {
-          case 'setRate':
-            model.speed = message.speed;
-            model.pitch = message.pitch;
-            break;
           case 'setLoopLength':
             model.loopLength = message.length;
             break;
@@ -263,15 +297,24 @@
           case 'setWindowRule':
             model.rule = message.rule;
             break;
+          case 'setLoop':
+            model.loop = message.on;
+            break;
           case 'setFadeRatio':
             model.fadeRatio = message.ratio;
-            break;
-          case 'setNoteGap':
-            model.noteGap = message.gap;
             break;
           default:
             return;
         }
+        scheduleDraw();
+      }
+
+      function showNote({ speed, pitch, noteGap }) {
+        Object.assign(model, { speed, pitch, noteGap });
+        scheduleDraw();
+      }
+
+      function scheduleDraw() {
         if (drawPending) return;
         drawPending = true;
         requestAnimationFrame(() => {
@@ -287,7 +330,7 @@
         const { rule, fadeRatio } = model;
         const forGap = (gap) => gap / (1 - fadeRatio);
         let length = model.windowLength;
-        if (rule === 'loop') {
+        if (rule === 'loop' && model.loop) {
           length = Math.min(length, forGap(model.loopLength / (Math.abs(model.speed) || 1)));
         } else if (rule === 'note') {
           length = forGap(model.noteGap);
@@ -315,21 +358,22 @@
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, w, h);
 
-        const { speed, pitch, loopLength: loop } = model;
+        const { speed, pitch, loop: looping, loopLength: loop } = model;
         const { size, fade, gap } = windowShape();
         const windows = Array.from({ length: SHOWN_WINDOWS }, (_, k) => ({
           t: k * gap,
-          start: wrap(speed * k * gap, loop),
+          start: looping ? wrap(speed * k * gap, loop) : speed * k * gap,
         }));
         const tEnd = (SHOWN_WINDOWS - 1) * gap + size;
 
         // Source range: the loop plus everything a window reads (reads run past the loop).
         let lo = 0;
-        let hi = loop;
+        let hi = looping ? loop : 0;
         for (const { start } of windows) {
-          lo = Math.min(lo, start + pitch * size);
-          hi = Math.max(hi, start + pitch * size);
+          lo = Math.min(lo, start, start + pitch * size);
+          hi = Math.max(hi, start, start + pitch * size);
         }
+        if (hi - lo < 1) hi = lo + 1;
         const pad = (hi - lo) * 0.05;
         lo -= pad;
         hi += pad;
@@ -344,12 +388,19 @@
         const y = (p) => srcBottom - ((p - lo) / (hi - lo)) * (srcBottom - srcTop);
         const outMs = (samples) => `${((samples / ctx.sampleRate) * 1000).toFixed(1)} ms`;
 
-        // Loop
-        g.fillStyle = '#e5e5e5';
-        g.fillRect(left, y(loop), right - left, y(0) - y(loop));
-        g.fillStyle = '#777';
+        // Loop, or with the loop off just its start
         g.font = '11px system-ui, sans-serif';
-        g.fillText('loop', left + 4, y(loop) + 12);
+        if (looping) {
+          g.fillStyle = '#e5e5e5';
+          g.fillRect(left, y(loop), right - left, y(0) - y(loop));
+          g.fillStyle = '#777';
+          g.fillText('loop', left + 4, y(loop) + 12);
+        } else {
+          g.fillStyle = '#ccc';
+          g.fillRect(left, y(0), right - left, 1);
+          g.fillStyle = '#777';
+          g.fillText('loop start (loop off)', left + 4, y(0) - 4);
+        }
 
         // Windows: each reads from its start at `pitch`, faded by its gain.
         const pieces = 48;
@@ -393,9 +444,13 @@
         g.lineWidth = 1.5;
         g.beginPath();
         const u1 = speed * tEnd;
+        if (!looping) {
+          g.moveTo(x(0), y(0));
+          g.lineTo(x(tEnd), y(u1));
+        }
         const mFirst = Math.floor(Math.min(0, u1) / loop);
         const mLast = Math.min(Math.floor(Math.max(0, u1) / loop), mFirst + 5000);
-        for (let m = mFirst; m <= mLast; m++) {
+        for (let m = mFirst; looping && m <= mLast; m++) {
           const ua = Math.max(Math.min(0, u1), m * loop);
           const ub = Math.min(Math.max(0, u1), (m + 1) * loop);
           if (ub <= ua && speed !== 0) continue;
@@ -412,10 +467,13 @@
         g.fillText(`${outMs(tEnd)} output time`, right, h - 8);
         g.textAlign = 'left';
 
-        const passes = (speed * gap) / loop;
+        const step = speed * gap;
+        const moved = looping
+          ? `${(step / loop).toFixed(2)} loops`
+          : `${((step / sourceRate) * 1000).toFixed(1)} ms of the source`;
         $('diagram-summary').textContent =
           `Window ${outMs(size)}, fade ${outMs(fade)}, a new window every ${outMs(gap)}. ` +
-          `Between starts the time position moves ${passes.toFixed(2)} loops.`;
+          `Between starts the time position moves ${moved}.`;
       }
       window.addEventListener('resize', drawDiagram);
 
@@ -435,9 +493,7 @@
         send({ type: 'setLoopMoveRange', range: MOVE_RANGE_SECONDS * sourceRate });
         sendLength();
         sendStart();
-        playing = false;
-        $('toggle').textContent = 'Play';
-        $('toggle').disabled = false;
+        sounding.clear(); // setSource silences every voice
       }
 
       $('file').addEventListener('change', async () => {
@@ -447,20 +503,41 @@
         saveSample(file);
       });
 
-      $('toggle').addEventListener('click', async () => {
-        await ctx.resume();
-        playing = !playing;
-        send({ type: playing ? 'play' : 'stop' });
-        $('toggle').textContent = playing ? 'Stop' : 'Play';
-      });
-
       window.addEventListener('keydown', (event) => {
         const midiNote = keymap[event.code];
         if (midiNote === undefined || event.metaKey || event.ctrlKey) return;
         event.preventDefault(); // keep note keys from changing a focused select
         if (event.repeat) return;
-        setNote(midiNote);
+        down.add(midiNote);
+        noteOn(midiNote);
+      });
+      window.addEventListener('keyup', (event) => {
+        const midiNote = keymap[event.code];
+        if (midiNote !== undefined) keyUp(midiNote);
+      });
+      // Key-ups are lost while the page is in the background.
+      window.addEventListener('blur', () => {
+        for (const n of down) keyUp(n);
+      });
+      // Caps Lock toggles the loop. macOS sends only a keydown when it turns on and only a
+      // keyup when it turns off; other systems send both per press. So toggle on each change
+      // of the Caps Lock state.
+      let capsLock = null;
+      function onCapsLock(event) {
+        if (event.code !== 'CapsLock') return;
+        const on = event.getModifierState('CapsLock');
+        if (on === capsLock) return;
+        capsLock = on;
+        $('loop').checked = !$('loop').checked;
+        sendLoop();
         saveControls();
+      }
+      window.addEventListener('keydown', onCapsLock);
+      window.addEventListener('keyup', onCapsLock);
+
+      $('hold').addEventListener('change', () => {
+        if ($('hold').checked) return;
+        for (const n of sounding) if (!down.has(n)) noteOff(n);
       });
 
       // --- Defaults and storage
@@ -483,11 +560,12 @@
 
       // Re-sends every control, after changing several at once.
       function sendAll() {
+        sendLoop();
         sendRule();
         sendFade();
         sendLength();
         sendStart();
-        setNote(note);
+        sendMoveRate(); // also sends the rates of every note that is on
       }
 
       function saveControls() {
@@ -544,9 +622,10 @@
       const restoreSample = () =>
         sampleStore('readonly', (store) => store.get('sample')).catch(() => undefined);
 
-      $('speed').addEventListener('input', sendRate);
-      $('pitch').addEventListener('input', sendRate);
-      $('pitch-follows').addEventListener('change', sendRate);
+      $('speed').addEventListener('input', sendNotes);
+      $('pitch').addEventListener('input', sendNotes);
+      $('pitch-follows').addEventListener('change', sendNotes);
+      $('loop').addEventListener('change', sendLoop);
       $('length').addEventListener('input', sendLength);
       $('position').addEventListener('input', sendStart);
       $('move').addEventListener('change', sendMoveRate);

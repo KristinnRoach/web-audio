@@ -5,6 +5,8 @@
 // crossfaded. Only the time position wraps at the loop edge; a window reads straight on, so
 // loop wraps and loop edits are heard at the next window start, as in Spotykach.
 // Reads wrap around the whole source, like Spotykach's Buffer::read_linear.
+// With `loop` off, the time position plays on from the loop start to the source edge, then
+// the voice stops and its windows fade out.
 // The loop start can move at `loopMoveRate`, wrapping within `loopMoveRange` from where
 // it was set (or the whole source).
 // Windows latch their length when they start. The fade is a third of the window, Spotykach's
@@ -30,6 +32,7 @@ export class WindowVoice {
   pitch = 1;
   loopStart = 0; // source samples, fractional while moving
   loopLength = 1;
+  loop = true; // false: play on from the loop start to the source edge, then stop
   loopMoveRate = 0; // source samples per output sample
   loopMoveRange = Infinity; // source samples the loop start travels before wrapping
   position = 0; // time position in the source, kept inside the loop
@@ -101,6 +104,11 @@ export class WindowVoice {
     this.#startWindow();
   }
 
+  /** True while any window sounds, including fade-outs after `stop`. */
+  get sounding() {
+    return this.#windows.some((w) => w.active);
+  }
+
   /** No new windows; active ones fade out. */
   stop() {
     this.playing = false;
@@ -137,9 +145,15 @@ export class WindowVoice {
         this.loopStart =
           span > 0 ? anchor + wrap(this.loopStart - anchor + this.loopMoveRate, span) : anchor;
       }
-      this.position =
-        this.loopStart + wrap(this.position + this.speed - this.loopStart, this.loopLength);
-      if (lateness >= 0) this.#startWindow(lateness);
+      if (this.loop) {
+        this.position =
+          this.loopStart + wrap(this.position + this.speed - this.loopStart, this.loopLength);
+      } else {
+        this.position += this.speed;
+        const outside = this.position < 0 || this.position >= this.#sourceLength - 1;
+        if (outside && this.playing) this.stop();
+      }
+      if (lateness >= 0 && this.playing) this.#startWindow(lateness);
     }
   }
 
@@ -147,7 +161,7 @@ export class WindowVoice {
   #startWindow(lateness = 0) {
     const w = this.#windows.find((candidate) => !candidate.active) ?? this.#oldestWindow();
     let length = this.windowLength;
-    if (this.windowRule === 'loop') {
+    if (this.windowRule === 'loop' && this.loop) {
       length = Math.min(length, this.#lengthForGap(this.loopLength / (Math.abs(this.speed) || 1)));
     } else if (this.windowRule === 'note') {
       length = this.#lengthForGap(this.noteGap);
@@ -156,9 +170,8 @@ export class WindowVoice {
     // Start as if at the exact due time: back-date the time position, read ahead by the lateness.
     w.iterator = lateness;
     w.offset = lateness * this.pitch;
-    w.start =
-      this.loopStart +
-      wrap(this.position - lateness * this.speed - this.loopStart, this.loopLength);
+    const due = this.position - lateness * this.speed;
+    w.start = this.loop ? this.loopStart + wrap(due - this.loopStart, this.loopLength) : due;
     w.size = Math.max(3, length);
     w.fade = Math.max(1, w.size * this.fadeRatio);
   }
