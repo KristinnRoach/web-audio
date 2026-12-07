@@ -37,7 +37,8 @@
         display: block;
         width: 100%;
       }
-      label:has(+ input:disabled) {
+      label:has(+ input:disabled),
+      label:has(input:disabled) {
         opacity: 0.4;
       }
       #diagram {
@@ -94,7 +95,9 @@
       </p>
       <div class="row">
         <label for="speed">Speed: <output id="speed-readout"></output></label>
-        <label class="small"><input type="checkbox" id="speed-linear" /> linear tracking</label>
+        <label class="small" title="No effect when Speed tracking is 0 or 1, or Speed is 0"
+          ><input type="checkbox" id="speed-linear" /> linear tracking</label
+        >
       </div>
       <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
       <label for="speed-tracking"
@@ -206,6 +209,13 @@
       }
 
       function showLastNote() {
+        // Both blends give the same speed at tracking 0 (1x) and 1 (the note rate).
+        const speedTracking = Number($('speed-tracking').value);
+        $('speed-linear').disabled =
+          speedTracking === 0 || speedTracking === 1 || Number($('speed').value) === 0;
+        // Tracking only scales the slider value, so it has no effect when the slider is at 0.
+        $('speed-tracking').disabled = Number($('speed').value) === 0;
+        $('pitch-tracking').disabled = Number($('pitch').value) === 0;
         const settings = noteSettings(note);
         // Readouts leave out the sample-rate scaling: 1x = the sample's own speed.
         const s = settings.speed / (sourceRate / ctx.sampleRate);
