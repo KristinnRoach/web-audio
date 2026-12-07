@@ -43,6 +43,8 @@ export class WindowVoice {
   // 'loop' (default): min(windowLength, gap of loop length / speed), so loops shorter than the
   //   window gap start windows one loop length apart and every window reads the same offset.
   // 'note': gap of noteGap, so windows start once per period of the played note.
+  // 'edge': splits each loop pass into the fewest equal gaps no longer than windowLength's
+  //   gap, and snaps window starts to that grid, so a window starts on every loop edge.
   // 'fixed': windowLength, as in Spotykach.
   windowRule = 'loop';
   noteGap = 1; // output samples per period of the played note
@@ -161,7 +163,10 @@ export class WindowVoice {
   #startWindow(lateness = 0) {
     const w = this.#windows.find((candidate) => !candidate.active) ?? this.#oldestWindow();
     let length = this.windowLength;
-    if (this.windowRule === 'loop' && this.loop) {
+    let gridStep = 0; // source samples between snapped starts; 0 = no snapping
+    if (this.windowRule === 'edge' && this.loop && this.speed !== 0) {
+      ({ length, gridStep } = this.#edgeGrid());
+    } else if (this.windowRule === 'loop' && this.loop) {
       length = Math.min(length, this.#lengthForGap(this.loopLength / (Math.abs(this.speed) || 1)));
     } else if (this.windowRule === 'note') {
       length = this.#lengthForGap(this.noteGap);
@@ -171,7 +176,13 @@ export class WindowVoice {
     w.iterator = lateness;
     w.offset = lateness * this.pitch;
     const due = this.position - lateness * this.speed;
-    w.start = this.loop ? this.loopStart + wrap(due - this.loopStart, this.loopLength) : due;
+    if (this.loop) {
+      let offset = wrap(due - this.loopStart, this.loopLength);
+      if (gridStep) offset = wrap(Math.round(offset / gridStep) * gridStep, this.loopLength);
+      w.start = this.loopStart + offset;
+    } else {
+      w.start = due;
+    }
     w.size = Math.max(3, length);
     w.fade = Math.max(1, w.size * this.fadeRatio);
   }
@@ -182,6 +193,13 @@ export class WindowVoice {
   // fade). Remove if the final model keeps window length fixed.
   #oldestWindow() {
     return this.#windows.reduce((a, b) => (b.iterator > a.iterator ? b : a));
+  }
+
+  // 'edge' rule: equal gaps that divide one loop pass, so starts land on every loop edge.
+  #edgeGrid() {
+    const pass = this.loopLength / Math.abs(this.speed); // output samples
+    const steps = Math.max(1, Math.ceil(pass / ((1 - this.fadeRatio) * this.windowLength)));
+    return { length: this.#lengthForGap(pass / steps), gridStep: this.loopLength / steps };
   }
 
   // Window length whose gap between starts (window - fade) is `gap`.

@@ -48,6 +48,15 @@
         border: 1px solid #ddd;
         border-radius: 4px;
       }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 1rem;
+      }
+      .small {
+        font-size: 0.85em;
+      }
       .bar {
         display: flex;
         gap: 1rem;
@@ -83,9 +92,19 @@
         Speed moves the time position through the loop. Pitch is how fast each window reads the
         source. Equal = tape.
       </p>
-      <label for="speed">Speed: <output id="speed-readout"></output></label>
+      <div class="row">
+        <label for="speed">Speed: <output id="speed-readout"></output></label>
+        <label class="small"><input type="checkbox" id="speed-linear" /> linear tracking</label>
+      </div>
       <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
-      <label><input type="checkbox" id="pitch-follows" checked /> Pitch follows note</label>
+      <label for="speed-tracking"
+        >Speed tracking: <output id="speed-tracking-readout"></output
+      ></label>
+      <input type="range" id="speed-tracking" min="-1" max="2" step="0.01" value="1" />
+      <label for="pitch-tracking"
+        >Pitch tracking: <output id="pitch-tracking-readout"></output
+      ></label>
+      <input type="range" id="pitch-tracking" min="-1" max="2" step="0.01" value="1" />
       <label for="pitch">Pitch: <output id="pitch-readout"></output></label>
       <input type="range" id="pitch" min="-2" max="2" step="0.01" value="1" />
       <p class="hint" id="rate-summary"></p>
@@ -116,6 +135,7 @@
       <label for="window-rule">Rule</label>
       <select id="window-rule">
         <option value="loop">loop: shrink so short loops get one start per pass</option>
+        <option value="edge">edge: equal windows per loop pass, one starting at every edge</option>
         <option value="note">note: one start per period of the played note</option>
         <option value="fixed">fixed: always the set length (Spotykach)</option>
       </select>
@@ -158,11 +178,28 @@
       const sounding = new Set(); // notes on: keys down, or kept by Hold
       const down = new Set(); // note keys down
 
-      // --- Notes: speed = note rate x speed slider; pitch = (note rate or 1) x pitch slider.
+      // --- Notes: speed = tracked note rate x speed slider; same for pitch.
+      // Tracking blends a rate between 1x (0) and following the note (1).
+      // Exponential, rate ** t: every key steps by the same interval (0.5: an octave plays a
+      // tritone). Never reaches zero.
+      // Linear, 1 + t * (rate - 1), Speed only: equal steps in rate, so low notes are compressed
+      // more than high ones. Outside 0–1 it reaches zero (freeze) and goes negative (reverse) at
+      // some notes.
+      function tracked(rate, tracking, linear) {
+        return linear ? 1 + tracking * (rate - 1) : rate ** tracking;
+      }
+
       function noteSettings(midiNote) {
         const rate = midiToPlaybackRate(midiNote);
-        const speed = rate * Number($('speed').value);
-        const pitch = ($('pitch-follows').checked ? rate : 1) * Number($('pitch').value);
+        const speedTracking = Number($('speed-tracking').value);
+        const pitchTracking = Number($('pitch-tracking').value);
+        let speed =
+          tracked(rate, speedTracking, $('speed-linear').checked) * Number($('speed').value);
+        let pitch = tracked(rate, pitchTracking, false) * Number($('pitch').value);
+        // Speed and pitch are in source samples per output sample: scale so the note plays at
+        // its pitch when the sample's rate differs from the output rate.
+        speed *= sourceRate / ctx.sampleRate;
+        pitch *= sourceRate / ctx.sampleRate;
         const moveRate = $('move').checked ? Number($('move-rate').value) * speed : 0;
         const noteGap = ctx.sampleRate / midiToFrequency(midiNote);
         return { note: midiNote, speed, pitch, noteGap, moveRate };
@@ -170,12 +207,14 @@
 
       function showLastNote() {
         const settings = noteSettings(note);
-        const { speed: s, pitch: p } = settings;
+        // Readouts leave out the sample-rate scaling: 1x = the sample's own speed.
+        const s = settings.speed / (sourceRate / ctx.sampleRate);
+        const p = settings.pitch / (sourceRate / ctx.sampleRate);
         $('note').textContent = `MIDI ${note} (${midiToPlaybackRate(note).toFixed(3)}x)`;
-        $('speed-readout').textContent = `${Number($('speed').value).toFixed(2)} × note`;
-        $('pitch-readout').textContent = `${Number($('pitch').value).toFixed(2)} × ${
-          $('pitch-follows').checked ? 'note' : '1x'
-        }`;
+        $('speed-tracking-readout').textContent = Number($('speed-tracking').value).toFixed(2);
+        $('speed-readout').textContent = `${Number($('speed').value).toFixed(2)} × tracked note`;
+        $('pitch-tracking-readout').textContent = Number($('pitch-tracking').value).toFixed(2);
+        $('pitch-readout').textContent = `${Number($('pitch').value).toFixed(2)} × tracked note`;
         $('rate-summary').textContent = `Last note: speed ${s.toFixed(3)}x, pitch ${p.toFixed(
           3,
         )}x${Math.abs(s - p) < 1e-9 ? ' (tape)' : ''}`;
@@ -260,7 +299,7 @@
         $('window-readout').textContent =
           rule === 'note'
             ? 'set by the note'
-            : `${ms.toFixed(1)} ms${rule === 'loop' ? ' (longest)' : ''}`;
+            : `${ms.toFixed(1)} ms${rule === 'loop' || rule === 'edge' ? ' (longest)' : ''}`;
         send({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
       }
 
@@ -330,7 +369,11 @@
         const { rule, fadeRatio } = model;
         const forGap = (gap) => gap / (1 - fadeRatio);
         let length = model.windowLength;
-        if (rule === 'loop' && model.loop) {
+        if (rule === 'edge' && model.loop && model.speed !== 0) {
+          const pass = model.loopLength / Math.abs(model.speed);
+          const steps = Math.max(1, Math.ceil(pass / ((1 - fadeRatio) * model.windowLength)));
+          length = forGap(pass / steps);
+        } else if (rule === 'loop' && model.loop) {
           length = Math.min(length, forGap(model.loopLength / (Math.abs(model.speed) || 1)));
         } else if (rule === 'note') {
           length = forGap(model.noteGap);
@@ -494,6 +537,7 @@
         sendLength();
         sendStart();
         sounding.clear(); // setSource silences every voice
+        showLastNote(); // the diagram uses the new sample rate
       }
 
       $('file').addEventListener('change', async () => {
@@ -623,8 +667,10 @@
         sampleStore('readonly', (store) => store.get('sample')).catch(() => undefined);
 
       $('speed').addEventListener('input', sendNotes);
+      $('speed-tracking').addEventListener('input', sendNotes);
+      $('speed-linear').addEventListener('change', sendNotes);
       $('pitch').addEventListener('input', sendNotes);
-      $('pitch-follows').addEventListener('change', sendNotes);
+      $('pitch-tracking').addEventListener('input', sendNotes);
       $('loop').addEventListener('change', sendLoop);
       $('length').addEventListener('input', sendLength);
       $('position').addEventListener('input', sendStart);

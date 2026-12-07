@@ -7,7 +7,7 @@ import { WindowVoice } from './window-voice.js';
 // { type: 'setLoop', on } loop on or off (see WindowVoice.loop)
 // { type: 'setLoopMoveRange', range } in source samples
 // { type: 'setWindowLength', length } longest window, in output samples
-// { type: 'setWindowRule', rule } 'loop' | 'note' | 'fixed' (see WindowVoice.windowRule)
+// { type: 'setWindowRule', rule } 'loop' | 'edge' | 'note' | 'fixed' (see WindowVoice.windowRule)
 // { type: 'setFadeRatio', ratio } fade as a share of the window, 0–0.5
 // Per note, with note settings { note, speed, pitch, noteGap, moveRate }:
 // { type: 'noteOn', ...settings } starts a voice (a free one, else the oldest is cut)
