@@ -14,7 +14,7 @@
 // Host-independent: no `port`, `currentTime` or `sampleRate` globals.
 
 const WINDOW_SECONDS = 0.06; // Spotykach kDefaultWindowSize: 2880 @ 48k
-const WINDOW_COUNT = 2;
+export const WINDOW_COUNT = 2;
 
 const wrap = (x, length) => ((x % length) + length) % length;
 
