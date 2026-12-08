@@ -1,0 +1,2519 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Window Voice · v3</title>
+    <style>
+      :root {
+        --bg: #f5f5f2;
+        --card: #ffffff;
+        --canvas: #fafaf8;
+        --border: #e4e4dd;
+        --border-strong: #cfcfc6;
+        --text: #1c1c1a;
+        --muted: #6c6c65;
+        --speed: #e11d48;
+        --pitch: #2563eb;
+        --pitch-soft: #dbeafe;
+        --loop: #d97706;
+        --loop-soft: #fef3c7;
+        --radius: 10px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        overscroll-behavior-x: none;
+      }
+
+      body {
+        margin: 0;
+        padding: 18px 24px 28px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.35;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app {
+        max-width: 1360px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      /* Top bar */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 10px 16px;
+      }
+
+      .topbar-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      h1 {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        margin: 0;
+      }
+
+      .file-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 11px;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        max-width: 280px;
+      }
+
+      .file-btn:hover {
+        border-color: var(--text);
+      }
+
+      .file-btn input {
+        display: none;
+      }
+
+      .file-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .note-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 11px;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        font-size: 12px;
+      }
+
+      .note-pill .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--border-strong);
+      }
+
+      .note-pill.active {
+        background: #ecfdf5;
+        border-color: #10b981;
+        color: #065f46;
+      }
+
+      .note-pill.active .dot {
+        background: #10b981;
+      }
+
+      .toggle-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 11px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--card);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .toggle-pill:has(input:checked) {
+        background: var(--text);
+        border-color: var(--text);
+        color: #fff;
+      }
+
+      .toggle-pill input {
+        margin: 0;
+        accent-color: var(--text);
+      }
+
+      button.btn {
+        padding: 5px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--card);
+        color: var(--text);
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      button.btn:hover {
+        background: var(--bg);
+      }
+
+      button.btn[aria-pressed='true'] {
+        background: var(--text);
+        border-color: var(--text);
+        color: #fff;
+      }
+
+      .shortcut-hint {
+        font-size: 11px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      kbd {
+        font-family: inherit;
+        font-size: 10px;
+        color: var(--muted);
+        background: var(--bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+
+      /* Desktop 2-column workspace */
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 390px;
+        gap: 16px;
+        align-items: start;
+      }
+
+      .stage {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .controls {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      /* Cards */
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 14px 16px;
+      }
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+
+      .card-title {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+
+      .subhead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 12px 0 6px;
+      }
+
+      .subhead:first-of-type {
+        margin-top: 2px;
+      }
+
+      .sublabel {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .chips {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .chip {
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--muted);
+      }
+
+      .chip.amber {
+        background: var(--loop-soft);
+        border-color: #fcd34d;
+        color: #92400e;
+      }
+
+      .chip.blue {
+        background: var(--pitch-soft);
+        border-color: #93c5fd;
+        color: #1d4ed8;
+      }
+
+      .chip.freeze {
+        background: #fff1f2;
+        border-color: #fecdd3;
+        color: #be123c;
+      }
+
+      .chip.rev {
+        background: #f5f3ff;
+        border-color: #ddd6fe;
+        color: #6d28d9;
+      }
+
+      .chip-btn {
+        cursor: pointer;
+        font-family: inherit;
+        color: var(--text);
+        background: var(--card);
+        border-color: var(--border-strong);
+      }
+
+      .chip-btn:hover {
+        background: var(--bg);
+      }
+
+      /* Segmented button groups */
+      .seg {
+        display: inline-flex;
+        gap: 2px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 2px;
+      }
+
+      .seg.full {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        width: 100%;
+      }
+
+      .seg button {
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        padding: 4px 8px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+
+      .seg.full button {
+        padding: 6px 4px;
+      }
+
+      .seg button:hover {
+        color: var(--text);
+      }
+
+      .seg button[aria-pressed='true'] {
+        background: var(--card);
+        color: var(--text);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+      }
+
+      /* Canvases */
+      canvas {
+        display: block;
+        width: 100%;
+        border-radius: 6px;
+        background: var(--canvas);
+        border: 1px solid var(--border);
+      }
+
+      #overview-canvas {
+        height: 76px;
+        touch-action: none;
+      }
+
+      #overview-canvas.zoomed {
+        cursor: grab;
+      }
+
+      #overview-canvas.dragging {
+        cursor: grabbing;
+      }
+
+      #machine-canvas {
+        height: 150px;
+      }
+
+      #timeline-canvas {
+        height: 164px;
+        cursor: ew-resize;
+        touch-action: none;
+      }
+
+      /* Scrub bar */
+      .scrub-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 10px;
+        padding: 8px 10px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+      }
+
+      .scrub-bar input[type='range'] {
+        flex: 1;
+      }
+
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 11.5px;
+      }
+
+      .legend {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 10px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .legend-items {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .swatch {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+      }
+
+      .swatch.bar {
+        width: 12px;
+        height: 5px;
+        border-radius: 2px;
+      }
+
+      .swatch.box {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: var(--loop-soft);
+        border: 1px solid var(--loop);
+      }
+
+      /* Controls */
+      .rate-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .rate-col {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .rate-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-weight: 700;
+        font-size: 13px;
+      }
+
+      .rate-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .rate-result {
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        color: var(--text);
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field.disabled {
+        opacity: 0.36;
+      }
+
+      .field-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+      }
+
+      .field-row label {
+        color: var(--text);
+        font-weight: 500;
+      }
+
+      output {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        margin: 0;
+        height: 18px;
+        accent-color: var(--text);
+        cursor: pointer;
+      }
+
+      input[type='range'].accent-speed {
+        accent-color: var(--speed);
+      }
+
+      input[type='range'].accent-pitch {
+        accent-color: var(--pitch);
+      }
+
+      input[type='range'].accent-loop {
+        accent-color: var(--loop);
+      }
+
+      input[type='range']:disabled {
+        cursor: not-allowed;
+        opacity: 0.3;
+      }
+
+      .slider-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .actual-mark {
+        position: absolute;
+        top: 50%;
+        width: 7px;
+        height: 14px;
+        border-radius: 3px;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        background: var(--loop);
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.14);
+      }
+
+      .actual-mark.note {
+        background: var(--pitch);
+      }
+
+      .val-amber {
+        color: #b45309;
+        font-weight: 600;
+      }
+
+      .val-blue {
+        color: var(--pitch);
+        font-weight: 600;
+      }
+
+      .check-pair {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .check-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .check-row.disabled {
+        opacity: 0.36;
+        cursor: not-allowed;
+      }
+
+      .check-row input {
+        margin: 0;
+        accent-color: var(--text);
+      }
+
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
+      }
+
+      .divider {
+        height: 1px;
+        background: var(--border);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="topbar-group">
+          <h1>Window Voice</h1>
+          <label class="file-btn" title="Load audio file">
+            <input type="file" id="file" accept="audio/*" />
+            <span class="file-name" id="sample">Load audio…</span>
+          </label>
+          <div class="note-pill" id="note-pill">
+            <span class="dot"></span>
+            <output id="note">C4</output>
+          </div>
+          <label class="toggle-pill">
+            <input type="checkbox" id="hold" />
+            Hold
+          </label>
+          <button type="button" class="btn" id="reset">Reset</button>
+        </div>
+        <div class="shortcut-hint">
+          <span>Keys play notes (C4 = 1×)</span>
+          <span>·</span>
+          <span>Double-click slider to reset</span>
+          <span>·</span>
+          <span><kbd>Caps Lock</kbd> Loop</span>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <!-- Left: Visual stage -->
+        <section class="stage">
+          <!-- 1. Full sample overview (pinch-to-zoom + pan) -->
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Full sample</span>
+              <div class="chips">
+                <button type="button" class="chip chip-btn" id="fit-loop" hidden>Fit loop</button>
+                <button
+                  type="button"
+                  class="chip chip-btn"
+                  id="zoom-reset"
+                  title="Reset zoom"
+                  hidden
+                ></button>
+                <span class="chip" id="overview-info">No audio</span>
+              </div>
+            </div>
+            <canvas id="overview-canvas"></canvas>
+          </div>
+
+          <!-- 2. Linked Scrubbable Loop Machine + Fixed-Scale Output Timeline -->
+          <div class="card">
+            <div class="card-head">
+              <div class="chips">
+                <span class="card-title">Windows</span>
+                <span class="chip" id="rule-chip"></span>
+                <span class="chips" id="state-chips"></span>
+              </div>
+              <div class="seg" id="scale-buttons" role="group" aria-label="Timeline scale">
+                <button type="button" data-ms="20" aria-pressed="false">20 ms</button>
+                <button type="button" data-ms="100" aria-pressed="false">100 ms</button>
+                <button type="button" data-ms="250" aria-pressed="true">250 ms</button>
+                <button type="button" data-ms="1000" aria-pressed="false">1 s</button>
+              </div>
+            </div>
+
+            <div class="subhead">
+              <span class="sublabel">Loop right now (at t)</span>
+              <div class="chips">
+                <span class="chip mono" id="now-chip"></span>
+                <span class="chip" id="coverage-chip"></span>
+              </div>
+            </div>
+            <canvas id="machine-canvas"></canvas>
+
+            <div class="subhead">
+              <span class="sublabel">Output timeline (drag to scrub t)</span>
+              <div class="chips">
+                <span class="chip" id="chip-size"></span>
+                <span class="chip" id="chip-fade"></span>
+                <span class="chip" id="chip-gap"></span>
+                <span class="chip" id="chip-read"></span>
+              </div>
+            </div>
+            <canvas id="timeline-canvas"></canvas>
+
+            <div class="scrub-bar">
+              <button type="button" class="btn" id="scrub-play" aria-pressed="false">
+                Play slow-mo
+              </button>
+              <div class="seg" id="speed-buttons" role="group" aria-label="Slow-mo speed">
+                <button type="button" data-sec="10" aria-pressed="false">Slow</button>
+                <button type="button" data-sec="5" aria-pressed="true">Med</button>
+                <button type="button" data-sec="2" aria-pressed="false">Fast</button>
+              </div>
+              <input type="range" id="scrub" min="0" max="2000" value="0" />
+              <span class="mono" id="scrub-readout" style="min-width: 68px; text-align: right"
+                >0.0 ms</span
+              >
+            </div>
+
+            <div class="legend">
+              <div class="legend-items" id="lane-legend"></div>
+              <span class="mono" id="pass-info"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Controls -->
+        <section class="controls">
+          <!-- Rates -->
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Rates</span>
+            </div>
+            <div class="rate-grid">
+              <div class="rate-col">
+                <div class="rate-head">
+                  <span class="rate-label">
+                    <span class="swatch" style="background: var(--speed)"></span>
+                    Speed
+                  </span>
+                  <span class="rate-result" id="speed-eff">1.00×</span>
+                </div>
+                <div class="field">
+                  <div class="field-row">
+                    <label for="speed">Base</label>
+                    <output id="speed-readout">1.00×</output>
+                  </div>
+                  <input
+                    class="accent-speed"
+                    type="range"
+                    id="speed"
+                    min="-2"
+                    max="2"
+                    step="0.01"
+                    value="1"
+                  />
+                </div>
+                <div class="field" id="speed-tracking-field">
+                  <div class="field-row">
+                    <label for="speed-tracking">Key follow</label>
+                    <output id="speed-tracking-readout">1.00</output>
+                  </div>
+                  <input
+                    class="accent-speed"
+                    type="range"
+                    id="speed-tracking"
+                    min="-1"
+                    max="2"
+                    step="0.01"
+                    value="1"
+                  />
+                </div>
+                <div class="check-pair">
+                  <label class="check-row" id="speed-off-row">
+                    <input type="checkbox" id="speed-tracking-off" />
+                    Off
+                  </label>
+                  <label class="check-row" id="speed-linear-row">
+                    <input type="checkbox" id="speed-linear" />
+                    Linear
+                  </label>
+                </div>
+              </div>
+
+              <div class="rate-col">
+                <div class="rate-head">
+                  <span class="rate-label">
+                    <span class="swatch" style="background: var(--pitch)"></span>
+                    Pitch
+                  </span>
+                  <span class="rate-result" id="pitch-eff">1.00×</span>
+                </div>
+                <div class="field">
+                  <div class="field-row">
+                    <label for="pitch">Base</label>
+                    <output id="pitch-readout">1.00×</output>
+                  </div>
+                  <input
+                    class="accent-pitch"
+                    type="range"
+                    id="pitch"
+                    min="-2"
+                    max="2"
+                    step="0.01"
+                    value="1"
+                  />
+                </div>
+                <div class="field" id="pitch-tracking-field">
+                  <div class="field-row">
+                    <label for="pitch-tracking">Key follow</label>
+                    <output id="pitch-tracking-readout">1.00</output>
+                  </div>
+                  <input
+                    class="accent-pitch"
+                    type="range"
+                    id="pitch-tracking"
+                    min="-1"
+                    max="2"
+                    step="0.01"
+                    value="1"
+                  />
+                </div>
+                <div class="check-pair">
+                  <label class="check-row" id="pitch-off-row">
+                    <input type="checkbox" id="pitch-tracking-off" />
+                    Off
+                  </label>
+                  <label class="check-row" id="pitch-linear-row">
+                    <input type="checkbox" id="pitch-linear" />
+                    Linear
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Loop -->
+          <div class="card">
+            <div class="card-head">
+              <label class="check-row">
+                <input type="checkbox" id="loop" checked />
+                <span class="card-title" style="color: var(--text)">Loop</span>
+              </label>
+              <kbd>Caps Lock</kbd>
+            </div>
+            <div class="stack">
+              <div class="field" id="length-field">
+                <div class="field-row">
+                  <label for="length">Loop length</label>
+                  <output id="length-readout"></output>
+                </div>
+                <input
+                  class="accent-loop"
+                  type="range"
+                  id="length"
+                  min="0"
+                  max="1000"
+                  value="711"
+                />
+              </div>
+
+              <div class="field">
+                <div class="field-row">
+                  <label for="position">Start</label>
+                  <output id="position-readout"></output>
+                </div>
+                <input
+                  class="accent-loop"
+                  type="range"
+                  id="position"
+                  min="0"
+                  max="10000"
+                  value="0"
+                />
+              </div>
+
+              <div class="divider"></div>
+
+              <label class="check-row">
+                <input type="checkbox" id="move" />
+                Slide start
+              </label>
+
+              <div class="field" id="move-rate-field">
+                <div class="field-row">
+                  <label for="move-rate">Slide rate</label>
+                  <output id="move-rate-readout"></output>
+                </div>
+                <input
+                  class="accent-loop"
+                  type="range"
+                  id="move-rate"
+                  min="-2"
+                  max="2"
+                  step="0.01"
+                  value="1"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Windows -->
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Windows</span>
+            </div>
+            <div class="stack">
+              <div class="field">
+                <div class="field-row">
+                  <label>Rule</label>
+                </div>
+                <select id="window-rule" hidden>
+                  <option value="loop" selected>loop</option>
+                  <option value="edge">edge</option>
+                  <option value="note">note</option>
+                  <option value="fixed">fixed</option>
+                </select>
+                <div class="seg full" id="rule-buttons" role="group" aria-label="Window rule">
+                  <button type="button" data-rule="loop" aria-pressed="true">Fit loop</button>
+                  <button type="button" data-rule="edge" aria-pressed="false">Snap edge</button>
+                  <button type="button" data-rule="note" aria-pressed="false">Match note</button>
+                  <button type="button" data-rule="fixed" aria-pressed="false">Fixed</button>
+                </div>
+              </div>
+
+              <div class="field" id="window-field">
+                <div class="field-row">
+                  <label for="window">Window size</label>
+                  <output id="window-readout"></output>
+                </div>
+                <div class="slider-wrap">
+                  <input type="range" id="window" min="0" max="1000" value="659" />
+                  <span class="actual-mark" id="window-actual" hidden></span>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="field-row">
+                  <label for="fade">Fade</label>
+                  <output id="fade-readout"></output>
+                </div>
+                <input type="range" id="fade" min="0.01" max="0.5" step="0.01" value="0.33" />
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script type="module">
+      import { keymaps, DEFAULT_KEYMAP_KEY } from '/src/io/mapping/keymap.ts';
+      import {
+        midiToFrequency,
+        midiToPlaybackRate,
+      } from '/src/utils/music-theory/utils/core-utils.ts';
+      import { WINDOW_COUNT } from '../window-voice.js';
+
+      const C4_HZ = 261.63;
+      const MAX_LOOP_SECONDS = 1;
+      const MOVE_RANGE_SECONDS = 0.5;
+      const DEFAULT_NOTE = 60;
+      const STORAGE_KEY = 'window-voice-demo';
+      const LANE_COLORS = ['#2563eb', '#0d9488', '#7c3aed', '#ea580c', '#db2777', '#65a30d'];
+      const laneColor = (lane) => LANE_COLORS[lane % LANE_COLORS.length];
+      const laneName = (lane) => String.fromCharCode(65 + lane);
+
+      const keymap = keymaps[DEFAULT_KEYMAP_KEY];
+      const $ = (id) => document.getElementById(id);
+      const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+      const noteName = (midi) => `${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
+      const fmtMs = (ms) => (Math.abs(ms) < 1e-6 ? '0 ms' : `${ms.toFixed(ms < 10 ? 2 : 1)} ms`);
+      const wrap = (x, length) => ((x % length) + length) % length;
+
+      // Build legend dynamically for WINDOW_COUNT
+      $('lane-legend').innerHTML =
+        `<span class="legend-item"><span class="swatch" style="background: var(--speed)"></span>Speed cursor</span>` +
+        Array.from(
+          { length: WINDOW_COUNT },
+          (_, i) =>
+            `<span class="legend-item"><span class="swatch bar" style="background:${laneColor(i)}"></span>Window ${laneName(i)}</span>`,
+        ).join('') +
+        `<span class="legend-item"><span class="swatch box"></span>Loop</span>`;
+
+      // Size machine & timeline canvases dynamically for WINDOW_COUNT
+      $('machine-canvas').style.height = `${Math.max(132, 62 + WINDOW_COUNT * 42)}px`;
+      $('timeline-canvas').style.height = `${Math.max(150, 68 + WINDOW_COUNT * 46)}px`;
+
+      // --- Audio setup
+      const ctx = new AudioContext();
+      await ctx.audioWorklet.addModule('../window-voice-processor.js');
+      const node = new AudioWorkletNode(ctx, 'window-voice-processor', {
+        numberOfInputs: 0,
+        outputChannelCount: [2],
+      });
+      node.connect(ctx.destination);
+
+      let note = DEFAULT_NOTE;
+      let sourceLength = 0;
+      let sourceRate = ctx.sampleRate;
+      let monoWave = null;
+      const sounding = new Set();
+      const down = new Set();
+      let liveVoice = null;
+
+      // --- Shared voice model (exact mirror of WindowVoice)
+      const model = {
+        speed: 1, // source samples / output sample
+        pitch: 1, // source samples / output sample
+        loop: true,
+        loopStart: 0, // source samples
+        loopLength: 1, // source samples
+        windowLength: 1, // output samples
+        fadeRatio: 1 / 3,
+        rule: 'loop',
+        noteGap: 1, // output samples
+        move: false,
+      };
+
+      const send = (message, transfer) => {
+        node.port.postMessage(message, transfer);
+        switch (message.type) {
+          case 'setLoopLength':
+            model.loopLength = message.length;
+            break;
+          case 'setLoopStart':
+            model.loopStart = message.start;
+            break;
+          case 'setWindowLength':
+            model.windowLength = message.length;
+            break;
+          case 'setWindowRule':
+            model.rule = message.rule;
+            break;
+          case 'setLoop':
+            model.loop = message.on;
+            break;
+          case 'setFadeRatio':
+            model.fadeRatio = message.ratio;
+            break;
+          default:
+            return;
+        }
+        scheduleDraw();
+      };
+
+      function clampedLoop() {
+        if (sourceLength < 2) return { start: 0, length: Math.max(1, model.loopLength) };
+        const length = Math.min(Math.max(1, model.loopLength), sourceLength - 1);
+        const start = Math.min(Math.max(0, model.loopStart), sourceLength - 1 - length);
+        return { start, length };
+      }
+
+      // Single source of truth for window geometry (mirrors WindowVoice#startWindow)
+      function getSim() {
+        const { rule, fadeRatio, speed, pitch, loop } = model;
+        const { start: loopStart, length: loopLength } = clampedLoop();
+        const forGap = (g) => g / (1 - fadeRatio);
+        let length = model.windowLength;
+        let edgeSteps = 0;
+        let gridStep = 0;
+        let clampedByLoop = false;
+
+        if (rule === 'edge' && loop && speed !== 0) {
+          const pass = loopLength / Math.abs(speed);
+          edgeSteps = Math.max(1, Math.ceil(pass / ((1 - fadeRatio) * model.windowLength)));
+          length = forGap(pass / edgeSteps);
+          gridStep = loopLength / edgeSteps;
+        } else if (rule === 'loop' && loop) {
+          const cap = forGap(loopLength / (Math.abs(speed) || 1));
+          if (cap < length - 1e-6) {
+            length = cap;
+            clampedByLoop = true;
+          }
+        } else if (rule === 'note') {
+          length = forGap(model.noteGap);
+        }
+
+        const size = Math.max(3, length);
+        const fade = Math.max(1, size * fadeRatio);
+        const gap = size - fade;
+
+        const outMs = (s) => (s / ctx.sampleRate) * 1000;
+        const srcMs = (s) => (s / sourceRate) * 1000;
+
+        const sizeMs = outMs(size);
+        const fadeMs = outMs(fade);
+        const gapMs = outMs(gap);
+        const loopMs = srcMs(loopLength);
+        const gridStepMs = srcMs(gridStep);
+        const speedMsPerMs = (speed / sourceRate) * ctx.sampleRate; // source ms per output ms
+        const pitchMsPerMs = (pitch / sourceRate) * ctx.sampleRate; // source ms per output ms
+        const passMs =
+          loop && Math.abs(speedMsPerMs) > 1e-9 ? loopMs / Math.abs(speedMsPerMs) : Infinity;
+
+        return {
+          loopStart,
+          loopLength,
+          loopMs,
+          sizeMs,
+          fadeMs,
+          gapMs,
+          passMs,
+          edgeSteps,
+          gridStepMs,
+          clampedByLoop,
+          speedMsPerMs,
+          pitchMsPerMs,
+        };
+      }
+
+      function gainAt(u, size, fade) {
+        const edge = Math.min(u, size - u);
+        if (edge >= fade) return 1;
+        return Math.sin((Math.PI / 2) * (edge / fade)) ** 2;
+      }
+
+      function windowStartMs(k, sim) {
+        const raw = sim.speedMsPerMs * k * sim.gapMs;
+        if (!model.loop) return raw;
+        let off = wrap(raw, sim.loopMs);
+        if (sim.gridStepMs) {
+          off = wrap(Math.round(off / sim.gridStepMs) * sim.gridStepMs, sim.loopMs);
+        }
+        return off;
+      }
+
+      // Exact windows active at output time t (O(1) regardless of how tiny gapMs is)
+      function activeWindowsAt(t, sim) {
+        const kMax = Math.floor(t / sim.gapMs);
+        const kMin = Math.max(0, Math.floor((t - sim.sizeMs) / sim.gapMs));
+        const active = [];
+        for (let k = kMin; k <= kMax; k++) {
+          const t0 = k * sim.gapMs;
+          const u = t - t0;
+          if (u >= 0 && u < sim.sizeMs) {
+            const startMs = windowStartMs(k, sim);
+            const readMs = startMs + sim.pitchMsPerMs * u;
+            const endMs = startMs + sim.pitchMsPerMs * sim.sizeMs;
+            active.push({
+              k,
+              lane: k % WINDOW_COUNT,
+              u,
+              gain: gainAt(u, sim.sizeMs, sim.fadeMs),
+              startMs,
+              readMs,
+              endMs,
+            });
+          }
+        }
+        return active;
+      }
+
+      // --- Canvas helpers
+      function prepCanvas(canvas) {
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        const dpr = devicePixelRatio || 1;
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        const g = canvas.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+        return { g, w, h };
+      }
+
+      function drawWaveSlice(g, x0, y0, width, height, startSample, endSample, color) {
+        if (!monoWave || sourceLength < 2 || width < 2) return;
+        const midY = y0 + height / 2;
+        const amp = height * 0.43;
+        const span = endSample - startSample;
+        const samplesPerPx = Math.abs(span) / width;
+
+        g.fillStyle = color;
+        for (let px = 0; px < width; px++) {
+          const sA = startSample + (px / width) * span;
+          const sB = startSample + ((px + 1) / width) * span;
+          let min = 1;
+          let max = -1;
+          if (samplesPerPx <= 1) {
+            const v = monoWave[Math.floor(wrap(sA, sourceLength))];
+            min = Math.min(0, v);
+            max = Math.max(0, v);
+          } else {
+            const steps = Math.min(32, Math.ceil(samplesPerPx));
+            for (let j = 0; j < steps; j++) {
+              const v = monoWave[Math.floor(wrap(sA + (j / steps) * (sB - sA), sourceLength))];
+              if (v < min) min = v;
+              if (v > max) max = v;
+            }
+          }
+          const top = midY - max * amp;
+          const bot = midY - min * amp;
+          g.fillRect(x0 + px, top, 1, Math.max(1, bot - top));
+        }
+      }
+
+      // --- 1. Full Sample Overview (trackpad pinch-to-zoom + pan)
+      const OVERVIEW_PAD_X = 8;
+      const overviewView = { start: 0, end: 0 };
+
+      function resetOverviewZoom() {
+        overviewView.start = 0;
+        overviewView.end = sourceLength;
+      }
+
+      function clampOverviewView(start, span) {
+        if (sourceLength < 2) return;
+        const minSpan = Math.min(sourceLength, Math.max(64, sourceRate * 0.002));
+        const clampedSpan = Math.min(sourceLength, Math.max(minSpan, span));
+        const clampedStart = Math.min(Math.max(0, start), sourceLength - clampedSpan);
+        overviewView.start = clampedStart;
+        overviewView.end = clampedStart + clampedSpan;
+      }
+
+      function zoomOverview(factor, anchorRatio) {
+        if (sourceLength < 2) return;
+        const oldSpan = overviewView.end - overviewView.start || sourceLength;
+        const anchorSample = overviewView.start + anchorRatio * oldSpan;
+        const minSpan = Math.min(sourceLength, Math.max(64, sourceRate * 0.002));
+        const newSpan = Math.min(sourceLength, Math.max(minSpan, oldSpan * factor));
+        clampOverviewView(anchorSample - anchorRatio * newSpan, newSpan);
+        drawOverview();
+      }
+
+      function fitOverviewToLoop() {
+        if (sourceLength < 2) return;
+        const { start, length } = clampedLoop();
+        const pad = Math.max(length * 0.35, sourceRate * 0.002);
+        clampOverviewView(start - pad, length + pad * 2);
+        drawOverview();
+      }
+
+      function drawOverview() {
+        const canvas = $('overview-canvas');
+        const { g, w, h } = prepCanvas(canvas);
+        const padX = OVERVIEW_PAD_X;
+        const innerW = w - padX * 2;
+
+        if (!monoWave || sourceLength < 2) {
+          g.strokeStyle = '#e4e4dd';
+          g.beginPath();
+          g.moveTo(padX, h / 2);
+          g.lineTo(w - padX, h / 2);
+          g.stroke();
+          g.fillStyle = '#9a9a92';
+          g.font = '11px system-ui, sans-serif';
+          g.textAlign = 'center';
+          g.fillText('Load an audio file to see the waveform', w / 2, h / 2 + 4);
+          g.textAlign = 'left';
+          $('overview-info').textContent = 'No audio';
+          $('zoom-reset').hidden = true;
+          $('fit-loop').hidden = true;
+          canvas.classList.remove('zoomed');
+          return;
+        }
+
+        if (overviewView.end <= overviewView.start || overviewView.end > sourceLength) {
+          resetOverviewZoom();
+        }
+        const vStart = overviewView.start;
+        const vEnd = overviewView.end;
+        const vSpan = vEnd - vStart;
+        const zoom = sourceLength / vSpan;
+        const isZoomed = zoom > 1.01;
+
+        canvas.classList.toggle('zoomed', isZoomed);
+        $('fit-loop').hidden = !model.loop;
+        $('zoom-reset').hidden = !isZoomed;
+        if (isZoomed) {
+          $('zoom-reset').textContent = `${zoom >= 10 ? Math.round(zoom) : zoom.toFixed(1)}× ✕`;
+        }
+
+        const { start, length } = clampedLoop();
+        const toX = (s) => padX + ((s - vStart) / vSpan) * innerW;
+        const waveBot = isZoomed ? h - 10 : h - 4;
+        const waveH = waveBot - 4;
+
+        g.save();
+        g.beginPath();
+        g.rect(padX, 0, innerW, waveBot + 2);
+        g.clip();
+
+        drawWaveSlice(g, padX, 4, innerW, waveH, vStart, vEnd, '#d4d4cc');
+
+        if (model.move) {
+          const maxStart = sourceLength - 1 - length;
+          const span = Math.min(start + MOVE_RANGE_SECONDS * sourceRate, maxStart) - start;
+          if (span > 0) {
+            const xA = toX(start);
+            const xB = toX(start + span + length);
+            g.strokeStyle = 'rgba(217, 119, 6, 0.45)';
+            g.setLineDash([3, 3]);
+            g.strokeRect(xA, 4, Math.max(2, xB - xA), waveH);
+            g.setLineDash([]);
+          }
+        }
+
+        let displayStart = start;
+        let livePos = null;
+        if (liveVoice && sounding.size > 0) {
+          const dtSamples = (ctx.currentTime - liveVoice.startedAt) * ctx.sampleRate;
+          if (liveVoice.moveRate !== 0) {
+            const maxStart = sourceLength - 1 - length;
+            const span =
+              Math.min(liveVoice.anchor + MOVE_RANGE_SECONDS * sourceRate, maxStart) -
+              liveVoice.anchor;
+            displayStart =
+              span > 0
+                ? liveVoice.anchor + wrap(dtSamples * liveVoice.moveRate, span)
+                : liveVoice.anchor;
+          }
+          if (model.loop) {
+            livePos = displayStart + wrap(dtSamples * liveVoice.speed, length);
+          } else {
+            const raw = displayStart + dtSamples * liveVoice.speed;
+            if (raw >= 0 && raw < sourceLength) livePos = raw;
+          }
+        }
+
+        if (model.loop) {
+          const x1 = toX(displayStart);
+          const x2 = toX(displayStart + length);
+          const boxW = Math.max(3, x2 - x1);
+          g.fillStyle = 'rgba(251, 191, 36, 0.28)';
+          g.fillRect(x1, 3, boxW, waveH + 2);
+          g.strokeStyle = '#d97706';
+          g.lineWidth = 1.5;
+          g.strokeRect(x1, 3, boxW, waveH + 2);
+        } else {
+          const x1 = toX(displayStart);
+          g.strokeStyle = '#d97706';
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(x1, 3);
+          g.lineTo(x1, waveBot + 1);
+          g.stroke();
+        }
+
+        if (livePos !== null) {
+          const lx = toX(livePos);
+          g.strokeStyle = '#e11d48';
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(lx, 2);
+          g.lineTo(lx, waveBot + 1);
+          g.stroke();
+        }
+        g.restore();
+
+        if (isZoomed) {
+          const barY = h - 5;
+          g.fillStyle = '#ecece6';
+          g.fillRect(padX, barY, innerW, 3);
+          const thumbX = padX + (vStart / sourceLength) * innerW;
+          const thumbW = Math.max(14, (vSpan / sourceLength) * innerW);
+          g.fillStyle = '#a8a89f';
+          g.fillRect(thumbX, barY, Math.min(thumbW, padX + innerW - thumbX), 3);
+
+          const s0 = vStart / sourceRate;
+          const s1 = vEnd / sourceRate;
+          const digits = vSpan / sourceRate < 0.1 ? 3 : 2;
+          $('overview-info').textContent = `${s0.toFixed(digits)}–${s1.toFixed(digits)} s`;
+        } else {
+          $('overview-info').textContent = `${(sourceLength / sourceRate).toFixed(2)} s`;
+        }
+      }
+
+      // Block two-finger horizontal swipe from triggering browser back/forward navigation
+      window.addEventListener(
+        'wheel',
+        (event) => {
+          if (event.defaultPrevented || event.ctrlKey) return;
+          if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+            const se = document.scrollingElement;
+            const canScrollX =
+              se &&
+              ((event.deltaX < 0 && se.scrollLeft > 0) ||
+                (event.deltaX > 0 && se.scrollLeft + se.clientWidth < se.scrollWidth - 1));
+            if (!canScrollX) {
+              event.preventDefault();
+            }
+          }
+        },
+        { passive: false },
+      );
+
+      // Overview trackpad zoom & pan
+      const overviewEl = $('overview-canvas');
+      overviewEl.addEventListener(
+        'wheel',
+        (event) => {
+          if (sourceLength < 2) return;
+          const rect = overviewEl.getBoundingClientRect();
+          const innerW = Math.max(1, rect.width - OVERVIEW_PAD_X * 2);
+          if (event.ctrlKey) {
+            event.preventDefault();
+            const anchor = Math.min(
+              1,
+              Math.max(0, (event.clientX - rect.left - OVERVIEW_PAD_X) / innerW),
+            );
+            zoomOverview(Math.exp(event.deltaY * 0.01), anchor);
+            return;
+          }
+          const span = overviewView.end - overviewView.start;
+          if (span < sourceLength - 0.5 && (Math.abs(event.deltaX) > 0 || event.shiftKey)) {
+            event.preventDefault();
+            const dx = event.deltaX !== 0 ? event.deltaX : event.deltaY;
+            clampOverviewView(overviewView.start + (dx / innerW) * span, span);
+            drawOverview();
+          }
+        },
+        { passive: false },
+      );
+
+      let ovGestureScale = 1;
+      let ovGestureAnchor = 0.5;
+      overviewEl.addEventListener('gesturestart', (event) => {
+        event.preventDefault();
+        ovGestureScale = 1;
+        const rect = overviewEl.getBoundingClientRect();
+        const innerW = Math.max(1, rect.width - OVERVIEW_PAD_X * 2);
+        ovGestureAnchor = Math.min(
+          1,
+          Math.max(0, (event.clientX - rect.left - OVERVIEW_PAD_X) / innerW),
+        );
+      });
+      overviewEl.addEventListener('gesturechange', (event) => {
+        event.preventDefault();
+        if (sourceLength < 2 || !event.scale) return;
+        zoomOverview(ovGestureScale / event.scale, ovGestureAnchor);
+        ovGestureScale = event.scale;
+      });
+
+      let dragOverview = null;
+      overviewEl.addEventListener('pointerdown', (event) => {
+        if (sourceLength < 2) return;
+        const span = overviewView.end - overviewView.start;
+        if (span >= sourceLength - 0.5) return;
+        overviewEl.setPointerCapture(event.pointerId);
+        overviewEl.classList.add('dragging');
+        dragOverview = { x: event.clientX, start: overviewView.start, span };
+      });
+      overviewEl.addEventListener('pointermove', (event) => {
+        if (!dragOverview) return;
+        const innerW = Math.max(1, overviewEl.clientWidth - OVERVIEW_PAD_X * 2);
+        const dx = event.clientX - dragOverview.x;
+        clampOverviewView(
+          dragOverview.start - (dx / innerW) * dragOverview.span,
+          dragOverview.span,
+        );
+        drawOverview();
+      });
+      const endOverviewDrag = () => {
+        if (!dragOverview) return;
+        dragOverview = null;
+        overviewEl.classList.remove('dragging');
+      };
+      overviewEl.addEventListener('pointerup', endOverviewDrag);
+      overviewEl.addEventListener('pointercancel', endOverviewDrag);
+      overviewEl.addEventListener('dblclick', () => {
+        resetOverviewZoom();
+        drawOverview();
+      });
+      $('zoom-reset').addEventListener('click', () => {
+        resetOverviewZoom();
+        drawOverview();
+      });
+      $('fit-loop').addEventListener('click', fitOverviewToLoop);
+
+      // --- 2. Linked Scrubbable Machine + Fixed-Scale Output Timeline
+      const PAD_L = 26;
+      const PAD_R = 16;
+      let scaleMs = 250; // Fixed ms ruler for Output Timeline (never auto-resizes)
+      let scrubT = 48; // Current inspected time t in [0, scaleMs]
+      let slowMoPlaying = false;
+      let sweepSeconds = 5; // Seconds to sweep across the visible scaleMs
+      let lastAnimTime = performance.now();
+
+      function rulerStep(ms) {
+        if (ms <= 25) return 5;
+        if (ms <= 60) return 10;
+        if (ms <= 150) return 25;
+        if (ms <= 400) return 50;
+        if (ms <= 1200) return 200;
+        return 500;
+      }
+
+      function setScaleMs(next) {
+        const ratio = scaleMs > 0 ? scrubT / scaleMs : 0;
+        scaleMs = Math.min(2000, Math.max(5, next));
+        scrubT = Math.min(scaleMs, Math.max(0, ratio * scaleMs));
+        for (const btn of $('scale-buttons').querySelectorAll('button')) {
+          btn.setAttribute(
+            'aria-pressed',
+            String(Math.abs(scaleMs - Number(btn.dataset.ms)) < 0.5),
+          );
+        }
+        drawWindows();
+      }
+
+      function computeLoopCoverage(sim) {
+        const bins = 240;
+        const hit = new Uint8Array(bins);
+        if (!model.loop || sim.loopMs <= 0) return { hit, pct: 100 };
+
+        // Sample across enough windows to cover multiple passes (capped cleanly for speed)
+        const spanMs = Number.isFinite(sim.passMs) ? Math.max(sim.passMs * 4, scaleMs) : scaleMs;
+        const maxK = Math.min(600, Math.max(1, Math.ceil(spanMs / Math.max(0.01, sim.gapMs))));
+        const readSpan = sim.pitchMsPerMs * sim.sizeMs;
+        for (let k = 0; k < maxK; k++) {
+          const start = windowStartMs(k, sim);
+          const end = start + readSpan;
+          const lo = Math.max(0, Math.min(start, end));
+          const hi = Math.min(sim.loopMs, Math.max(start, end));
+          if (hi <= lo) continue;
+          const b0 = Math.floor((lo / sim.loopMs) * bins);
+          const b1 = Math.ceil((hi / sim.loopMs) * bins);
+          for (let b = b0; b < b1 && b < bins; b++) if (b >= 0) hit[b] = 1;
+        }
+        let count = 0;
+        for (let b = 0; b < bins; b++) if (hit[b]) count++;
+        return { hit, pct: Math.round((count / bins) * 100) };
+      }
+
+      // 2A. Loop Right Now (shows ONLY the 1 or 2 windows sounding at time t!)
+      function drawMachine(sim) {
+        const { g, w, h } = prepCanvas($('machine-canvas'));
+        const plotW = w - PAD_L - PAD_R;
+
+        // Rock-solid spatial framing:
+        // Loop ON: Loop start sits fixed at 18%, Loop end at 72% (never jumps when dragging Speed/Pitch/Window/Rule!)
+        // Loop OFF: Start sits fixed at 18%, spanning scaleMs.
+        const refMs = model.loop ? sim.loopMs : scaleMs * 0.54;
+        const minPos = -refMs * (0.18 / 0.54);
+        const maxPos = refMs * (0.82 / 0.54);
+        const spanPos = maxPos - minPos;
+        const x = (ms) => PAD_L + ((ms - minPos) / spanPos) * plotW;
+
+        const top = 22;
+        const covH = model.loop ? 7 : 0;
+        const bot = h - 18 - covH;
+        const plotH = bot - top;
+        const laneH = plotH / WINDOW_COUNT;
+        const laneY = (lane) => top + laneH * (lane + 0.5);
+
+        // Lane labels in left gutter
+        g.font = '700 11px system-ui, sans-serif';
+        g.textAlign = 'center';
+        for (let lane = 0; lane < WINDOW_COUNT; lane++) {
+          g.fillStyle = laneColor(lane);
+          g.fillText(laneName(lane), PAD_L / 2, laneY(lane) + 4);
+        }
+        g.textAlign = 'left';
+
+        g.save();
+        g.beginPath();
+        g.rect(PAD_L, top - 2, plotW, plotH + covH + 4);
+        g.clip();
+
+        // Waveform across [minPos .. maxPos] relative to loopStart
+        if (monoWave && sourceLength >= 2) {
+          drawWaveSlice(
+            g,
+            PAD_L,
+            top,
+            plotW,
+            plotH,
+            sim.loopStart + (minPos / 1000) * sourceRate,
+            sim.loopStart + (maxPos / 1000) * sourceRate,
+            '#e4e4dc',
+          );
+        }
+
+        // Amber Loop region (or Start line when Loop is off)
+        const lx0 = x(0);
+        const lx1 = x(sim.loopMs);
+        if (model.loop) {
+          g.fillStyle = 'rgba(254, 243, 199, 0.72)';
+          g.fillRect(lx0, top, lx1 - lx0, plotH);
+          g.strokeStyle = 'rgba(217, 119, 6, 0.6)';
+          g.lineWidth = 1.25;
+          g.beginPath();
+          g.moveTo(lx0, top);
+          g.lineTo(lx0, bot);
+          g.moveTo(lx1, top);
+          g.lineTo(lx1, bot);
+          g.stroke();
+
+          // Coverage strip tucked directly along the bottom of the amber loop
+          const { hit, pct } = computeLoopCoverage(sim);
+          const covY = bot + 1;
+          const covW = lx1 - lx0;
+          g.fillStyle = '#ecece5';
+          g.fillRect(lx0, covY, covW, covH - 1);
+          g.fillStyle = 'rgba(37, 99, 235, 0.48)';
+          const binW = covW / hit.length;
+          let runStart = -1;
+          for (let b = 0; b <= hit.length; b++) {
+            const on = b < hit.length && hit[b];
+            if (on && runStart === -1) runStart = b;
+            if (!on && runStart !== -1) {
+              g.fillRect(lx0 + runStart * binW, covY, (b - runStart) * binW, covH - 1);
+              runStart = -1;
+            }
+          }
+          const covChip = $('coverage-chip');
+          covChip.hidden = false;
+          covChip.textContent =
+            pct < 100 ? `Loop read ${pct}% · ${100 - pct}% skipped` : 'Loop read 100%';
+          covChip.className = pct < 100 ? 'chip blue' : 'chip';
+        } else {
+          $('coverage-chip').hidden = true;
+          g.strokeStyle = 'rgba(217, 119, 6, 0.65)';
+          g.lineWidth = 1.5;
+          g.setLineDash([4, 3]);
+          g.beginPath();
+          g.moveTo(lx0, top);
+          g.lineTo(lx0, bot);
+          g.stroke();
+          g.setLineDash([]);
+        }
+
+        // Subtle dividers between lanes
+        g.strokeStyle = 'rgba(0, 0, 0, 0.045)';
+        g.lineWidth = 1;
+        for (let lane = 1; lane < WINDOW_COUNT; lane++) {
+          const yLine = top + laneH * lane;
+          g.beginPath();
+          g.moveTo(PAD_L, yLine);
+          g.lineTo(PAD_L + plotW, yLine);
+          g.stroke();
+        }
+
+        // Active windows RIGHT NOW at scrubT (only 1 during hold, 2 only during crossfade!)
+        const active = activeWindowsAt(scrubT, sim);
+        const maxBarH = Math.min(20, laneH * 0.5);
+
+        for (const win of active) {
+          const cy = laneY(win.lane);
+          const color = laneColor(win.lane);
+          const xStart = x(win.startMs);
+          const xNow = x(win.readMs);
+          const xEnd = x(win.endMs);
+
+          // Planned full slice of this active window (faint dashed guide)
+          g.strokeStyle = color;
+          g.globalAlpha = 0.28;
+          g.lineWidth = 1.75;
+          g.setLineDash([3, 3]);
+          g.beginPath();
+          g.moveTo(xStart, cy);
+          g.lineTo(xEnd, cy);
+          g.stroke();
+          g.setLineDash([]);
+
+          // Start anchor tick
+          g.globalAlpha = 0.7;
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(xStart, cy - 6);
+          g.lineTo(xStart, cy + 6);
+          g.stroke();
+
+          // Already-read trail (height & opacity follow current gain!)
+          const barH = Math.max(3, win.gain * maxBarH);
+          g.fillStyle = color;
+          g.globalAlpha = 0.2 + win.gain * 0.45;
+          g.fillRect(Math.min(xStart, xNow), cy - barH / 2, Math.abs(xNow - xStart), barH);
+          g.globalAlpha = 1;
+
+          // Live readhead dot (or edge indicator if it travelled past the framed window)
+          const pctLabel = `${Math.round(win.gain * 100)}%`;
+          if (xNow >= PAD_L && xNow <= PAD_L + plotW) {
+            g.beginPath();
+            g.arc(xNow, cy, 3.5 + win.gain * 4, 0, Math.PI * 2);
+            g.fillStyle = color;
+            g.fill();
+            g.strokeStyle = '#ffffff';
+            g.lineWidth = 1.5;
+            g.stroke();
+
+            g.font = '700 10.5px ui-monospace, monospace';
+            g.fillStyle = color;
+            const dir = sim.pitchMsPerMs >= 0 ? 1 : -1;
+            const labelX = dir > 0 ? xNow + 10 : xNow - 10;
+            g.textAlign = dir > 0 ? 'left' : 'right';
+            g.fillText(pctLabel, labelX, cy + 3.5);
+            g.textAlign = 'left';
+          } else {
+            // Clean edge badge when readhead continues off-frame (e.g. huge Fixed window on tiny loop)
+            const rightSide = xNow > PAD_L + plotW;
+            g.font = '700 10px ui-monospace, monospace';
+            g.fillStyle = color;
+            g.textAlign = rightSide ? 'right' : 'left';
+            const txt = rightSide
+              ? `${fmtMs(win.readMs)} (${pctLabel}) →`
+              : `← ${fmtMs(win.readMs)} (${pctLabel})`;
+            g.fillText(txt, rightSide ? PAD_L + plotW - 4 : PAD_L + 4, cy + 3.5);
+            g.textAlign = 'left';
+          }
+        }
+
+        // Red Speed cursor at scrubT (where the NEXT window will spawn)
+        const cursorMs = model.loop
+          ? wrap(sim.speedMsPerMs * scrubT, sim.loopMs)
+          : sim.speedMsPerMs * scrubT;
+        const cx = x(cursorMs);
+        if (cx >= PAD_L - 2 && cx <= PAD_L + plotW + 2) {
+          g.strokeStyle = '#e11d48';
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(cx, top - 1);
+          g.lineTo(cx, bot + 1);
+          g.stroke();
+        }
+
+        g.restore();
+
+        // Top labels (outside clip)
+        g.font = '600 10px system-ui, sans-serif';
+        g.fillStyle = '#b45309';
+        g.textAlign = 'center';
+        g.fillText(model.loop ? 'Loop start' : 'Start', lx0, 13);
+        if (model.loop) {
+          g.fillText(`Loop end (${fmtMs(sim.loopMs)})`, lx1, 13);
+        }
+
+        // Tiny red triangle atop Speed cursor (outside clip so it sits cleanly above the box)
+        if (cx >= PAD_L - 2 && cx <= PAD_L + plotW + 2) {
+          g.fillStyle = '#e11d48';
+          g.beginPath();
+          g.moveTo(cx, top);
+          g.lineTo(cx - 4.5, top - 6);
+          g.lineTo(cx + 4.5, top - 6);
+          g.closePath();
+          g.fill();
+        }
+
+        // Bottom caption
+        g.fillStyle = '#6c6c65';
+        g.font = '10px system-ui, sans-serif';
+        g.textAlign = 'left';
+        const stateText =
+          active.length === 1
+            ? `1 window sounding (${laneName(active[0].lane)})`
+            : `${active.length} windows crossfading (${active.map((w) => laneName(w.lane)).join(' + ')})`;
+        g.fillText(stateText, PAD_L, h - 4);
+
+        $('now-chip').textContent = active
+          .map((w) => `${laneName(w.lane)}: ${Math.round(w.gain * 100)}%`)
+          .join('  +  ');
+      }
+
+      // 2B. Fixed-Scale Output Timeline (WINDOW_COUNT separate lanes, scrubbable!)
+      function drawTimeline(sim) {
+        const { g, w, h } = prepCanvas($('timeline-canvas'));
+        const plotW = w - PAD_L - PAD_R;
+        const x = (ms) => PAD_L + (ms / scaleMs) * plotW;
+
+        const bandTop = 7;
+        const bandH = 20;
+        const lanesTop = 34;
+        const lanesBot = h - 22;
+        const laneGap = 6;
+        const laneH = (lanesBot - lanesTop - laneGap * (WINDOW_COUNT - 1)) / WINDOW_COUNT;
+        const laneTopY = (lane) => lanesTop + lane * (laneH + laneGap);
+        const laneBotY = (lane) => laneTopY(lane) + laneH;
+
+        // Lane letters in left gutter
+        g.font = '700 11px system-ui, sans-serif';
+        g.textAlign = 'center';
+        for (let lane = 0; lane < WINDOW_COUNT; lane++) {
+          g.fillStyle = laneColor(lane);
+          g.fillText(laneName(lane), PAD_L / 2, laneTopY(lane) + laneH * 0.62);
+        }
+        g.textAlign = 'left';
+
+        g.save();
+        g.beginPath();
+        g.rect(PAD_L, 0, plotW, lanesBot + 2);
+        g.clip();
+
+        // Top amber Loop pass band + vertical loop-edge guides dropping through ALL lanes
+        if (!model.loop) {
+          g.fillStyle = '#f1f1ec';
+          g.fillRect(PAD_L, bandTop, plotW, bandH);
+          g.strokeStyle = '#d4d4cc';
+          g.strokeRect(PAD_L, bandTop, plotW, bandH);
+          g.fillStyle = '#6c6c65';
+          g.font = '600 10px system-ui, sans-serif';
+          g.fillText('Loop off · one-shot from Start', PAD_L + 8, bandTop + 13);
+        } else if (Math.abs(sim.speedMsPerMs) < 1e-9) {
+          g.fillStyle = '#fff1f2';
+          g.fillRect(PAD_L, bandTop, plotW, bandH);
+          g.strokeStyle = '#fda4af';
+          g.strokeRect(PAD_L, bandTop, plotW, bandH);
+          g.fillStyle = '#be123c';
+          g.font = '600 10px system-ui, sans-serif';
+          g.fillText('Speed 0 · loop frozen', PAD_L + 8, bandTop + 13);
+        } else {
+          const pxPerPass = (sim.passMs / scaleMs) * plotW;
+          if (pxPerPass < 4) {
+            g.fillStyle = '#fde68a';
+            g.fillRect(PAD_L, bandTop, plotW, bandH);
+            g.strokeStyle = '#d97706';
+            g.strokeRect(PAD_L, bandTop, plotW, bandH);
+            g.fillStyle = '#92400e';
+            g.font = '600 10px system-ui, sans-serif';
+            g.fillText(
+              `Loop · ${fmtMs(sim.passMs)} / pass (${(1000 / sim.passMs).toFixed(0)} Hz)`,
+              PAD_L + 8,
+              bandTop + 13,
+            );
+          } else {
+            const passCount = Math.ceil(scaleMs / sim.passMs);
+            const arrow = sim.speedMsPerMs < 0 ? '← ' : '';
+            for (let m = 0; m < passCount; m++) {
+              const x0 = x(m * sim.passMs);
+              const x1 = x((m + 1) * sim.passMs);
+              g.fillStyle = m % 2 === 0 ? '#fef3c7' : '#fde68a';
+              g.fillRect(x0, bandTop, x1 - x0, bandH);
+              g.strokeStyle = 'rgba(217, 119, 6, 0.55)';
+              g.lineWidth = 1;
+              g.strokeRect(x0, bandTop, x1 - x0, bandH);
+              if (x1 - x0 >= 44) {
+                g.fillStyle = '#92400e';
+                g.font = '600 10px system-ui, sans-serif';
+                const txt =
+                  m === 0 && x1 - x0 >= 98
+                    ? `${arrow}Loop 1 (${fmtMs(sim.passMs)})`
+                    : `${arrow}Loop ${m + 1}`;
+                g.fillText(txt, x0 + 6, bandTop + 13);
+              }
+              if (m > 0) {
+                g.strokeStyle = 'rgba(217, 119, 6, 0.4)';
+                g.lineWidth = 1;
+                g.setLineDash([3, 3]);
+                g.beginPath();
+                g.moveTo(x0, bandTop + bandH);
+                g.lineTo(x0, lanesBot);
+                g.stroke();
+                g.setLineDash([]);
+              }
+            }
+          }
+        }
+
+        // Lane baselines
+        g.strokeStyle = '#e4e4dd';
+        g.lineWidth = 1;
+        for (let lane = 0; lane < WINDOW_COUNT; lane++) {
+          const yBot = laneBotY(lane);
+          g.beginPath();
+          g.moveTo(PAD_L, yBot);
+          g.lineTo(PAD_L + plotW, yBot);
+          g.stroke();
+        }
+
+        // Windows in separate WINDOW_COUNT lanes (strictly alternating, zero overlap within a lane!)
+        const pxPerGap = (sim.gapMs / scaleMs) * plotW;
+        const winCount = Math.ceil(scaleMs / Math.max(0.01, sim.gapMs));
+
+        if (pxPerGap < 3.5) {
+          // Dense audio-rate: crisp per-lane comb so there is no mud and no 64-window cap
+          for (let lane = 0; lane < WINDOW_COUNT; lane++) {
+            const color = laneColor(lane);
+            const yTop = laneTopY(lane);
+            const yBot = laneBotY(lane);
+            g.fillStyle = color;
+            g.globalAlpha = 0.14;
+            g.fillRect(PAD_L, yTop + 2, plotW, yBot - yTop - 2);
+            g.strokeStyle = color;
+            g.globalAlpha = 0.45;
+            g.lineWidth = 1;
+            const stepPx = Math.max(3, pxPerGap * WINDOW_COUNT);
+            const offsetPx = (lane / WINDOW_COUNT) * stepPx;
+            for (let px = PAD_L + offsetPx; px <= PAD_L + plotW; px += stepPx) {
+              g.beginPath();
+              g.moveTo(px, yTop + 3);
+              g.lineTo(px, yBot);
+              g.stroke();
+            }
+          }
+          g.globalAlpha = 1;
+          g.fillStyle = '#1c1c1a';
+          g.font = '600 10.5px system-ui, sans-serif';
+          g.textAlign = 'center';
+          g.fillText(
+            `${winCount} windows in ${scaleMs >= 1000 ? '1 s' : `${Math.round(scaleMs)} ms`} · click 20 ms to inspect`,
+            PAD_L + plotW / 2,
+            lanesTop + (lanesBot - lanesTop) / 2 + 4,
+          );
+          g.textAlign = 'left';
+        } else {
+          const pieces = Math.min(
+            32,
+            Math.max(12, Math.round((sim.sizeMs / scaleMs) * plotW * 0.5)),
+          );
+          for (let k = 0; k < winCount; k++) {
+            const t0 = k * sim.gapMs;
+            const lane = k % WINDOW_COUNT;
+            const yTop = laneTopY(lane) + 2;
+            const yBot = laneBotY(lane);
+            const color = laneColor(lane);
+            const isNow = scrubT >= t0 && scrubT < t0 + sim.sizeMs;
+
+            g.beginPath();
+            g.moveTo(x(t0), yBot);
+            for (let i = 0; i <= pieces; i++) {
+              const u = (i / pieces) * sim.sizeMs;
+              g.lineTo(x(t0 + u), yBot - gainAt(u, sim.sizeMs, sim.fadeMs) * (yBot - yTop));
+            }
+            g.lineTo(x(t0 + sim.sizeMs), yBot);
+            g.closePath();
+
+            g.fillStyle = color;
+            g.globalAlpha = isNow ? 0.36 : 0.14;
+            g.fill();
+            g.strokeStyle = color;
+            g.lineWidth = isNow ? 2.1 : 1.35;
+            g.globalAlpha = isNow ? 1 : 0.85;
+            g.stroke();
+            g.globalAlpha = 1;
+
+            // Red onset dot on baseline
+            const tx = x(t0);
+            if (tx <= PAD_L + plotW + 2) {
+              g.beginPath();
+              g.arc(tx, yBot, isNow ? 3.5 : 2.3, 0, Math.PI * 2);
+              g.fillStyle = isNow ? '#e11d48' : '#ffffff';
+              g.fill();
+              g.lineWidth = 1.5;
+              g.strokeStyle = '#e11d48';
+              g.stroke();
+            }
+          }
+        }
+
+        // Vertical scrub line t
+        const sx = x(scrubT);
+        g.strokeStyle = '#1c1c1a';
+        g.lineWidth = 1.75;
+        g.beginPath();
+        g.moveTo(sx, bandTop);
+        g.lineTo(sx, lanesBot + 2);
+        g.stroke();
+
+        g.restore();
+
+        // Fixed ms ruler ticks
+        const step = rulerStep(scaleMs);
+        g.fillStyle = '#6c6c65';
+        g.strokeStyle = '#d8d8d0';
+        g.lineWidth = 1;
+        g.font = '10px ui-monospace, monospace';
+        for (let ms = 0; ms <= scaleMs + 1e-6; ms += step) {
+          const tx = x(ms);
+          g.beginPath();
+          g.moveTo(tx, lanesBot);
+          g.lineTo(tx, lanesBot + 4);
+          g.stroke();
+          g.textAlign = ms === 0 ? 'left' : ms + step > scaleMs + 1e-6 ? 'right' : 'center';
+          g.fillText(ms === 0 ? '0' : ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`, tx, h - 5);
+        }
+        g.textAlign = 'left';
+
+        // Header & stat chips
+        const ruleChip = $('rule-chip');
+        ruleChip.className = 'chip';
+        if (model.rule === 'edge' && model.loop && sim.edgeSteps > 0) {
+          ruleChip.textContent = `${sim.edgeSteps} / loop`;
+          ruleChip.classList.add('amber');
+        } else if (model.rule === 'loop' && model.loop) {
+          ruleChip.textContent = sim.clampedByLoop ? 'Clamped to loop' : 'At window size';
+          if (sim.clampedByLoop) ruleChip.classList.add('amber');
+        } else if (model.rule === 'note') {
+          ruleChip.textContent = `1 / ${noteName(note)} (${fmtMs((model.noteGap / ctx.sampleRate) * 1000)})`;
+          ruleChip.classList.add('blue');
+        } else {
+          ruleChip.textContent = 'Fixed';
+        }
+
+        const readMs = sim.pitchMsPerMs * sim.sizeMs;
+        $('chip-size').textContent = `Win ${fmtMs(sim.sizeMs)}`;
+        $('chip-fade').textContent = `Fade ${fmtMs(sim.fadeMs)}`;
+        $('chip-gap').textContent = `Step ${fmtMs(sim.gapMs)}`;
+        const readChip = $('chip-read');
+        readChip.textContent = `Read ${readMs < -1e-6 ? '← ' : ''}${fmtMs(Math.abs(readMs))}`;
+        readChip.className =
+          Math.abs(Math.abs(readMs) - sim.sizeMs) > 0.2 || readMs < 0 ? 'chip blue' : 'chip';
+
+        const chips = [];
+        if (Math.abs(sim.speedMsPerMs) < 1e-6)
+          chips.push('<span class="chip freeze">Frozen</span>');
+        if (Math.abs(sim.pitchMsPerMs) < 1e-6)
+          chips.push('<span class="chip freeze">Static pitch</span>');
+        if (sim.speedMsPerMs < -1e-6) chips.push('<span class="chip rev">Reverse speed</span>');
+        if (sim.pitchMsPerMs < -1e-6) chips.push('<span class="chip rev">Reverse pitch</span>');
+        $('state-chips').innerHTML = chips.join('');
+
+        $('pass-info').textContent =
+          model.loop && Number.isFinite(sim.passMs) ? `1 loop pass = ${fmtMs(sim.passMs)}` : '';
+
+        $('scrub').value = String(Math.round((scrubT / scaleMs) * 2000));
+        $('scrub-readout').textContent = fmtMs(scrubT);
+      }
+
+      function updateWindowIndicator(sim) {
+        const sliderMs = 500 ** ($('window').value / $('window').max);
+        const actualMs = sim.sizeMs;
+        const stepMs = sim.gapMs;
+        const rule = model.rule;
+        const mark = $('window-actual');
+        const readout = $('window-readout');
+
+        const differs = rule === 'note' || Math.abs(actualMs - sliderMs) > 0.15;
+        mark.hidden = !differs;
+        if (differs) {
+          const ratio = Math.min(1, Math.max(0, Math.log(Math.max(1, actualMs)) / Math.log(500)));
+          mark.style.left = `calc(8px + (100% - 16px) * ${ratio})`;
+          mark.classList.toggle('note', rule === 'note');
+        }
+
+        readout.title =
+          'Effective length (step between windows, without overlap) / Total length (with fade overlap)';
+        const text = `${fmtMs(stepMs)} / ${fmtMs(actualMs)}`;
+        if (rule === 'note') {
+          readout.innerHTML = `<span class="val-blue">${text}</span>`;
+        } else if (differs) {
+          readout.innerHTML = `<span class="val-amber">${text}</span>`;
+        } else {
+          readout.textContent = text;
+        }
+      }
+
+      function drawWindows() {
+        const sim = getSim();
+        drawMachine(sim);
+        drawTimeline(sim);
+        updateWindowIndicator(sim);
+      }
+
+      let drawPending = false;
+      function scheduleDraw() {
+        if (drawPending) return;
+        drawPending = true;
+        requestAnimationFrame(() => {
+          drawPending = false;
+          drawOverview();
+          drawWindows();
+        });
+      }
+
+      // Animation loop: drives slow-mo scrub AND live Full Sample playhead when notes are held
+      let animRaf = 0;
+      function ensureAnimLoop() {
+        if (animRaf) return;
+        lastAnimTime = performance.now();
+        const tick = (now) => {
+          const dt = Math.min(0.05, (now - lastAnimTime) / 1000);
+          lastAnimTime = now;
+          const needLive = sounding.size > 0 && liveVoice;
+          if (!slowMoPlaying && !needLive) {
+            animRaf = 0;
+            return;
+          }
+          if (needLive) drawOverview();
+          if (slowMoPlaying) {
+            scrubT = (scrubT + dt * (scaleMs / sweepSeconds)) % scaleMs;
+            drawWindows();
+          }
+          animRaf = requestAnimationFrame(tick);
+        };
+        animRaf = requestAnimationFrame(tick);
+      }
+
+      // Timeline scale buttons, pinch zoom, and scrub interactions
+      $('scale-buttons').addEventListener('click', (event) => {
+        const btn = event.target.closest('button[data-ms]');
+        if (btn) setScaleMs(Number(btn.dataset.ms));
+      });
+
+      $('speed-buttons').addEventListener('click', (event) => {
+        const btn = event.target.closest('button[data-sec]');
+        if (!btn) return;
+        sweepSeconds = Number(btn.dataset.sec);
+        for (const b of $('speed-buttons').querySelectorAll('button')) {
+          b.setAttribute('aria-pressed', String(b === btn));
+        }
+      });
+
+      $('scrub-play').addEventListener('click', () => {
+        slowMoPlaying = !slowMoPlaying;
+        $('scrub-play').setAttribute('aria-pressed', String(slowMoPlaying));
+        $('scrub-play').textContent = slowMoPlaying ? 'Pause' : 'Play slow-mo';
+        if (slowMoPlaying) ensureAnimLoop();
+      });
+
+      $('scrub').addEventListener('input', (event) => {
+        scrubT = (Number(event.target.value) / 2000) * scaleMs;
+        drawWindows();
+      });
+
+      const timelineEl = $('timeline-canvas');
+      let scrubbingTimeline = false;
+      function scrubFromPointer(event) {
+        const rect = timelineEl.getBoundingClientRect();
+        const plotW = Math.max(1, rect.width - PAD_L - PAD_R);
+        const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left - PAD_L) / plotW));
+        scrubT = ratio * scaleMs;
+        drawWindows();
+      }
+      timelineEl.addEventListener('pointerdown', (event) => {
+        scrubbingTimeline = true;
+        timelineEl.setPointerCapture(event.pointerId);
+        scrubFromPointer(event);
+      });
+      timelineEl.addEventListener('pointermove', (event) => {
+        if (scrubbingTimeline) scrubFromPointer(event);
+      });
+      const endScrub = () => {
+        scrubbingTimeline = false;
+      };
+      timelineEl.addEventListener('pointerup', endScrub);
+      timelineEl.addEventListener('pointercancel', endScrub);
+
+      timelineEl.addEventListener(
+        'wheel',
+        (event) => {
+          if (!event.ctrlKey) return;
+          event.preventDefault();
+          setScaleMs(scaleMs * Math.exp(event.deltaY * 0.01));
+        },
+        { passive: false },
+      );
+      let tlGestureScale = 1;
+      timelineEl.addEventListener('gesturestart', (event) => {
+        event.preventDefault();
+        tlGestureScale = 1;
+      });
+      timelineEl.addEventListener('gesturechange', (event) => {
+        event.preventDefault();
+        if (!event.scale) return;
+        setScaleMs(scaleMs * (tlGestureScale / event.scale));
+        tlGestureScale = event.scale;
+      });
+
+      window.addEventListener('resize', () => {
+        drawOverview();
+        drawWindows();
+      });
+
+      // --- Rates & Notes
+      function tracked(rate, tracking, linear) {
+        return linear ? 1 + tracking * (rate - 1) : rate ** tracking;
+      }
+
+      function noteSettings(midiNote) {
+        const rate = midiToPlaybackRate(midiNote);
+        const speedTracking = $('speed-tracking-off').checked
+          ? 0
+          : Number($('speed-tracking').value);
+        const pitchTracking = $('pitch-tracking-off').checked
+          ? 0
+          : Number($('pitch-tracking').value);
+        let speed =
+          tracked(rate, speedTracking, $('speed-linear').checked) * Number($('speed').value);
+        let pitch =
+          tracked(rate, pitchTracking, $('pitch-linear').checked) * Number($('pitch').value);
+        speed *= sourceRate / ctx.sampleRate;
+        pitch *= sourceRate / ctx.sampleRate;
+        const moveRate = $('move').checked ? Number($('move-rate').value) * speed : 0;
+        const noteGap = ctx.sampleRate / midiToFrequency(midiNote);
+        return { note: midiNote, speed, pitch, noteGap, moveRate };
+      }
+
+      function setFieldDisabled(id, disabled) {
+        const el = $(id);
+        if (el) el.classList.toggle('disabled', disabled);
+      }
+
+      function showLastNote() {
+        const speedVal = Number($('speed').value);
+        const pitchVal = Number($('pitch').value);
+        const speedOff = $('speed-tracking-off').checked;
+        const pitchOff = $('pitch-tracking-off').checked;
+        const speedTracking = speedOff ? 0 : Number($('speed-tracking').value);
+        const pitchTracking = pitchOff ? 0 : Number($('pitch-tracking').value);
+
+        const speedTrackDisabled = speedVal === 0 || speedOff;
+        const pitchTrackDisabled = pitchVal === 0 || pitchOff;
+        const speedLinOff = speedTrackDisabled || speedTracking === 0 || speedTracking === 1;
+        const pitchLinOff = pitchTrackDisabled || pitchTracking === 0 || pitchTracking === 1;
+
+        $('speed-tracking-off').disabled = speedVal === 0;
+        $('pitch-tracking-off').disabled = pitchVal === 0;
+        $('speed-linear').disabled = speedLinOff;
+        $('pitch-linear').disabled = pitchLinOff;
+        $('speed-tracking').disabled = speedTrackDisabled;
+        $('pitch-tracking').disabled = pitchTrackDisabled;
+
+        setFieldDisabled('speed-off-row', speedVal === 0);
+        setFieldDisabled('pitch-off-row', pitchVal === 0);
+        setFieldDisabled('speed-linear-row', speedLinOff);
+        setFieldDisabled('pitch-linear-row', pitchLinOff);
+        setFieldDisabled('speed-tracking-field', speedTrackDisabled);
+        setFieldDisabled('pitch-tracking-field', pitchTrackDisabled);
+
+        const settings = noteSettings(note);
+        const s = settings.speed / (sourceRate / ctx.sampleRate);
+        const p = settings.pitch / (sourceRate / ctx.sampleRate);
+
+        $('note').textContent = noteName(note);
+        $('note-pill').classList.toggle('active', sounding.size > 0);
+        $('speed-readout').textContent = `${speedVal.toFixed(2)}×`;
+        $('speed-tracking-readout').textContent = speedOff ? 'off' : speedTracking.toFixed(2);
+        $('pitch-readout').textContent = `${pitchVal.toFixed(2)}×`;
+        $('pitch-tracking-readout').textContent = pitchOff ? 'off' : pitchTracking.toFixed(2);
+        $('speed-eff').textContent = `${s.toFixed(2)}×`;
+        $('pitch-eff').textContent = `${p.toFixed(2)}×`;
+
+        if (liveVoice && liveVoice.note === note) {
+          liveVoice.speed = settings.speed;
+          liveVoice.moveRate = settings.moveRate;
+        }
+
+        Object.assign(model, {
+          speed: settings.speed,
+          pitch: settings.pitch,
+          noteGap: settings.noteGap,
+        });
+        scheduleDraw();
+      }
+
+      function sendNotes() {
+        for (const n of sounding) send({ type: 'setNote', ...noteSettings(n) });
+        showLastNote();
+      }
+
+      function noteOn(midiNote) {
+        ctx.resume();
+        note = midiNote;
+        sounding.add(midiNote);
+        const settings = noteSettings(midiNote);
+        send({ type: 'noteOn', ...settings });
+        liveVoice = {
+          note: midiNote,
+          startedAt: ctx.currentTime,
+          anchor: model.loopStart,
+          speed: settings.speed,
+          moveRate: settings.moveRate,
+        };
+        showLastNote();
+        ensureAnimLoop();
+        saveControls();
+      }
+
+      function noteOff(midiNote) {
+        if (!sounding.delete(midiNote)) return;
+        send({ type: 'noteOff', note: midiNote });
+        if (sounding.size === 0) liveVoice = null;
+        $('note-pill').classList.toggle('active', sounding.size > 0);
+        drawOverview();
+      }
+
+      function keyUp(midiNote) {
+        down.delete(midiNote);
+        if (!$('hold').checked) noteOff(midiNote);
+      }
+
+      // --- Loop & Window parameter senders
+      function sendLoop() {
+        const on = $('loop').checked;
+        $('length').disabled = !on;
+        setFieldDisabled('length-field', !on);
+        send({ type: 'setLoop', on });
+      }
+
+      function sendLength() {
+        const slider = $('length');
+        const c4 = sourceRate / C4_HZ;
+        const max = sourceRate * MAX_LOOP_SECONDS;
+        const t = slider.value / slider.max;
+        const length = t === 0 ? c4 : c4 * (max / c4) ** t;
+        const ms = (length / sourceRate) * 1000;
+        $('length-readout').textContent =
+          `${fmtMs(ms)} · ${(sourceRate / length).toFixed(1)} Hz` + (t === 0 ? ' (C4)' : '');
+        send({ type: 'setLoopLength', length });
+      }
+
+      function sendStart() {
+        const start = ($('position').value / $('position').max) * sourceLength;
+        $('position-readout').textContent = `${(start / sourceRate).toFixed(3)} s`;
+        if (liveVoice) liveVoice.anchor = start;
+        send({ type: 'setLoopStart', start });
+      }
+
+      function sendMoveRate() {
+        const factor = Number($('move-rate').value);
+        const moving = $('move').checked;
+        $('move-rate').disabled = !moving;
+        setFieldDisabled('move-rate-field', !moving);
+        $('move-rate-readout').textContent = `${factor.toFixed(2)}× speed`;
+        model.move = moving;
+        sendNotes();
+      }
+
+      function sendRule() {
+        const rule = $('window-rule').value;
+        for (const btn of $('rule-buttons').querySelectorAll('button')) {
+          btn.setAttribute('aria-pressed', String(btn.dataset.rule === rule));
+        }
+        send({ type: 'setWindowRule', rule });
+        $('window').disabled = rule === 'note';
+        sendWindow();
+      }
+
+      function sendWindow() {
+        const ms = 500 ** ($('window').value / $('window').max);
+        send({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
+      }
+
+      function sendFade() {
+        const ratio = Number($('fade').value);
+        $('fade-readout').textContent = `${Math.round(ratio * 100)}%`;
+        send({ type: 'setFadeRatio', ratio });
+      }
+
+      // --- Source & Transport
+      async function loadSample(file) {
+        const buffer = await ctx.decodeAudioData(await file.arrayBuffer());
+        $('sample').textContent = file.name;
+        sourceRate = buffer.sampleRate;
+        sourceLength = buffer.length;
+        const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) =>
+          buffer.getChannelData(i).slice(),
+        );
+        monoWave = new Float32Array(sourceLength);
+        if (channels.length === 1) {
+          monoWave.set(channels[0]);
+        } else {
+          const c0 = channels[0];
+          const c1 = channels[1];
+          for (let i = 0; i < sourceLength; i++) monoWave[i] = 0.5 * (c0[i] + c1[i]);
+        }
+        send(
+          { type: 'setSource', channels },
+          channels.map((c) => c.buffer),
+        );
+        resetOverviewZoom();
+        send({ type: 'setLoopMoveRange', range: MOVE_RANGE_SECONDS * sourceRate });
+        sendLength();
+        sendStart();
+        sounding.clear();
+        liveVoice = null;
+        showLastNote();
+      }
+
+      $('file').addEventListener('change', async () => {
+        const file = $('file').files[0];
+        if (!file) return;
+        await loadSample(file);
+        saveSample(file);
+      });
+
+      window.addEventListener('keydown', (event) => {
+        const midiNote = keymap[event.code];
+        if (midiNote === undefined || event.metaKey || event.ctrlKey) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        down.add(midiNote);
+        noteOn(midiNote);
+      });
+      window.addEventListener('keyup', (event) => {
+        const midiNote = keymap[event.code];
+        if (midiNote !== undefined) keyUp(midiNote);
+      });
+      window.addEventListener('blur', () => {
+        for (const n of down) keyUp(n);
+      });
+
+      let capsLock = null;
+      function onCapsLock(event) {
+        if (event.code !== 'CapsLock') return;
+        const on = event.getModifierState('CapsLock');
+        if (on === capsLock) return;
+        capsLock = on;
+        $('loop').checked = !$('loop').checked;
+        sendLoop();
+        saveControls();
+      }
+      window.addEventListener('keydown', onCapsLock);
+      window.addEventListener('keyup', onCapsLock);
+
+      $('hold').addEventListener('change', () => {
+        if ($('hold').checked) return;
+        for (const n of sounding) if (!down.has(n)) noteOff(n);
+      });
+
+      $('rule-buttons').addEventListener('click', (event) => {
+        const btn = event.target.closest('button[data-rule]');
+        if (!btn) return;
+        $('window-rule').value = btn.dataset.rule;
+        sendRule();
+        saveControls();
+      });
+
+      // --- Storage (shared with index.html & v2.html)
+      const controls = [...document.querySelectorAll('.controls input, .controls select')];
+      const readControl = (el) => (el.type === 'checkbox' ? el.checked : el.value);
+      const writeControl = (el, val) => {
+        if (el.type === 'checkbox') el.checked = val;
+        else el.value = val;
+      };
+      const defaultOf = (el) => {
+        if (el.type === 'checkbox') return el.defaultChecked;
+        if (el.tagName === 'SELECT')
+          return [...el.options].find((o) => o.defaultSelected)?.value ?? el.options[0].value;
+        return el.defaultValue;
+      };
+
+      function sendAll() {
+        sendLoop();
+        sendRule();
+        sendFade();
+        sendLength();
+        sendStart();
+        sendMoveRate();
+      }
+
+      function saveControls() {
+        const values = Object.fromEntries(controls.map((el) => [el.id, readControl(el)]));
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ values, note }));
+        } catch {}
+      }
+
+      function restoreControls() {
+        let saved;
+        try {
+          saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        } catch {}
+        if (!saved) return;
+        for (const el of controls) {
+          if (el.id in saved.values) writeControl(el, saved.values[el.id]);
+        }
+        if (Number.isFinite(saved.note)) note = saved.note;
+      }
+
+      $('reset').addEventListener('click', () => {
+        for (const el of controls) writeControl(el, defaultOf(el));
+        note = DEFAULT_NOTE;
+        sendAll();
+        saveControls();
+      });
+
+      document.addEventListener('dblclick', (event) => {
+        const el = event.target;
+        if (!(el instanceof HTMLInputElement) || el.type !== 'range' || el.disabled) return;
+        if (el.id === 'scrub') return;
+        el.value = el.defaultValue;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      document.addEventListener('input', (event) => {
+        if (event.target?.id !== 'scrub') saveControls();
+      });
+      document.addEventListener('change', (event) => {
+        if (event.target?.id !== 'scrub') saveControls();
+      });
+
+      function sampleStore(mode, request) {
+        return new Promise((resolve, reject) => {
+          const open = indexedDB.open(STORAGE_KEY, 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('files');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('files', mode);
+            const req = request(tx.objectStore('files'));
+            tx.oncomplete = () => resolve(req.result);
+            tx.onerror = () => reject(tx.error);
+          };
+        });
+      }
+      const saveSample = (file) =>
+        sampleStore('readwrite', (store) => store.put(file, 'sample')).catch(() => {});
+      const restoreSample = () =>
+        sampleStore('readonly', (store) => store.get('sample')).catch(() => undefined);
+
+      $('speed').addEventListener('input', sendNotes);
+      $('speed-tracking').addEventListener('input', sendNotes);
+      $('speed-tracking-off').addEventListener('change', sendNotes);
+      $('speed-linear').addEventListener('change', sendNotes);
+      $('pitch').addEventListener('input', sendNotes);
+      $('pitch-tracking').addEventListener('input', sendNotes);
+      $('pitch-tracking-off').addEventListener('change', sendNotes);
+      $('pitch-linear').addEventListener('change', sendNotes);
+      $('loop').addEventListener('change', sendLoop);
+      $('length').addEventListener('input', sendLength);
+      $('position').addEventListener('input', sendStart);
+      $('move').addEventListener('change', sendMoveRate);
+      $('move-rate').addEventListener('input', sendMoveRate);
+      $('window-rule').addEventListener('change', sendRule);
+      $('window').addEventListener('input', sendWindow);
+      $('fade').addEventListener('input', sendFade);
+
+      restoreControls();
+      sendAll();
+      const savedSample = await restoreSample();
+      if (savedSample) await loadSample(savedSample).catch(() => {});
+    </script>
+  </body>
+</html>
