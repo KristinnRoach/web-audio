@@ -47,6 +47,7 @@ export class WindowVoice {
   //   gap, and snaps window starts to that grid, so a window starts on every loop edge.
   // 'fixed': windowLength, as in Spotykach.
   windowRule = 'loop';
+  windowScale = 1; // divides windowLength (e.g. |speed| to keep windows locked to speed)
   noteGap = 1; // output samples per period of the played note
   #channels = [];
   #sourceLength = 0;
@@ -162,10 +163,11 @@ export class WindowVoice {
   /** @param {number} lateness Output samples (0–1) since the window was due. */
   #startWindow(lateness = 0) {
     const w = this.#windows.find((candidate) => !candidate.active) ?? this.#oldestWindow();
-    let length = this.windowLength;
+    const baseWindow = this.windowLength / (this.windowScale || 1);
+    let length = baseWindow;
     let gridStep = 0; // source samples between snapped starts; 0 = no snapping
     if (this.windowRule === 'edge' && this.loop && this.speed !== 0) {
-      ({ length, gridStep } = this.#edgeGrid());
+      ({ length, gridStep } = this.#edgeGrid(baseWindow));
     } else if (this.windowRule === 'loop' && this.loop) {
       length = Math.min(length, this.#lengthForGap(this.loopLength / (Math.abs(this.speed) || 1)));
     } else if (this.windowRule === 'note') {
@@ -196,9 +198,9 @@ export class WindowVoice {
   }
 
   // 'edge' rule: equal gaps that divide one loop pass, so starts land on every loop edge.
-  #edgeGrid() {
+  #edgeGrid(baseWindow) {
     const pass = this.loopLength / Math.abs(this.speed); // output samples
-    const steps = Math.max(1, Math.ceil(pass / ((1 - this.fadeRatio) * this.windowLength)));
+    const steps = Math.max(1, Math.ceil(pass / ((1 - this.fadeRatio) * baseWindow)));
     return { length: this.#lengthForGap(pass / steps), gridStep: this.loopLength / steps };
   }
 

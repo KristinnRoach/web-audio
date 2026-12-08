@@ -573,6 +573,10 @@
         background: var(--pitch);
       }
 
+      .actual-mark.speed {
+        background: var(--speed);
+      }
+
       .val-amber {
         color: #b45309;
         font-weight: 600;
@@ -581,6 +585,134 @@
       .val-blue {
         color: var(--pitch);
         font-weight: 600;
+      }
+
+      .val-speed {
+        color: var(--speed);
+        font-weight: 600;
+      }
+
+      .ticks {
+        position: relative;
+        height: 14px;
+        margin-top: -2px;
+        pointer-events: none;
+      }
+
+      .ticks.compact {
+        height: 11px;
+      }
+
+      .tick {
+        position: absolute;
+        top: 0;
+        width: 1.5px;
+        height: 4px;
+        background: var(--border-strong);
+        transform: translateX(-50%);
+        border-radius: 1px;
+      }
+
+      .tick.zero {
+        height: 6px;
+        background: var(--muted);
+      }
+
+      .tick.fifth {
+        height: 3px;
+        opacity: 0.75;
+      }
+
+      .tick.match-pitch {
+        height: 7px;
+        width: 2px;
+        background: var(--pitch);
+        opacity: 0.75;
+      }
+
+      .tick.match-speed {
+        height: 7px;
+        width: 2px;
+        background: var(--speed);
+        opacity: 0.75;
+      }
+
+      .tick.octave {
+        height: 5px;
+        background: #d97706;
+        opacity: 0.55;
+      }
+
+      .tick.ref {
+        height: 5px;
+        background: var(--muted);
+        opacity: 0.65;
+      }
+
+      .tick.win-cap {
+        height: 7px;
+        width: 2px;
+        background: var(--text);
+        opacity: 0.55;
+      }
+
+      .tick.note-tick {
+        height: 5px;
+        background: var(--pitch);
+        opacity: 0.65;
+      }
+
+      .tick.hit {
+        height: 7px;
+        opacity: 1;
+        background: var(--text);
+      }
+
+      .tick.match-pitch.hit,
+      .tick.note-tick.hit {
+        background: var(--pitch);
+      }
+
+      .tick.match-speed.hit {
+        background: var(--speed);
+      }
+
+      .tick.octave.hit {
+        background: var(--loop);
+      }
+
+      .tick.win-cap.hit {
+        background: var(--text);
+        opacity: 1;
+      }
+
+      .tick-lbl {
+        position: absolute;
+        top: 5px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-size: 9px;
+        font-weight: 600;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .tick.hit .tick-lbl {
+        color: var(--text);
+      }
+
+      .tick.octave.hit .tick-lbl {
+        color: #b45309;
+      }
+
+      .tick.note-tick .tick-lbl {
+        color: var(--pitch);
+        opacity: 0.85;
+      }
+
+      .tick.note-tick.hit .tick-lbl {
+        color: var(--pitch);
+        opacity: 1;
       }
 
       .check-pair {
@@ -644,6 +776,8 @@
           <span>Keys play notes (C4 = 1×)</span>
           <span>·</span>
           <span>Double-click slider to reset</span>
+          <span>·</span>
+          <span><kbd>Alt</kbd> bypass snap</span>
           <span>·</span>
           <span><kbd>Caps Lock</kbd> Loop</span>
         </div>
@@ -759,6 +893,7 @@
                     step="0.01"
                     value="1"
                   />
+                  <div class="ticks compact" id="speed-ticks"></div>
                 </div>
                 <div class="field" id="speed-tracking-field">
                   <div class="field-row">
@@ -809,6 +944,7 @@
                     step="0.01"
                     value="1"
                   />
+                  <div class="ticks compact" id="pitch-ticks"></div>
                 </div>
                 <div class="field" id="pitch-tracking-field">
                   <div class="field-row">
@@ -860,8 +996,10 @@
                   id="length"
                   min="0"
                   max="1000"
+                  step="0.1"
                   value="711"
                 />
+                <div class="ticks" id="length-ticks"></div>
               </div>
 
               <div class="field">
@@ -934,9 +1072,21 @@
                   <output id="window-readout"></output>
                 </div>
                 <div class="slider-wrap">
-                  <input type="range" id="window" min="0" max="1000" value="659" />
+                  <input type="range" id="window" min="0" max="1000" step="0.1" value="659" />
                   <span class="actual-mark" id="window-actual" hidden></span>
                 </div>
+                <div class="ticks" id="window-ticks"></div>
+              </div>
+
+              <div class="check-pair">
+                <label class="check-row" id="window-sync-row">
+                  <input type="checkbox" id="window-sync-speed" />
+                  Sync to speed
+                </label>
+                <label class="check-row" id="window-sync-note-row">
+                  <input type="checkbox" id="window-sync-note" />
+                  Sync to note
+                </label>
               </div>
 
               <div class="field">
@@ -946,6 +1096,11 @@
                 </div>
                 <input type="range" id="fade" min="0.01" max="0.5" step="0.01" value="0.33" />
               </div>
+
+              <label class="check-row" id="fade-keep-step-row">
+                <input type="checkbox" id="fade-keep-step" checked />
+                Keep step
+              </label>
             </div>
           </div>
         </section>
@@ -1015,6 +1170,7 @@
         loopStart: 0, // source samples
         loopLength: 1, // source samples
         windowLength: 1, // output samples
+        windowScale: 1, // divides windowLength when Sync to speed is on
         fadeRatio: 1 / 3,
         rule: 'loop',
         noteGap: 1, // output samples
@@ -1060,14 +1216,15 @@
         const { rule, fadeRatio, speed, pitch, loop } = model;
         const { start: loopStart, length: loopLength } = clampedLoop();
         const forGap = (g) => g / (1 - fadeRatio);
-        let length = model.windowLength;
+        const baseWindow = model.windowLength / (model.windowScale || 1);
+        let length = baseWindow;
         let edgeSteps = 0;
         let gridStep = 0;
         let clampedByLoop = false;
 
         if (rule === 'edge' && loop && speed !== 0) {
           const pass = loopLength / Math.abs(speed);
-          edgeSteps = Math.max(1, Math.ceil(pass / ((1 - fadeRatio) * model.windowLength)));
+          edgeSteps = Math.max(1, Math.ceil(pass / ((1 - fadeRatio) * baseWindow)));
           length = forGap(pass / edgeSteps);
           gridStep = loopLength / edgeSteps;
         } else if (rule === 'loop' && loop) {
@@ -2014,27 +2171,37 @@
 
       function updateWindowIndicator(sim) {
         const sliderMs = 500 ** ($('window').value / $('window').max);
+        const scaledSliderMs = sliderMs / (model.windowScale || 1);
         const actualMs = sim.sizeMs;
         const stepMs = sim.gapMs;
         const rule = model.rule;
         const mark = $('window-actual');
         const readout = $('window-readout');
 
-        const differs = rule === 'note' || Math.abs(actualMs - sliderMs) > 0.15;
+        const clampedByRule = rule !== 'note' && Math.abs(actualMs - scaledSliderMs) > 0.15;
+        const scaledBySync =
+          rule !== 'note' && !clampedByRule && Math.abs(actualMs - sliderMs) > 0.15;
+        const scaledByNote = scaledBySync && $('window-sync-note').checked;
+        const scaledBySpeed = scaledBySync && !scaledByNote;
+        const differs = rule === 'note' || clampedByRule || scaledBySync;
+
         mark.hidden = !differs;
         if (differs) {
           const ratio = Math.min(1, Math.max(0, Math.log(Math.max(1, actualMs)) / Math.log(500)));
           mark.style.left = `calc(8px + (100% - 16px) * ${ratio})`;
-          mark.classList.toggle('note', rule === 'note');
+          mark.classList.toggle('note', rule === 'note' || scaledByNote);
+          mark.classList.toggle('speed', scaledBySpeed);
         }
 
         readout.title =
           'Effective length (step between windows, without overlap) / Total length (with fade overlap)';
         const text = `${fmtMs(stepMs)} / ${fmtMs(actualMs)}`;
-        if (rule === 'note') {
+        if (rule === 'note' || scaledByNote) {
           readout.innerHTML = `<span class="val-blue">${text}</span>`;
-        } else if (differs) {
+        } else if (clampedByRule) {
           readout.innerHTML = `<span class="val-amber">${text}</span>`;
+        } else if (scaledBySpeed) {
+          readout.innerHTML = `<span class="val-speed">${text}</span>`;
         } else {
           readout.textContent = text;
         }
@@ -2045,6 +2212,20 @@
         drawMachine(sim);
         drawTimeline(sim);
         updateWindowIndicator(sim);
+        renderTicks(
+          $('window-ticks'),
+          $('window'),
+          windowTicks(sim),
+          Number($('window').value),
+          0.15,
+        );
+        renderTicks(
+          $('length-ticks'),
+          $('length'),
+          lengthTicks(sim),
+          Number($('length').value),
+          0.15,
+        );
       }
 
       let drawPending = false;
@@ -2157,6 +2338,163 @@
         drawWindows();
       });
 
+      // --- Slider markers & soft detents (Alt or arrow keys bypass snap)
+      let altHeld = false;
+      let pointerSlider = null;
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Alt') altHeld = true;
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 'Alt') altHeld = false;
+      });
+      window.addEventListener('blur', () => {
+        altHeld = false;
+        pointerSlider = null;
+      });
+      document.addEventListener('pointerdown', (e) => {
+        if (e.target instanceof HTMLInputElement && e.target.type === 'range') {
+          pointerSlider = e.target;
+        }
+      });
+      document.addEventListener('pointerup', () => {
+        pointerSlider = null;
+      });
+      document.addEventListener('pointercancel', () => {
+        pointerSlider = null;
+      });
+
+      const RATE_BASE_TICKS = [
+        { value: -2 },
+        { value: -1 },
+        { value: -0.5 },
+        { value: 0, kind: 'zero' },
+        { value: 0.5 },
+        { value: 1 },
+        { value: 2 },
+      ];
+      const PITCH_EXTRA_TICKS = [
+        { value: 0.75, kind: 'fifth' },
+        { value: 1.5, kind: 'fifth' },
+      ];
+      const LOOP_OCTAVE_TICKS = [
+        { label: 'C4', mult: 1 },
+        { label: 'C3', mult: 2 },
+        { label: 'C2', mult: 4 },
+        { label: 'C1', mult: 8 },
+      ].map(({ label, mult }) => ({
+        value: Number(((1000 * Math.log(mult)) / Math.log(C4_HZ * MAX_LOOP_SECONDS)).toFixed(1)),
+        label,
+        kind: 'octave',
+      }));
+
+      function sliderPos(el, value) {
+        const min = Number(el.min);
+        const max = Number(el.max);
+        return (value - min) / (max - min);
+      }
+
+      function applyDetent(el, targets, radius = 0.014) {
+        if (altHeld || pointerSlider !== el) return null;
+        const pos = sliderPos(el, Number(el.value));
+        let best = null;
+        let bestDist = radius;
+        for (const t of targets) {
+          const d = Math.abs(pos - sliderPos(el, t.value));
+          if (d <= bestDist) {
+            bestDist = d;
+            best = t;
+          }
+        }
+        if (best) el.value = String(best.value);
+        return best;
+      }
+
+      function renderTicks(container, el, ticks, activeValue, tol = 0.005) {
+        container.innerHTML = ticks
+          .map((t) => {
+            const ratio = sliderPos(el, t.value);
+            const isHit = Math.abs(activeValue - t.value) <= tol;
+            const cls = ['tick', t.kind || '', isHit ? 'hit' : ''].filter(Boolean).join(' ');
+            const lbl = t.label ? `<span class="tick-lbl">${t.label}</span>` : '';
+            return `<span class="${cls}" style="left:calc(8px + (100% - 16px) * ${ratio})">${lbl}</span>`;
+          })
+          .join('');
+      }
+
+      const WINDOW_REF_TICK = {
+        value: Number(((1000 * Math.log(60)) / Math.log(500)).toFixed(1)),
+        kind: 'ref',
+      };
+
+      function windowTicks(sim) {
+        const ticks = [WINDOW_REF_TICK];
+        const scale = model.windowScale || 1;
+        const labeledPositions = [];
+        const canLabel = (pos) => {
+          if (labeledPositions.some((p) => Math.abs(p - pos) < 0.08)) return false;
+          labeledPositions.push(pos);
+          return true;
+        };
+
+        // Dynamic loop-division ticks (1/1, 1/2, 1/3, 1/4 of loop pass)
+        if (model.loop && Number.isFinite(sim.passMs)) {
+          for (const n of [1, 2, 3, 4]) {
+            const sliderMs = (sim.passMs / n / (1 - model.fadeRatio)) * scale;
+            if (sliderMs < 1 || sliderMs > 500) continue;
+            const value = Number(((1000 * Math.log(sliderMs)) / Math.log(500)).toFixed(1));
+            ticks.push({
+              value,
+              label: canLabel(value / 1000) ? `1/${n}` : '',
+              kind: 'octave',
+            });
+          }
+        }
+
+        // Dynamic played-note cycle ticks (1x, 2x played note period)
+        const noteMs = (model.noteGap / ctx.sampleRate) * 1000;
+        for (const mult of [1, 2]) {
+          const sliderMs = ((noteMs * mult) / (1 - model.fadeRatio)) * scale;
+          if (sliderMs < 1 || sliderMs > 500) continue;
+          const value = Number(((1000 * Math.log(sliderMs)) / Math.log(500)).toFixed(1));
+          ticks.push({
+            value,
+            label: canLabel(value / 1000) ? `${mult}×` : '',
+            kind: 'note-tick',
+          });
+        }
+
+        return ticks;
+      }
+
+      function lengthTicks(sim) {
+        const ticks = [...LOOP_OCTAVE_TICKS];
+        if (model.rule === 'note') return ticks;
+        const sliderMs = 500 ** (Number($('window').value) / Number($('window').max));
+        const sliderGapMs = (sliderMs / (model.windowScale || 1)) * (1 - model.fadeRatio);
+        const thresholdLoopMs = sliderGapMs * (Math.abs(sim.speedMsPerMs) || 1);
+        const c4Ms = 1000 / C4_HZ;
+        const maxMs = MAX_LOOP_SECONDS * 1000;
+        if (thresholdLoopMs >= c4Ms && thresholdLoopMs <= maxMs) {
+          const value = Number(
+            ((1000 * Math.log(thresholdLoopMs / c4Ms)) / Math.log(maxMs / c4Ms)).toFixed(1),
+          );
+          ticks.push({ value, kind: 'win-cap' });
+        }
+        return ticks;
+      }
+
+      function speedTicks() {
+        return [...RATE_BASE_TICKS, { value: Number($('pitch').value), kind: 'match-pitch' }];
+      }
+
+      function pitchTicks() {
+        return [
+          ...RATE_BASE_TICKS,
+          ...PITCH_EXTRA_TICKS,
+          { value: Number($('speed').value), kind: 'match-speed' },
+        ];
+      }
+
       // --- Rates & Notes
       function tracked(rate, tracking, linear) {
         return linear ? 1 + tracking * (rate - 1) : rate ** tracking;
@@ -2170,15 +2508,21 @@
         const pitchTracking = $('pitch-tracking-off').checked
           ? 0
           : Number($('pitch-tracking').value);
-        let speed =
+        const speedNorm =
           tracked(rate, speedTracking, $('speed-linear').checked) * Number($('speed').value);
-        let pitch =
+        const pitchNorm =
           tracked(rate, pitchTracking, $('pitch-linear').checked) * Number($('pitch').value);
-        speed *= sourceRate / ctx.sampleRate;
-        pitch *= sourceRate / ctx.sampleRate;
+        const speed = speedNorm * (sourceRate / ctx.sampleRate);
+        const pitch = pitchNorm * (sourceRate / ctx.sampleRate);
         const moveRate = $('move').checked ? Number($('move-rate').value) * speed : 0;
         const noteGap = ctx.sampleRate / midiToFrequency(midiNote);
-        return { note: midiNote, speed, pitch, noteGap, moveRate };
+        let windowScale = 1;
+        if ($('window-sync-speed').checked && Math.abs(speedNorm) > 1e-6) {
+          windowScale = Math.abs(speedNorm);
+        } else if ($('window-sync-note').checked) {
+          windowScale = rate;
+        }
+        return { note: midiNote, speed, pitch, noteGap, moveRate, windowScale };
       }
 
       function setFieldDisabled(id, disabled) {
@@ -2226,15 +2570,28 @@
         $('speed-eff').textContent = `${s.toFixed(2)}×`;
         $('pitch-eff').textContent = `${p.toFixed(2)}×`;
 
+        renderTicks($('speed-ticks'), $('speed'), speedTicks(), speedVal);
+        renderTicks($('pitch-ticks'), $('pitch'), pitchTicks(), pitchVal);
+
         if (liveVoice && liveVoice.note === note) {
           liveVoice.speed = settings.speed;
           liveVoice.moveRate = settings.moveRate;
         }
 
+        const isNoteRule = $('window-rule').value === 'note';
+        const syncSpeedDisabled = isNoteRule || speedVal === 0;
+        $('window-sync-speed').disabled = syncSpeedDisabled;
+        setFieldDisabled('window-sync-row', syncSpeedDisabled);
+        $('window-sync-note').disabled = isNoteRule;
+        setFieldDisabled('window-sync-note-row', isNoteRule);
+        $('fade-keep-step').disabled = isNoteRule;
+        setFieldDisabled('fade-keep-step-row', isNoteRule);
+
         Object.assign(model, {
           speed: settings.speed,
           pitch: settings.pitch,
           noteGap: settings.noteGap,
+          windowScale: settings.windowScale,
         });
         scheduleDraw();
       }
@@ -2287,11 +2644,14 @@
         const slider = $('length');
         const c4 = sourceRate / C4_HZ;
         const max = sourceRate * MAX_LOOP_SECONDS;
-        const t = slider.value / slider.max;
+        const val = Number(slider.value);
+        const t = val / Number(slider.max);
         const length = t === 0 ? c4 : c4 * (max / c4) ** t;
         const ms = (length / sourceRate) * 1000;
+        const hitOctave = LOOP_OCTAVE_TICKS.find((o) => Math.abs(val - o.value) <= 0.15);
         $('length-readout').textContent =
-          `${fmtMs(ms)} · ${(sourceRate / length).toFixed(1)} Hz` + (t === 0 ? ' (C4)' : '');
+          `${fmtMs(ms)} · ${(sourceRate / length).toFixed(1)} Hz` +
+          (hitOctave ? ` (${hitOctave.label})` : '');
         send({ type: 'setLoopLength', length });
       }
 
@@ -2320,11 +2680,39 @@
         send({ type: 'setWindowRule', rule });
         $('window').disabled = rule === 'note';
         sendWindow();
+        showLastNote();
       }
 
       function sendWindow() {
         const ms = 500 ** ($('window').value / $('window').max);
         send({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
+      }
+
+      let fadeDragStepMs = null;
+      $('fade').addEventListener('pointerdown', () => {
+        const sizeMs = 500 ** (Number($('window').value) / Number($('window').max));
+        fadeDragStepMs = sizeMs * (1 - model.fadeRatio);
+      });
+      const clearFadeDrag = () => {
+        fadeDragStepMs = null;
+      };
+      window.addEventListener('pointerup', clearFadeDrag);
+      window.addEventListener('pointercancel', clearFadeDrag);
+
+      function onFadeInput() {
+        const newRatio = Number($('fade').value);
+        if ($('fade-keep-step').checked && $('window-rule').value !== 'note') {
+          const oldSizeMs = 500 ** (Number($('window').value) / Number($('window').max));
+          const stepMs = fadeDragStepMs ?? oldSizeMs * (1 - model.fadeRatio);
+          const newSizeMs = stepMs / (1 - newRatio);
+          const nextVal = Math.min(
+            1000,
+            Math.max(0, (1000 * Math.log(Math.max(1, newSizeMs))) / Math.log(500)),
+          );
+          $('window').value = nextVal.toFixed(1);
+          sendWindow();
+        }
+        sendFade();
       }
 
       function sendFade() {
@@ -2493,22 +2881,42 @@
       const restoreSample = () =>
         sampleStore('readonly', (store) => store.get('sample')).catch(() => undefined);
 
-      $('speed').addEventListener('input', sendNotes);
+      $('speed').addEventListener('input', () => {
+        applyDetent($('speed'), speedTicks());
+        sendNotes();
+      });
       $('speed-tracking').addEventListener('input', sendNotes);
       $('speed-tracking-off').addEventListener('change', sendNotes);
       $('speed-linear').addEventListener('change', sendNotes);
-      $('pitch').addEventListener('input', sendNotes);
+      $('pitch').addEventListener('input', () => {
+        applyDetent($('pitch'), pitchTicks());
+        sendNotes();
+      });
       $('pitch-tracking').addEventListener('input', sendNotes);
       $('pitch-tracking-off').addEventListener('change', sendNotes);
       $('pitch-linear').addEventListener('change', sendNotes);
       $('loop').addEventListener('change', sendLoop);
-      $('length').addEventListener('input', sendLength);
+      $('length').addEventListener('input', () => {
+        applyDetent($('length'), lengthTicks(getSim()));
+        sendLength();
+      });
       $('position').addEventListener('input', sendStart);
       $('move').addEventListener('change', sendMoveRate);
       $('move-rate').addEventListener('input', sendMoveRate);
       $('window-rule').addEventListener('change', sendRule);
-      $('window').addEventListener('input', sendWindow);
-      $('fade').addEventListener('input', sendFade);
+      $('window').addEventListener('input', () => {
+        applyDetent($('window'), windowTicks(getSim()));
+        sendWindow();
+      });
+      $('window-sync-speed').addEventListener('change', () => {
+        if ($('window-sync-speed').checked) $('window-sync-note').checked = false;
+        sendNotes();
+      });
+      $('window-sync-note').addEventListener('change', () => {
+        if ($('window-sync-note').checked) $('window-sync-speed').checked = false;
+        sendNotes();
+      });
+      $('fade').addEventListener('input', onFadeInput);
 
       restoreControls();
       sendAll();

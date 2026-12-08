@@ -83,11 +83,12 @@ class WindowVoiceProcessor extends AudioWorkletProcessor {
   }
 }
 
-function setNote(voice, { speed, pitch, noteGap, moveRate }) {
+function setNote(voice, { speed, pitch, noteGap, moveRate, windowScale = 1 }) {
   voice.speed = speed;
   voice.pitch = pitch;
   voice.noteGap = noteGap;
   voice.loopMoveRate = moveRate;
+  voice.windowScale = windowScale;
 }
 
 function setShared(voice, data) {
