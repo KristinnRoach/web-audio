@@ -7,9 +7,19 @@
     <style>
       body {
         font-family: system-ui, sans-serif;
-        max-width: 560px;
-        margin: 2rem auto;
+        max-width: 600px;
+        margin: 1.5rem auto;
         padding: 0 16px;
+        background: #fff;
+        color: #222;
+      }
+      h1 {
+        font-size: 1.3rem;
+        margin: 0 0 0.75rem;
+      }
+      header,
+      fieldset {
+        position: relative;
       }
       fieldset {
         margin: 1rem 0;
@@ -19,18 +29,13 @@
       legend {
         font-weight: 600;
       }
-      .hint {
-        margin: 0 0 0.5rem;
-        color: #666;
-        font-size: 0.9em;
-      }
       label {
         display: block;
         margin: 0.75rem 0 0.25rem;
       }
       label:has(input[type='checkbox']) {
         display: flex;
-        gap: 0.5rem;
+        gap: 0.4rem;
         align-items: center;
       }
       input[type='range'] {
@@ -41,6 +46,85 @@
       label:has(input:disabled) {
         opacity: 0.4;
       }
+      output {
+        color: #555;
+        font-variant-numeric: tabular-nums;
+      }
+      label > output {
+        float: right;
+      }
+      .bar {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .status,
+      .result {
+        color: #666;
+        font-size: 0.9em;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0 1.5rem;
+      }
+      @media (max-width: 480px) {
+        .cols {
+          grid-template-columns: 1fr;
+        }
+      }
+      kbd {
+        font-size: 0.75em;
+        color: #777;
+        border: 1px solid #ccc;
+        border-radius: 3px;
+        padding: 0 0.3em;
+      }
+      /* Help: a ? in the top-right corner; the text stays hidden until opened. */
+      .help > summary {
+        position: absolute;
+        top: -0.7rem;
+        right: 0.75rem;
+        width: 1.3rem;
+        height: 1.3rem;
+        line-height: 1.3rem;
+        text-align: center;
+        border: 1px solid #bbb;
+        border-radius: 50%;
+        background: #fff;
+        color: #777;
+        font-size: 0.8rem;
+        cursor: pointer;
+        list-style: none;
+      }
+      header .help > summary {
+        top: 0.1rem;
+        right: 0;
+      }
+      .help > summary::-webkit-details-marker {
+        display: none;
+      }
+      .help[open] > summary {
+        background: #222;
+        color: #fff;
+      }
+      .help {
+        font-size: 0.9em;
+        color: #444;
+        background: #f6f6f6;
+        border-radius: 4px;
+      }
+      .help[open] {
+        padding: 0.1rem 0.75rem;
+        margin: 0.5rem 0;
+      }
+      .help dt {
+        font-weight: 600;
+      }
+      .help dd {
+        margin: 0 0 0.4rem 1rem;
+      }
       #diagram {
         display: block;
         width: 100%;
@@ -49,107 +133,138 @@
         border: 1px solid #ddd;
         border-radius: 4px;
       }
-      .row {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        gap: 1rem;
-      }
-      .small {
-        font-size: 0.85em;
-      }
-      .bar {
-        display: flex;
-        gap: 1rem;
-        align-items: center;
-        flex-wrap: wrap;
-      }
     </style>
   </head>
   <body>
-    <h1>Window voice</h1>
-    <div class="bar">
-      <input type="file" id="file" accept="audio/*" />
-      <label><input type="checkbox" id="hold" /> Hold</label>
-      <button id="reset">Reset all</button>
-    </div>
-    <p>Sample: <output id="sample">none</output></p>
-    <p>
-      Keys play notes (C4 = 1x, up to 6 at once). Hold keeps them on after you let go. Last note:
-      <output id="note"></output>
-    </p>
-    <p class="hint">Double-click a slider to reset it.</p>
-    <canvas id="diagram"></canvas>
-    <p id="diagram-summary"></p>
-    <p class="hint">
-      First four windows of the last note, with the current settings. Up = position in the source,
-      right = output time. Red: the time position, wrapping inside the grey loop. Coloured lines:
-      what each window reads, fading with its gain. Bottom: each window's gain.
-    </p>
+    <header>
+      <h1>Window voice</h1>
+      <div class="bar">
+        <input type="file" id="file" accept="audio/*" />
+        <label><input type="checkbox" id="hold" /> Hold</label>
+        <button id="reset">Reset all</button>
+      </div>
+      <p class="status">
+        <output id="sample">no sample</output> · last note <output id="note"></output>
+      </p>
+      <details class="help">
+        <summary title="Help">?</summary>
+        <p>Keys play notes. C4 plays the sample as is. Up to 6 at once.</p>
+        <p>Hold: notes keep playing after you let go.</p>
+        <p>Double-click a slider to reset it.</p>
+      </details>
+    </header>
+
+    <fieldset>
+      <legend>Diagram</legend>
+      <details class="help">
+        <summary title="Help">?</summary>
+        <p>The first four windows of the last note.</p>
+        <dl>
+          <dt>Up / right</dt>
+          <dd>Place in the sample / time passing</dd>
+          <dt>Grey band</dt>
+          <dd>The loop</dd>
+          <dt>Red line</dt>
+          <dd>The time position, wrapping inside the loop</dd>
+          <dt>Coloured lines</dt>
+          <dd>What each window reads, faint while it fades</dd>
+          <dt>Bottom</dt>
+          <dd>Each window's volume</dd>
+        </dl>
+      </details>
+      <canvas id="diagram"></canvas>
+      <p class="result" id="diagram-summary"></p>
+    </fieldset>
 
     <fieldset>
       <legend>Rates</legend>
-      <p class="hint">
-        Speed moves the time position through the loop. Pitch is how fast each window reads the
-        source. Equal = tape.
-      </p>
-      <div class="row">
-        <label for="speed">Speed: <output id="speed-readout"></output></label>
-        <label class="small" title="No effect when Speed tracking is 0 or 1, or Speed is 0"
-          ><input type="checkbox" id="speed-linear" /> linear tracking</label
-        >
+      <details class="help">
+        <summary title="Help">?</summary>
+        <dl>
+          <dt>Speed</dt>
+          <dd>How fast the time position (red) moves through the loop. 0 = freeze.</dd>
+          <dt>Pitch</dt>
+          <dd>How fast each window reads the sample. Same as Speed = tape.</dd>
+          <dt>Tracking</dt>
+          <dd>How much the played note changes the rate. 0 = not at all, 1 = follows the note.</dd>
+          <dt>linear</dt>
+          <dd>Equal steps in rate instead of equal musical steps. Only matters between 0 and 1.</dd>
+        </dl>
+      </details>
+      <div class="cols">
+        <div>
+          <label for="speed">Speed <output id="speed-readout"></output></label>
+          <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
+          <label for="speed-tracking">Tracking <output id="speed-tracking-readout"></output></label>
+          <input type="range" id="speed-tracking" min="-1" max="2" step="0.01" value="1" />
+          <label><input type="checkbox" id="speed-linear" /> linear</label>
+        </div>
+        <div>
+          <label for="pitch">Pitch <output id="pitch-readout"></output></label>
+          <input type="range" id="pitch" min="-2" max="2" step="0.01" value="1" />
+          <label for="pitch-tracking">Tracking <output id="pitch-tracking-readout"></output></label>
+          <input type="range" id="pitch-tracking" min="-1" max="2" step="0.01" value="1" />
+          <label><input type="checkbox" id="pitch-linear" /> linear</label>
+        </div>
       </div>
-      <input type="range" id="speed" min="-2" max="2" step="0.01" value="1" />
-      <div class="row">
-        <label for="pitch">Pitch: <output id="pitch-readout"></output></label>
-        <label class="small" title="No effect when Pitch tracking is 0 or 1, or Pitch is 0"
-          ><input type="checkbox" id="pitch-linear" /> linear tracking</label
-        >
-      </div>
-      <input type="range" id="pitch" min="-2" max="2" step="0.01" value="1" />
-      <label for="speed-tracking"
-        >Speed tracking: <output id="speed-tracking-readout"></output
-      ></label>
-      <input type="range" id="speed-tracking" min="-1" max="2" step="0.01" value="1" />
-      <label for="pitch-tracking"
-        >Pitch tracking: <output id="pitch-tracking-readout"></output
-      ></label>
-      <input type="range" id="pitch-tracking" min="-1" max="2" step="0.01" value="1" />
-      <p class="hint" id="rate-summary"></p>
+      <p class="result" id="rate-summary"></p>
     </fieldset>
 
     <fieldset>
       <legend>Loop</legend>
-      <p class="hint">
-        The range the time position wraps inside. Off: notes play on from the loop start to the end
-        of the source.
-      </p>
-      <label><input type="checkbox" id="loop" checked /> Loop (Caps Lock)</label>
-      <label for="length">Length: <output id="length-readout"></output></label>
+      <details class="help">
+        <summary title="Help">?</summary>
+        <dl>
+          <dt>Loop</dt>
+          <dd>
+            The time position wraps inside the loop. Off: notes play from Start to the end of the
+            sample.
+          </dd>
+          <dt>Move start</dt>
+          <dd>Start travels while notes play, wrapping within 0.5 s. Rate 1 = as fast as Speed.</dd>
+        </dl>
+      </details>
+      <label><input type="checkbox" id="loop" checked /> Loop <kbd>Caps Lock</kbd></label>
+      <label for="length">Length <output id="length-readout"></output></label>
       <input type="range" id="length" min="0" max="1000" value="711" />
-      <label for="position">Start: <output id="position-readout"></output></label>
+      <label for="position">Start <output id="position-readout"></output></label>
       <input type="range" id="position" min="0" max="10000" value="0" />
-      <label><input type="checkbox" id="move" /> Move loop start</label>
-      <label for="move-rate">Move rate: <output id="move-rate-readout"></output></label>
+      <label><input type="checkbox" id="move" /> Move start</label>
+      <label for="move-rate">Move rate <output id="move-rate-readout"></output></label>
       <input type="range" id="move-rate" min="-2" max="2" step="0.01" value="1" />
     </fieldset>
 
     <fieldset>
       <legend>Windows</legend>
-      <p class="hint">
-        Each window starts at the time position and fades in and out. The next one starts when the
-        current one begins its fade-out.
-      </p>
+      <details class="help">
+        <summary title="Help">?</summary>
+        <p>
+          Each window starts at the time position, reads at Pitch, and fades in and out. The next
+          one starts when the current one starts fading out.
+        </p>
+        <dl>
+          <dt>Rule: what sets the window length</dt>
+          <dd><b>fixed</b>: always Length (Spotykach)</dd>
+          <dd><b>loop</b>: Length, but shorter for short loops, so one window per loop pass</dd>
+          <dd>
+            <b>edge</b>: Length, shortened so whole windows fit a loop pass; one starts at every
+            loop edge
+          </dd>
+          <dd><b>note</b>: one window per cycle of the played note; Length is ignored</dd>
+          <dt>Fade</dt>
+          <dd>Share of the window that fades, at each end</dd>
+        </dl>
+      </details>
       <label for="window-rule">Rule</label>
       <select id="window-rule">
-        <option value="loop">loop: shrink so short loops get one start per pass</option>
-        <option value="edge">edge: equal windows per loop pass, one starting at every edge</option>
-        <option value="note">note: one start per period of the played note</option>
-        <option value="fixed">fixed: always the set length (Spotykach)</option>
+        <option value="loop">loop</option>
+        <option value="edge">edge</option>
+        <option value="note">note</option>
+        <option value="fixed">fixed</option>
       </select>
-      <label for="window">Length: <output id="window-readout"></output></label>
+      <label for="window">Length <output id="window-readout"></output></label>
       <input type="range" id="window" min="0" max="1000" value="659" />
-      <label for="fade">Fade: <output id="fade-readout"></output></label>
+      <label for="fade">Fade <output id="fade-readout"></output></label>
       <input type="range" id="fade" min="0.01" max="0.5" step="0.01" value="0.33" />
     </fieldset>
 
@@ -167,6 +282,9 @@
       const STORAGE_KEY = 'window-voice-demo';
       const keymap = keymaps[DEFAULT_KEYMAP_KEY];
       const $ = (id) => document.getElementById(id);
+      const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+      const noteName = (midi) => `${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
+      const fmtMs = (ms) => `${ms.toFixed(ms < 10 ? 2 : 1)} ms`;
 
       const ctx = new AudioContext();
       await ctx.audioWorklet.addModule('../window-voice-processor.js');
@@ -229,14 +347,14 @@
         // Readouts leave out the sample-rate scaling: 1x = the sample's own speed.
         const s = settings.speed / (sourceRate / ctx.sampleRate);
         const p = settings.pitch / (sourceRate / ctx.sampleRate);
-        $('note').textContent = `MIDI ${note} (${midiToPlaybackRate(note).toFixed(3)}x)`;
+        $('note').textContent = noteName(note);
         $('speed-tracking-readout').textContent = Number($('speed-tracking').value).toFixed(2);
-        $('speed-readout').textContent = `${Number($('speed').value).toFixed(2)} × tracked note`;
+        $('speed-readout').textContent = `${Number($('speed').value).toFixed(2)}×`;
         $('pitch-tracking-readout').textContent = Number($('pitch-tracking').value).toFixed(2);
-        $('pitch-readout').textContent = `${Number($('pitch').value).toFixed(2)} × tracked note`;
-        $('rate-summary').textContent = `Last note: speed ${s.toFixed(3)}x, pitch ${p.toFixed(
-          3,
-        )}x${Math.abs(s - p) < 1e-9 ? ' (tape)' : ''}`;
+        $('pitch-readout').textContent = `${Number($('pitch').value).toFixed(2)}×`;
+        $('rate-summary').textContent =
+          `${noteName(note)} → speed ${s.toFixed(3)}×, pitch ${p.toFixed(3)}×` +
+          (Math.abs(s - p) < 1e-9 ? ' (tape)' : '');
         showNote(settings);
       }
 
@@ -281,9 +399,8 @@
         const t = slider.value / slider.max;
         const length = t === 0 ? c4 : c4 * (max / c4) ** t;
         const ms = (length / sourceRate) * 1000;
-        $('length-readout').textContent = `${ms.toFixed(2)} ms (${(sourceRate / length).toFixed(
-          2,
-        )} Hz)${t === 0 ? ' = C4' : ''}`;
+        $('length-readout').textContent =
+          `${fmtMs(ms)} · ${(sourceRate / length).toFixed(1)} Hz` + (t === 0 ? ' (C4)' : '');
         send({ type: 'setLoopLength', length });
       }
 
@@ -298,7 +415,7 @@
         const factor = Number($('move-rate').value);
         const moving = $('move').checked;
         $('move-rate').disabled = !moving;
-        $('move-rate-readout').textContent = `${factor.toFixed(2)} × speed`;
+        $('move-rate-readout').textContent = `${factor.toFixed(2)}× speed`;
         sendNotes();
       }
 
@@ -317,14 +434,14 @@
         const rule = $('window-rule').value;
         $('window-readout').textContent =
           rule === 'note'
-            ? 'set by the note'
-            : `${ms.toFixed(1)} ms${rule === 'loop' || rule === 'edge' ? ' (longest)' : ''}`;
+            ? 'from note'
+            : `${rule === 'loop' || rule === 'edge' ? 'up to ' : ''}${fmtMs(ms)}`;
         send({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
       }
 
       function sendFade() {
         const ratio = Number($('fade').value);
-        $('fade-readout').textContent = `${Math.round(ratio * 100)}% of the window at each end`;
+        $('fade-readout').textContent = `${Math.round(ratio * 100)}%`;
         send({ type: 'setFadeRatio', ratio });
       }
 
@@ -532,10 +649,10 @@
         const step = speed * gap;
         const moved = looping
           ? `${(step / loop).toFixed(2)} loops`
-          : `${((step / sourceRate) * 1000).toFixed(1)} ms of the source`;
+          : fmtMs((step / sourceRate) * 1000);
         $('diagram-summary').textContent =
-          `Window ${outMs(size)}, fade ${outMs(fade)}, a new window every ${outMs(gap)}. ` +
-          `Between starts the time position moves ${moved}.`;
+          `Window ${outMs(size)} · fade ${outMs(fade)} · new window every ${outMs(gap)} · ` +
+          `time position moves ${moved} per window`;
       }
       window.addEventListener('resize', drawDiagram);
 
