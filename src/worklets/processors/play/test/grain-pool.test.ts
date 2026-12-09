@@ -363,6 +363,139 @@ describe('spawned grains (grainMix)', () => {
     }
     expect(tailPeak).toBe(0);
   });
+
+  it('crossfades playhead and spawned grains with grainMix (0 = playhead, 1 = grains only)', async () => {
+    const source = new Float32Array(48_000).fill(0.6);
+    const run = async (mix: number) => {
+      const processor = await startProcessor();
+      const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+      send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+      send({ type: 'voice:setGrainMix', value: mix });
+      send({ type: 'voice:setGrainSize', value: 0.1 });
+      send({ type: 'voice:setGrainDensity', value: 1 });
+      send({ type: 'voice:setGrainShape', value: 0 });
+      send({ type: 'voice:setGrainSpread', value: 0 });
+      send({ type: 'voice:start', triggerId: 1 });
+      const left = new Float32Array(6000);
+      processor.process(
+        [],
+        [[left, new Float32Array(left.length)]],
+        makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 }),
+      );
+      return { left, spawnedCount: processor.voice.grains.spawnedCount };
+    };
+
+    const dry = await run(0);
+    expect(dry.spawnedCount).toBe(0);
+    expect(dry.left[2400]).toBeCloseTo(0.6, 4);
+
+    // At grainMix = 1: single 4800-frame box grain sounds at 0.6, then silence once it ends
+    // while the playhead is still active (next spawn is at least 0.5 s away).
+    const wet = await run(1);
+    expect(wet.left[2400]).toBeCloseTo(0.6, 4);
+    expect(wet.left[5500]).toBeCloseTo(0, 6);
+  });
+
+  it('sets spawn rate from grainDensity independently of grainSize', async () => {
+    const source = new Float32Array(48_000).fill(0.5);
+    const countAt = async (density: number) => {
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      try {
+        const processor = await startProcessor();
+        const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+        send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+        send({ type: 'voice:setGrainMix', value: 0.5 });
+        send({ type: 'voice:setGrainSize', value: 0.5 });
+        send({ type: 'voice:setGrainDensity', value: density });
+        send({ type: 'voice:start', triggerId: 1 });
+        // 0.12 s: gap is exact 1 / density when Math.random() === 0.5.
+        processor.process(
+          [],
+          [[new Float32Array(5760), new Float32Array(5760)]],
+          makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 }),
+        );
+        return processor.voice.grains.spawnedCount;
+      } finally {
+        random.mockRestore();
+      }
+    };
+
+    expect(await countAt(10)).toBe(2);
+    expect(await countAt(40)).toBe(5);
+  });
+
+  it('shapes spawned grain fades from box (0) to full Hann (1)', async () => {
+    const source = new Float32Array(48_000).fill(0.6);
+    const render = async (shape: number) => {
+      const processor = await startProcessor();
+      const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+      send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+      send({ type: 'voice:setGrainMix', value: 1 });
+      send({ type: 'voice:setGrainSize', value: 0.1 });
+      send({ type: 'voice:setGrainDensity', value: 1 });
+      send({ type: 'voice:setGrainShape', value: shape });
+      send({ type: 'voice:setGrainSpread', value: 0 });
+      send({ type: 'voice:start', triggerId: 1 });
+      const left = new Float32Array(4800);
+      processor.process(
+        [],
+        [[left, new Float32Array(left.length)]],
+        makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 }),
+      );
+      return left;
+    };
+
+    const box = await render(0);
+    expect(box[1200]).toBeCloseTo(0.6, 4);
+    expect(box[2400]).toBeCloseTo(0.6, 4);
+
+    // Full Hann: half amplitude at 1/4 grain length, full at midpoint.
+    const hann = await render(1);
+    expect(hann[1200]).toBeCloseTo(0.3, 3);
+    expect(hann[2400]).toBeCloseTo(0.6, 3);
+  });
+
+  it('wraps grainStartRandom starts inside the active loop window or trim range', async () => {
+    const source = new Float32Array(48_000).fill(0.5);
+    const spawnStart = async (loopEnabled: boolean) => {
+      // 0 rolls the most negative offset (-half region), pushing the start before regionStart.
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+      try {
+        const processor = await startProcessor();
+        const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+        send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+        send({ type: 'voice:setLoopEnabled', value: loopEnabled });
+        send({ type: 'voice:setStartFromLoop', value: loopEnabled });
+        send({ type: 'voice:setGrainMix', value: 0.5 });
+        send({ type: 'voice:setGrainStartRandom', value: 0.5 });
+        send({ type: 'voice:start', triggerId: 1 });
+        processor.process(
+          [],
+          [[new Float32Array(1), new Float32Array(1)]],
+          makeParameters({
+            trimStart: 0.1,
+            trimEnd: 0.5,
+            loopStart: 0.2,
+            loopEnd: 0.4,
+            loopDurationDriftAmount: 0,
+          }),
+        );
+        const pool = processor.voice.grains;
+        for (let i = 0; i < pool.size; i++) {
+          const grain = pool.grain(i);
+          if (grain.kind === SPAWNED_GRAIN) return grain.position / 48_000;
+        }
+        return -1;
+      } finally {
+        random.mockRestore();
+      }
+    };
+
+    // In a loop pass [0.2, 0.4], offset is -0.25 * 0.2 = -0.05 -> wraps from 0.2 to 0.35.
+    expect(await spawnStart(true)).toBeCloseTo(0.35, 3);
+    // Without loop, trim range [0.1, 0.5]: offset is -0.25 * 0.4 = -0.1 -> wraps from 0.1 to 0.4.
+    expect(await spawnStart(false)).toBeCloseTo(0.4, 3);
+  });
 });
 
 describe('loop jump crossfade', () => {

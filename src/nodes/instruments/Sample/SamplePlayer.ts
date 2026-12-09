@@ -1237,7 +1237,7 @@ export class SamplePlayer {
 
   getGrainDensity = () => this.#grainDensity;
 
-  /** Spawned grain window (0-1): 0 = box, 1 = full Hann; each fade lasts shape / 2. */
+  /** Spawned grain window (0.01-1): each Hann fade lasts shape / 2; 1 = full Hann. */
   setGrainShape(shape: number): this {
     const { min, max, defaultValue } = samplerParams.grainShape;
     this.#grainShape = Number.isFinite(shape) ? Math.max(min, Math.min(max, shape)) : defaultValue;
