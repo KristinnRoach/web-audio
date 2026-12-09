@@ -42,10 +42,6 @@ export {
 
 // =*=*= Parameter descriptors =*=*= \\
 export { samplerParams, samplerParamPosition } from './nodes/instruments/Sample/sampler-params';
-export {
-  SPAWNED_GRAIN_FADE_FRACTION,
-  SPAWNED_GRAIN_MAX_OFFSET_SECONDS,
-} from './worklets/processors/play/spawned-grain-shape';
 export type {
   SamplerParamKey,
   SamplerParamDescriptor,

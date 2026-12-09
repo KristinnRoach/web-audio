@@ -103,8 +103,11 @@ describe('looping spawned grains', () => {
     for (let i = 0; i < 6; i++) pool.advance(1);
     expect(spawned(pool, 0)).toMatchObject({ position: 100, phase: 0, tailPosition: 116 });
     expect(spawned(pool, 0).tailMix).toBe(0);
-    pool.advance(2);
-    expect(spawned(pool, 0)).toMatchObject({ position: 102, tailPosition: 118, tailMix: 0.5 });
+    pool.advance(1);
+    expect(spawned(pool, 0).tailMix).toBeCloseTo(0.5 - 0.5 * Math.cos(Math.PI / 4), 6);
+    pool.advance(1);
+    expect(spawned(pool, 0)).toMatchObject({ position: 102, tailPosition: 118 });
+    expect(spawned(pool, 0).tailMix).toBeCloseTo(0.5, 6);
     pool.advance(2);
     expect(spawned(pool, 0)).toMatchObject({ position: 104, tailLength: 0, tailMix: 1 });
   });
@@ -137,8 +140,8 @@ describe('looping spawned grains', () => {
   });
 });
 
-describe('spawned grains (grainCount)', () => {
-  it('spawns staggered grains with independent stereo pan when grainCount > 0', async () => {
+describe('spawned grains (grainMix)', () => {
+  it('spawns staggered grains with independent stereo pan when grainMix > 0', async () => {
     const sine = Float32Array.from({ length: 48_000 }, (_, i) =>
       Math.sin((2 * Math.PI * 220 * i) / 48_000),
     );
@@ -147,7 +150,9 @@ describe('spawned grains (grainCount)', () => {
     send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
     send({ type: 'voice:setPanDriftEnabled', value: false });
-    send({ type: 'voice:setGrainCount', value: 2 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
+    // Gaps of 5-15 ms against 100 ms grains: several overlap.
+    send({ type: 'voice:setGrainDensity', value: 100 });
     send({ type: 'voice:start', triggerId: 1 });
 
     const left = new Float32Array(6000);
@@ -158,8 +163,7 @@ describe('spawned grains (grainCount)', () => {
       makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 }),
     );
 
-    // Playhead + 2 spawned grains active.
-    expect(processor.voice.grains.spawnedCount).toBe(2);
+    expect(processor.voice.grains.spawnedCount).toBeGreaterThanOrEqual(2);
     // Mono source with centered voice pan becomes stereo from per-grain pan offsets.
     let maxStereoDiff = 0;
     for (let i = 0; i < left.length; i++) {
@@ -176,7 +180,7 @@ describe('spawned grains (grainCount)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [sine], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
-    send({ type: 'voice:setGrainCount', value: 4 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
     for (const message of messages) send(message);
     send({ type: 'voice:start', triggerId: 1 });
     const params = makeParameters({ loopStart: 0, loopEnd: 0.004, loopDurationDriftAmount: 0 });
@@ -236,31 +240,31 @@ describe('spawned grains (grainCount)', () => {
     }
   });
 
-  it('lets existing spawned grains finish when grainCount drops back to 0', async () => {
+  it('lets existing spawned grains finish when grainMix drops back to 0', async () => {
     const source = new Float32Array(48_000).fill(0.5);
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: true });
-    send({ type: 'voice:setGrainCount', value: 3 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:start', triggerId: 1 });
 
     const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
     processor.process([], [[new Float32Array(4000), new Float32Array(4000)]], params);
     expect(processor.voice.grains.spawnedCount).toBeGreaterThan(0);
 
-    send({ type: 'voice:setGrainCount', value: 0 });
+    send({ type: 'voice:setGrainMix', value: 0 });
     // After one grain duration (100 ms = 4800 frames), all spawned grains have faded out.
     processor.process([], [[new Float32Array(5000), new Float32Array(5000)]], params);
     expect(processor.voice.grains.spawnedCount).toBe(0);
   });
 
-  it('keeps the grain level while spawned grains finish after grainCount drops to 0', async () => {
+  it('glides back to the playhead alone when grainMix drops to 0', async () => {
     const source = new Float32Array(48_000).fill(0.6);
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
-    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:setGrainSpread', value: 0 });
     send({ type: 'voice:start', triggerId: 1 });
     const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
@@ -271,8 +275,8 @@ describe('spawned grains (grainCount)', () => {
       output.push(...left);
     };
     block(2400); // mid-window: the grain is at full gain
-    send({ type: 'voice:setGrainCount', value: 0 });
-    block(9600); // the grain fades out, then the level glides back to unity
+    send({ type: 'voice:setGrainMix', value: 0 });
+    block(9600); // the mix glides back to the playhead alone
     const steps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
     expect(Math.max(...steps)).toBeLessThan(0.002);
     expect(output.at(-1)).toBeCloseTo(0.6, 3);
@@ -284,8 +288,10 @@ describe('spawned grains (grainCount)', () => {
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
-    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:setGrainSize', value: 0.5 });
+    // One grain: the next waits at least 0.5 s, past the end of this render.
+    send({ type: 'voice:setGrainDensity', value: 1 });
     send({ type: 'voice:setGrainLoop', value: true });
     send({ type: 'voice:setGrainDetune', value: 0 });
     send({ type: 'voice:setGrainSpread', value: 0 });
@@ -307,7 +313,7 @@ describe('spawned grains (grainCount)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: false });
-    send({ type: 'voice:setGrainCount', value: 1 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
     processor.port.postMessage.mockClear();
     send({ type: 'voice:start', triggerId: 7 });
 
@@ -338,7 +344,7 @@ describe('spawned grains (grainCount)', () => {
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setLoopEnabled', value: false });
     send({ type: 'voice:setPlaybackDirection', playbackDirection: 'reverse' });
-    send({ type: 'voice:setGrainCount', value: 2 });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
     send({ type: 'voice:start', triggerId: 1 });
 
     const left = new Float32Array(6000);
