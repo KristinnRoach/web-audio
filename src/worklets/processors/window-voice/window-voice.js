@@ -13,7 +13,7 @@
 // default ratio (60 ms window, 20 ms slope); Spotykach itself keeps the slope fixed at 20 ms.
 // Host-independent: no `port`, `currentTime` or `sampleRate` globals.
 
-const WINDOW_SECONDS = 0.06; // Spotykach kDefaultWindowSize: 2880 @ 48k
+const WINDOW_LENGTH_SECONDS = 0.06; // Spotykach kDefaultWindowSize: 2880 @ 48k
 export const WINDOW_COUNT = 2;
 
 const wrap = (x, length) => ((x % length) + length) % length;
@@ -23,7 +23,7 @@ class Window {
   iterator = 0; // output samples since start; fractional, so starts fall between samples
   offset = 0; // source samples read since start, relative to `start`
   start = 0; // time position at start
-  size = 3; // output samples, fractional
+  length = 3; // output samples, fractional
   fade = 1; // output samples, fractional
 }
 
@@ -37,18 +37,18 @@ export class WindowVoice {
   loopMoveRange = Infinity; // source samples the loop start travels before wrapping
   position = 0; // time position in the source, kept inside the loop
   playing = false;
-  // Fade length as a share of the window (0–0.5). The gap between starts is window - fade.
+  // Fade length as a share of the window (0–0.5). The start interval is window length minus fade length.
   fadeRatio = 1 / 3; // Spotykach kWindowSlope / kDefaultWindowSize
   // How long each window is:
-  // 'loop' (default): min(windowLength, gap of loop length / speed), so loops shorter than the
-  //   window gap start windows one loop length apart and every window reads the same offset.
-  // 'note': gap of noteGap, so windows start once per period of the played note.
-  // 'edge': splits each loop pass into the fewest equal gaps no longer than windowLength's
-  //   gap, and snaps window starts to that grid, so a window starts on every loop edge.
+  // 'loop' (default): cap the start interval at one loop pass so short loops start
+  //   windows at the same source position.
+  // 'note': use the played note's period as the start interval.
+  // 'edge': split each loop pass into equal start intervals that fit the requested
+  //   window length, then snap window starts to that grid.
   // 'fixed': windowLength, as in Spotykach.
   windowRule = 'loop';
   windowScale = 1; // divides windowLength (e.g. |speed| to keep windows locked to speed)
-  noteGap = 1; // output samples per period of the played note
+  notePeriod = 1; // output samples per period of the played note
   #channels = [];
   #sourceLength = 0;
   #requestedLength = 1; // kept so the loop regains its length after a clamp
@@ -57,7 +57,7 @@ export class WindowVoice {
 
   /** @param {number} sampleRate Output sample rate in Hz. */
   constructor(sampleRate) {
-    this.setWindowLength(WINDOW_SECONDS * sampleRate);
+    this.setWindowLength(WINDOW_LENGTH_SECONDS * sampleRate);
   }
 
   /** Longest window, in output samples. Heard from the next window start. */
@@ -116,7 +116,7 @@ export class WindowVoice {
   stop() {
     this.playing = false;
     for (const w of this.#windows) {
-      if (w.active) w.iterator = Math.max(w.iterator, w.size - w.fade);
+      if (w.active) w.iterator = Math.max(w.iterator, w.length - w.fade);
     }
   }
 
@@ -133,12 +133,12 @@ export class WindowVoice {
         l += gain * this.#read(0, index);
         r += gain * this.#read(1, index);
         w.offset += this.pitch;
-        const fadeOutStart = w.size - w.fade;
+        const startInterval = w.length - w.fade;
         const before = w.iterator++;
-        if (before < fadeOutStart && w.iterator >= fadeOutStart && this.playing) {
-          lateness = w.iterator - fadeOutStart;
+        if (before < startInterval && w.iterator >= startInterval && this.playing) {
+          lateness = w.iterator - startInterval;
         }
-        if (w.iterator >= w.size) w.active = false;
+        if (w.iterator >= w.length) w.active = false;
       }
       left[i] = l;
       right[i] = r;
@@ -169,9 +169,12 @@ export class WindowVoice {
     if (this.windowRule === 'edge' && this.loop && this.speed !== 0) {
       ({ length, gridStep } = this.#edgeGrid(baseWindow));
     } else if (this.windowRule === 'loop' && this.loop) {
-      length = Math.min(length, this.#lengthForGap(this.loopLength / (Math.abs(this.speed) || 1)));
+      length = Math.min(
+        length,
+        this.#lengthForStartInterval(this.loopLength / (Math.abs(this.speed) || 1)),
+      );
     } else if (this.windowRule === 'note') {
-      length = this.#lengthForGap(this.noteGap);
+      length = this.#lengthForStartInterval(this.notePeriod);
     }
     w.active = true;
     // Start as if at the exact due time: back-date the time position, read ahead by the lateness.
@@ -185,8 +188,8 @@ export class WindowVoice {
     } else {
       w.start = due;
     }
-    w.size = Math.max(3, length);
-    w.fade = Math.max(1, w.size * this.fadeRatio);
+    w.length = Math.max(3, length);
+    w.fade = Math.max(1, w.length * this.fadeRatio);
   }
 
   // Added for testing, not in Spotykach: its windows never change length, so one is always
@@ -197,21 +200,23 @@ export class WindowVoice {
     return this.#windows.reduce((a, b) => (b.iterator > a.iterator ? b : a));
   }
 
-  // 'edge' rule: equal gaps that divide one loop pass, so starts land on every loop edge.
+  // 'edge' rule: equal start intervals that divide one loop pass.
   #edgeGrid(baseWindow) {
     const pass = this.loopLength / Math.abs(this.speed); // output samples
     const steps = Math.max(1, Math.ceil(pass / ((1 - this.fadeRatio) * baseWindow)));
-    return { length: this.#lengthForGap(pass / steps), gridStep: this.loopLength / steps };
+    return {
+      length: this.#lengthForStartInterval(pass / steps),
+      gridStep: this.loopLength / steps,
+    };
   }
 
-  // Window length whose gap between starts (window - fade) is `gap`.
-  #lengthForGap(gap) {
-    return gap / (1 - this.fadeRatio);
+  #lengthForStartInterval(startInterval) {
+    return startInterval / (1 - this.fadeRatio);
   }
 
   // sin² fades: an outgoing and incoming window sum to 1 over the overlap.
   #gain(w) {
-    const edge = Math.min(w.iterator, w.size - w.iterator);
+    const edge = Math.min(w.iterator, w.length - w.iterator);
     if (edge >= w.fade) return 1;
     const s = Math.sin((Math.PI / 2) * (edge / w.fade));
     return s * s;

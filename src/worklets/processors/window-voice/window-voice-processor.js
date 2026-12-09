@@ -9,11 +9,11 @@ import { WindowVoice } from './window-voice.js';
 // { type: 'setWindowLength', length } longest window, in output samples
 // { type: 'setWindowRule', rule } 'loop' | 'edge' | 'note' | 'fixed' (see WindowVoice.windowRule)
 // { type: 'setFadeRatio', ratio } fade as a share of the window, 0–0.5
-// Per note, with note settings { note, speed, pitch, noteGap, moveRate }:
+// Per note, with note settings { note, speed, pitch, notePeriod, moveRate }:
 // { type: 'noteOn', ...settings } starts a voice (a free one, else the oldest is cut)
 // { type: 'setNote', ...settings } updates the voices playing `note`
 // { type: 'noteOff', note } fades out the voices playing `note`
-// speed and pitch: time position speed and window read rate; noteGap: output samples per
+// speed and pitch: time position speed and window read rate; notePeriod: output samples per
 // period of the note; moveRate: loop start movement, source samples per output sample.
 const VOICE_COUNT = 6;
 const MIX_GAIN = 0.4; // headroom for several notes at once
@@ -83,10 +83,10 @@ class WindowVoiceProcessor extends AudioWorkletProcessor {
   }
 }
 
-function setNote(voice, { speed, pitch, noteGap, moveRate, windowScale = 1 }) {
+function setNote(voice, { speed, pitch, notePeriod, moveRate, windowScale = 1 }) {
   voice.speed = speed;
   voice.pitch = pitch;
-  voice.noteGap = noteGap;
+  voice.notePeriod = notePeriod;
   voice.loopMoveRate = moveRate;
   voice.windowScale = windowScale;
 }

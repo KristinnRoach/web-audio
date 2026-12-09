@@ -573,10 +573,6 @@
         background: var(--pitch);
       }
 
-      .actual-mark.speed {
-        background: var(--speed);
-      }
-
       .val-amber {
         color: #b45309;
         font-weight: 600;
@@ -584,11 +580,6 @@
 
       .val-blue {
         color: var(--pitch);
-        font-weight: 600;
-      }
-
-      .val-speed {
-        color: var(--speed);
         font-weight: 600;
       }
 
@@ -791,7 +782,9 @@
             <div class="card-head">
               <span class="card-title">Full sample</span>
               <div class="chips">
-                <button type="button" class="chip chip-btn" id="fit-loop" hidden>Fit loop</button>
+                <button type="button" class="chip chip-btn" id="zoom-to-loop" hidden>
+                  Zoom to loop
+                </button>
                 <button
                   type="button"
                   class="chip chip-btn"
@@ -833,9 +826,9 @@
             <div class="subhead">
               <span class="sublabel">Output timeline (drag to scrub t)</span>
               <div class="chips">
-                <span class="chip" id="chip-size"></span>
+                <span class="chip" id="chip-window-length"></span>
                 <span class="chip" id="chip-fade"></span>
-                <span class="chip" id="chip-gap"></span>
+                <span class="chip" id="chip-start-interval"></span>
                 <span class="chip" id="chip-read"></span>
               </div>
             </div>
@@ -1061,14 +1054,16 @@
                 <div class="seg full" id="rule-buttons" role="group" aria-label="Window rule">
                   <button type="button" data-rule="loop" aria-pressed="true">Fit loop</button>
                   <button type="button" data-rule="edge" aria-pressed="false">Snap edge</button>
-                  <button type="button" data-rule="note" aria-pressed="false">Match note</button>
+                  <button type="button" data-rule="note" aria-pressed="false">
+                    Match note period
+                  </button>
                   <button type="button" data-rule="fixed" aria-pressed="false">Fixed</button>
                 </div>
               </div>
 
               <div class="field" id="window-field">
                 <div class="field-row">
-                  <label for="window">Window size</label>
+                  <label for="window">Window length</label>
                   <output id="window-readout"></output>
                 </div>
                 <div class="slider-wrap">
@@ -1076,16 +1071,24 @@
                   <span class="actual-mark" id="window-actual" hidden></span>
                 </div>
                 <div class="ticks" id="window-ticks"></div>
-              </div>
-
-              <div class="check-pair">
-                <label class="check-row" id="window-sync-row">
-                  <input type="checkbox" id="window-sync-speed" />
-                  Sync to speed
-                </label>
-                <label class="check-row" id="window-sync-note-row">
-                  <input type="checkbox" id="window-sync-note" />
-                  Sync to note
+                <div class="check-pair">
+                  <label class="check-row">
+                    <input type="checkbox" id="show-note-ticks" checked />
+                    Show Note-Period Multipliers
+                  </label>
+                  <label class="check-row">
+                    <input type="checkbox" id="show-loop-ticks" checked />
+                    Show Loop Multipliers
+                  </label>
+                </div>
+                <label class="check-row" id="window-lock-row">
+                  <input
+                    type="checkbox"
+                    id="window-lock"
+                    aria-label="Lock window length to tick"
+                    disabled
+                  />
+                  <span id="window-lock-label" aria-hidden="true">🔓</span>
                 </label>
               </div>
 
@@ -1099,7 +1102,7 @@
 
               <label class="check-row" id="fade-keep-step-row">
                 <input type="checkbox" id="fade-keep-step" checked />
-                Keep step
+                Keep start interval
               </label>
             </div>
           </div>
@@ -1161,6 +1164,7 @@
       const sounding = new Set();
       const down = new Set();
       let liveVoice = null;
+      let windowLock = null; // null is off, '' is on between ticks
 
       // --- Shared voice model (exact mirror of WindowVoice)
       const model = {
@@ -1170,10 +1174,9 @@
         loopStart: 0, // source samples
         loopLength: 1, // source samples
         windowLength: 1, // output samples
-        windowScale: 1, // divides windowLength when Sync to speed is on
         fadeRatio: 1 / 3,
         rule: 'loop',
-        noteGap: 1, // output samples
+        notePeriod: 1, // output samples
         move: false,
       };
 
@@ -1215,8 +1218,8 @@
       function getSim() {
         const { rule, fadeRatio, speed, pitch, loop } = model;
         const { start: loopStart, length: loopLength } = clampedLoop();
-        const forGap = (g) => g / (1 - fadeRatio);
-        const baseWindow = model.windowLength / (model.windowScale || 1);
+        const lengthForStartInterval = (startInterval) => startInterval / (1 - fadeRatio);
+        const baseWindow = model.windowLength;
         let length = baseWindow;
         let edgeSteps = 0;
         let gridStep = 0;
@@ -1225,28 +1228,28 @@
         if (rule === 'edge' && loop && speed !== 0) {
           const pass = loopLength / Math.abs(speed);
           edgeSteps = Math.max(1, Math.ceil(pass / ((1 - fadeRatio) * baseWindow)));
-          length = forGap(pass / edgeSteps);
+          length = lengthForStartInterval(pass / edgeSteps);
           gridStep = loopLength / edgeSteps;
         } else if (rule === 'loop' && loop) {
-          const cap = forGap(loopLength / (Math.abs(speed) || 1));
+          const cap = lengthForStartInterval(loopLength / (Math.abs(speed) || 1));
           if (cap < length - 1e-6) {
             length = cap;
             clampedByLoop = true;
           }
         } else if (rule === 'note') {
-          length = forGap(model.noteGap);
+          length = lengthForStartInterval(model.notePeriod);
         }
 
-        const size = Math.max(3, length);
-        const fade = Math.max(1, size * fadeRatio);
-        const gap = size - fade;
+        const windowLength = Math.max(3, length);
+        const fade = Math.max(1, windowLength * fadeRatio);
+        const startInterval = windowLength - fade;
 
         const outMs = (s) => (s / ctx.sampleRate) * 1000;
         const srcMs = (s) => (s / sourceRate) * 1000;
 
-        const sizeMs = outMs(size);
+        const windowLengthMs = outMs(windowLength);
         const fadeMs = outMs(fade);
-        const gapMs = outMs(gap);
+        const startIntervalMs = outMs(startInterval);
         const loopMs = srcMs(loopLength);
         const gridStepMs = srcMs(gridStep);
         const speedMsPerMs = (speed / sourceRate) * ctx.sampleRate; // source ms per output ms
@@ -1258,9 +1261,9 @@
           loopStart,
           loopLength,
           loopMs,
-          sizeMs,
+          windowLengthMs,
           fadeMs,
-          gapMs,
+          startIntervalMs,
           passMs,
           edgeSteps,
           gridStepMs,
@@ -1270,14 +1273,14 @@
         };
       }
 
-      function gainAt(u, size, fade) {
-        const edge = Math.min(u, size - u);
+      function gainAt(u, length, fade) {
+        const edge = Math.min(u, length - u);
         if (edge >= fade) return 1;
         return Math.sin((Math.PI / 2) * (edge / fade)) ** 2;
       }
 
       function windowStartMs(k, sim) {
-        const raw = sim.speedMsPerMs * k * sim.gapMs;
+        const raw = sim.speedMsPerMs * k * sim.startIntervalMs;
         if (!model.loop) return raw;
         let off = wrap(raw, sim.loopMs);
         if (sim.gridStepMs) {
@@ -1286,23 +1289,23 @@
         return off;
       }
 
-      // Exact windows active at output time t (O(1) regardless of how tiny gapMs is)
+      // Exact windows active at output time t (O(1) regardless of how tiny startIntervalMs is)
       function activeWindowsAt(t, sim) {
-        const kMax = Math.floor(t / sim.gapMs);
-        const kMin = Math.max(0, Math.floor((t - sim.sizeMs) / sim.gapMs));
+        const kMax = Math.floor(t / sim.startIntervalMs);
+        const kMin = Math.max(0, Math.floor((t - sim.windowLengthMs) / sim.startIntervalMs));
         const active = [];
         for (let k = kMin; k <= kMax; k++) {
-          const t0 = k * sim.gapMs;
+          const t0 = k * sim.startIntervalMs;
           const u = t - t0;
-          if (u >= 0 && u < sim.sizeMs) {
+          if (u >= 0 && u < sim.windowLengthMs) {
             const startMs = windowStartMs(k, sim);
             const readMs = startMs + sim.pitchMsPerMs * u;
-            const endMs = startMs + sim.pitchMsPerMs * sim.sizeMs;
+            const endMs = startMs + sim.pitchMsPerMs * sim.windowLengthMs;
             active.push({
               k,
               lane: k % WINDOW_COUNT,
               u,
-              gain: gainAt(u, sim.sizeMs, sim.fadeMs),
+              gain: gainAt(u, sim.windowLengthMs, sim.fadeMs),
               startMs,
               readMs,
               endMs,
@@ -1386,7 +1389,7 @@
         drawOverview();
       }
 
-      function fitOverviewToLoop() {
+      function zoomToLoop() {
         if (sourceLength < 2) return;
         const { start, length } = clampedLoop();
         const pad = Math.max(length * 0.35, sourceRate * 0.002);
@@ -1413,7 +1416,7 @@
           g.textAlign = 'left';
           $('overview-info').textContent = 'No audio';
           $('zoom-reset').hidden = true;
-          $('fit-loop').hidden = true;
+          $('zoom-to-loop').hidden = true;
           canvas.classList.remove('zoomed');
           return;
         }
@@ -1428,7 +1431,7 @@
         const isZoomed = zoom > 1.01;
 
         canvas.classList.toggle('zoomed', isZoomed);
-        $('fit-loop').hidden = !model.loop;
+        $('zoom-to-loop').hidden = !model.loop;
         $('zoom-reset').hidden = !isZoomed;
         if (isZoomed) {
           $('zoom-reset').textContent = `${zoom >= 10 ? Math.round(zoom) : zoom.toFixed(1)}× ✕`;
@@ -1629,7 +1632,7 @@
         resetOverviewZoom();
         drawOverview();
       });
-      $('fit-loop').addEventListener('click', fitOverviewToLoop);
+      $('zoom-to-loop').addEventListener('click', zoomToLoop);
 
       // --- 2. Linked Scrubbable Machine + Fixed-Scale Output Timeline
       const PAD_L = 26;
@@ -1669,8 +1672,11 @@
 
         // Sample across enough windows to cover multiple passes (capped cleanly for speed)
         const spanMs = Number.isFinite(sim.passMs) ? Math.max(sim.passMs * 4, scaleMs) : scaleMs;
-        const maxK = Math.min(600, Math.max(1, Math.ceil(spanMs / Math.max(0.01, sim.gapMs))));
-        const readSpan = sim.pitchMsPerMs * sim.sizeMs;
+        const maxK = Math.min(
+          600,
+          Math.max(1, Math.ceil(spanMs / Math.max(0.01, sim.startIntervalMs))),
+        );
+        const readSpan = sim.pitchMsPerMs * sim.windowLengthMs;
         for (let k = 0; k < maxK; k++) {
           const start = windowStartMs(k, sim);
           const end = start + readSpan;
@@ -2021,10 +2027,10 @@
         }
 
         // Windows in separate WINDOW_COUNT lanes (strictly alternating, zero overlap within a lane!)
-        const pxPerGap = (sim.gapMs / scaleMs) * plotW;
-        const winCount = Math.ceil(scaleMs / Math.max(0.01, sim.gapMs));
+        const pxPerStartInterval = (sim.startIntervalMs / scaleMs) * plotW;
+        const winCount = Math.ceil(scaleMs / Math.max(0.01, sim.startIntervalMs));
 
-        if (pxPerGap < 3.5) {
+        if (pxPerStartInterval < 3.5) {
           // Dense audio-rate: crisp per-lane comb so there is no mud and no 64-window cap
           for (let lane = 0; lane < WINDOW_COUNT; lane++) {
             const color = laneColor(lane);
@@ -2036,7 +2042,7 @@
             g.strokeStyle = color;
             g.globalAlpha = 0.45;
             g.lineWidth = 1;
-            const stepPx = Math.max(3, pxPerGap * WINDOW_COUNT);
+            const stepPx = Math.max(3, pxPerStartInterval * WINDOW_COUNT);
             const offsetPx = (lane / WINDOW_COUNT) * stepPx;
             for (let px = PAD_L + offsetPx; px <= PAD_L + plotW; px += stepPx) {
               g.beginPath();
@@ -2058,23 +2064,23 @@
         } else {
           const pieces = Math.min(
             32,
-            Math.max(12, Math.round((sim.sizeMs / scaleMs) * plotW * 0.5)),
+            Math.max(12, Math.round((sim.windowLengthMs / scaleMs) * plotW * 0.5)),
           );
           for (let k = 0; k < winCount; k++) {
-            const t0 = k * sim.gapMs;
+            const t0 = k * sim.startIntervalMs;
             const lane = k % WINDOW_COUNT;
             const yTop = laneTopY(lane) + 2;
             const yBot = laneBotY(lane);
             const color = laneColor(lane);
-            const isNow = scrubT >= t0 && scrubT < t0 + sim.sizeMs;
+            const isNow = scrubT >= t0 && scrubT < t0 + sim.windowLengthMs;
 
             g.beginPath();
             g.moveTo(x(t0), yBot);
             for (let i = 0; i <= pieces; i++) {
-              const u = (i / pieces) * sim.sizeMs;
-              g.lineTo(x(t0 + u), yBot - gainAt(u, sim.sizeMs, sim.fadeMs) * (yBot - yTop));
+              const u = (i / pieces) * sim.windowLengthMs;
+              g.lineTo(x(t0 + u), yBot - gainAt(u, sim.windowLengthMs, sim.fadeMs) * (yBot - yTop));
             }
-            g.lineTo(x(t0 + sim.sizeMs), yBot);
+            g.lineTo(x(t0 + sim.windowLengthMs), yBot);
             g.closePath();
 
             g.fillStyle = color;
@@ -2135,23 +2141,25 @@
           ruleChip.textContent = `${sim.edgeSteps} / loop`;
           ruleChip.classList.add('amber');
         } else if (model.rule === 'loop' && model.loop) {
-          ruleChip.textContent = sim.clampedByLoop ? 'Clamped to loop' : 'At window size';
+          ruleChip.textContent = sim.clampedByLoop ? 'Clamped to loop' : 'At window length';
           if (sim.clampedByLoop) ruleChip.classList.add('amber');
         } else if (model.rule === 'note') {
-          ruleChip.textContent = `1 / ${noteName(note)} (${fmtMs((model.noteGap / ctx.sampleRate) * 1000)})`;
+          ruleChip.textContent = `${noteName(note)} period (${fmtMs((model.notePeriod / ctx.sampleRate) * 1000)})`;
           ruleChip.classList.add('blue');
         } else {
           ruleChip.textContent = 'Fixed';
         }
 
-        const readMs = sim.pitchMsPerMs * sim.sizeMs;
-        $('chip-size').textContent = `Win ${fmtMs(sim.sizeMs)}`;
+        const readMs = sim.pitchMsPerMs * sim.windowLengthMs;
+        $('chip-window-length').textContent = `Length ${fmtMs(sim.windowLengthMs)}`;
         $('chip-fade').textContent = `Fade ${fmtMs(sim.fadeMs)}`;
-        $('chip-gap').textContent = `Step ${fmtMs(sim.gapMs)}`;
+        $('chip-start-interval').textContent = `Start interval ${fmtMs(sim.startIntervalMs)}`;
         const readChip = $('chip-read');
         readChip.textContent = `Read ${readMs < -1e-6 ? '← ' : ''}${fmtMs(Math.abs(readMs))}`;
         readChip.className =
-          Math.abs(Math.abs(readMs) - sim.sizeMs) > 0.2 || readMs < 0 ? 'chip blue' : 'chip';
+          Math.abs(Math.abs(readMs) - sim.windowLengthMs) > 0.2 || readMs < 0
+            ? 'chip blue'
+            : 'chip';
 
         const chips = [];
         if (Math.abs(sim.speedMsPerMs) < 1e-6)
@@ -2171,37 +2179,29 @@
 
       function updateWindowIndicator(sim) {
         const sliderMs = 500 ** ($('window').value / $('window').max);
-        const scaledSliderMs = sliderMs / (model.windowScale || 1);
-        const actualMs = sim.sizeMs;
-        const stepMs = sim.gapMs;
+        const actualMs = sim.windowLengthMs;
+        const startIntervalMs = sim.startIntervalMs;
         const rule = model.rule;
         const mark = $('window-actual');
         const readout = $('window-readout');
 
-        const clampedByRule = rule !== 'note' && Math.abs(actualMs - scaledSliderMs) > 0.15;
-        const scaledBySync =
-          rule !== 'note' && !clampedByRule && Math.abs(actualMs - sliderMs) > 0.15;
-        const scaledByNote = scaledBySync && $('window-sync-note').checked;
-        const scaledBySpeed = scaledBySync && !scaledByNote;
-        const differs = rule === 'note' || clampedByRule || scaledBySync;
+        const clampedByRule = rule !== 'note' && Math.abs(actualMs - sliderMs) > 0.15;
+        const differs = rule === 'note' || clampedByRule;
 
         mark.hidden = !differs;
         if (differs) {
           const ratio = Math.min(1, Math.max(0, Math.log(Math.max(1, actualMs)) / Math.log(500)));
           mark.style.left = `calc(8px + (100% - 16px) * ${ratio})`;
-          mark.classList.toggle('note', rule === 'note' || scaledByNote);
-          mark.classList.toggle('speed', scaledBySpeed);
+          mark.classList.toggle('note', rule === 'note');
         }
 
         readout.title =
-          'Effective length (step between windows, without overlap) / Total length (with fade overlap)';
-        const text = `${fmtMs(stepMs)} / ${fmtMs(actualMs)}`;
-        if (rule === 'note' || scaledByNote) {
+          'Start interval (time between window starts) / Window length (including both fades)';
+        const text = `${fmtMs(startIntervalMs)} / ${fmtMs(actualMs)}`;
+        if (rule === 'note') {
           readout.innerHTML = `<span class="val-blue">${text}</span>`;
         } else if (clampedByRule) {
           readout.innerHTML = `<span class="val-amber">${text}</span>`;
-        } else if (scaledBySpeed) {
-          readout.innerHTML = `<span class="val-speed">${text}</span>`;
         } else {
           readout.textContent = text;
         }
@@ -2209,13 +2209,15 @@
 
       function drawWindows() {
         const sim = getSim();
+        const ticks = windowTicks(sim);
         drawMachine(sim);
         drawTimeline(sim);
         updateWindowIndicator(sim);
+        updateWindowLockControl(ticks);
         renderTicks(
           $('window-ticks'),
           $('window'),
-          windowTicks(sim),
+          ticks.filter((tick) => !tick.hidden),
           Number($('window').value),
           0.15,
         );
@@ -2428,12 +2430,24 @@
 
       function windowTicks(sim) {
         const ticks = [WINDOW_REF_TICK];
-        const scale = model.windowScale || 1;
+        const showNote = $('show-note-ticks').checked;
+        const showLoop = $('show-loop-ticks').checked;
         const labeledPositions = [];
-        const canLabel = (pos) => {
-          if (labeledPositions.some((p) => Math.abs(p - pos) < 0.04)) return false;
-          labeledPositions.push(pos);
-          return true;
+        const addTick = (startIntervalMs, label, kind, lockLabel) => {
+          const windowLengthMs = startIntervalMs / (1 - model.fadeRatio);
+          if (windowLengthMs < 1 || windowLengthMs > 500) return;
+          const value = Number(((1000 * Math.log(windowLengthMs)) / Math.log(500)).toFixed(1));
+          const hidden = kind === 'note-tick' ? !showNote : !showLoop;
+          const showLabel = !hidden && !labeledPositions.some((pos) => Math.abs(pos - value) < 40);
+          if (showLabel) labeledPositions.push(value);
+          ticks.push({
+            value,
+            windowLengthMs,
+            kind,
+            label: showLabel ? label : '',
+            lockLabel,
+            hidden,
+          });
         };
 
         // Window starts spaced by a fraction of the loop pass.
@@ -2447,40 +2461,70 @@
           // Snap edge can only divide one pass into whole steps.
           if (model.rule === 'loop' || model.rule === 'fixed') fractions.push([2, 3]);
           for (const [numerator, denominator] of fractions) {
-            const gapMs = (sim.passMs * numerator) / denominator;
-            const sliderMs = (gapMs / (1 - model.fadeRatio)) * scale;
-            if (sliderMs < 1 || sliderMs > 500) continue;
-            const value = Number(((1000 * Math.log(sliderMs)) / Math.log(500)).toFixed(1));
-            ticks.push({
-              value,
-              label: canLabel(value / 1000) ? `${numerator}/${denominator}` : '',
-              kind: 'octave',
-            });
+            const startIntervalMs = (sim.passMs * numerator) / denominator;
+            const label = `${numerator}/${denominator}`;
+            addTick(
+              startIntervalMs,
+              label,
+              'octave',
+              model.rule !== 'note' ? `${label} loop pass` : null,
+            );
           }
         }
 
         // Window starts spaced by a multiple of the played note period.
-        const noteMs = (model.noteGap / ctx.sampleRate) * 1000;
+        const notePeriodMs = (model.notePeriod / ctx.sampleRate) * 1000;
+        const fitLoop = model.loop && model.rule === 'loop';
+        const snapEdge = model.loop && model.rule === 'edge' && model.speed !== 0;
+        const loopCapMs = (sim.loopLength / (Math.abs(model.speed) || 1) / ctx.sampleRate) * 1000;
         for (const mult of [1, 2, 3]) {
-          const sliderMs = ((noteMs * mult) / (1 - model.fadeRatio)) * scale;
-          if (sliderMs < 1 || sliderMs > 500) continue;
-          const value = Number(((1000 * Math.log(sliderMs)) / Math.log(500)).toFixed(1));
-          ticks.push({
-            value,
-            label: canLabel(value / 1000) ? `${mult}×` : '',
-            kind: 'note-tick',
-          });
+          const startIntervalMs = notePeriodMs * mult;
+          const label = `${mult}×`;
+          const canLock =
+            model.rule !== 'note' && !snapEdge && (!fitLoop || startIntervalMs <= loopCapMs);
+          addTick(startIntervalMs, label, 'note-tick', canLock ? `${label} note period` : null);
         }
 
         return ticks;
+      }
+
+      function windowLockTick(ticks, lockLabel = windowLock) {
+        const value = Number($('window').value);
+        return ticks.find(
+          (tick) =>
+            tick.lockLabel && (lockLabel ? tick.lockLabel === lockLabel : tick.value === value),
+        );
+      }
+
+      function updateWindowLockControl(ticks) {
+        const target = windowLockTick(ticks);
+        const lock = $('window-lock');
+        lock.checked = windowLock !== null;
+        lock.disabled = !lock.checked && !target;
+        setFieldDisabled('window-lock-row', lock.disabled);
+        const name = target?.lockLabel ?? (windowLock ? `${windowLock} (paused)` : '');
+        const icon = lock.checked ? '🔒' : '🔓';
+        lock.setAttribute('aria-label', name ? `Lock to ${name}` : 'Lock window length to tick');
+        $('window-lock-label').textContent = name ? `${icon} ${name}` : icon;
+      }
+
+      function followWindowLock() {
+        if (!windowLock) return;
+        const target = windowLockTick(windowTicks(getSim()));
+        if (!target) return;
+        $('window').value = String(target.value);
+        // Keep exact loop divisions on the intended side of Snap edge's ceil.
+        const edgeBias =
+          model.rule === 'edge' && target.kind === 'octave' ? 1 + 8 * Number.EPSILON : 1;
+        sendWindow(target.windowLengthMs * edgeBias);
       }
 
       function lengthTicks(sim) {
         const ticks = [...LOOP_OCTAVE_TICKS];
         if (model.rule === 'note') return ticks;
         const sliderMs = 500 ** (Number($('window').value) / Number($('window').max));
-        const sliderGapMs = (sliderMs / (model.windowScale || 1)) * (1 - model.fadeRatio);
-        const thresholdLoopMs = sliderGapMs * (Math.abs(sim.speedMsPerMs) || 1);
+        const sliderStartIntervalMs = sliderMs * (1 - model.fadeRatio);
+        const thresholdLoopMs = sliderStartIntervalMs * (Math.abs(sim.speedMsPerMs) || 1);
         const c4Ms = 1000 / C4_HZ;
         const maxMs = MAX_LOOP_SECONDS * 1000;
         if (thresholdLoopMs >= c4Ms && thresholdLoopMs <= maxMs) {
@@ -2524,14 +2568,8 @@
         const speed = speedNorm * (sourceRate / ctx.sampleRate);
         const pitch = pitchNorm * (sourceRate / ctx.sampleRate);
         const moveRate = $('move').checked ? Number($('move-rate').value) * speed : 0;
-        const noteGap = ctx.sampleRate / midiToFrequency(midiNote);
-        let windowScale = 1;
-        if ($('window-sync-speed').checked && Math.abs(speedNorm) > 1e-6) {
-          windowScale = Math.abs(speedNorm);
-        } else if ($('window-sync-note').checked) {
-          windowScale = rate;
-        }
-        return { note: midiNote, speed, pitch, noteGap, moveRate, windowScale };
+        const notePeriod = ctx.sampleRate / midiToFrequency(midiNote);
+        return { note: midiNote, speed, pitch, notePeriod, moveRate };
       }
 
       function setFieldDisabled(id, disabled) {
@@ -2588,20 +2626,15 @@
         }
 
         const isNoteRule = $('window-rule').value === 'note';
-        const syncSpeedDisabled = isNoteRule || speedVal === 0;
-        $('window-sync-speed').disabled = syncSpeedDisabled;
-        setFieldDisabled('window-sync-row', syncSpeedDisabled);
-        $('window-sync-note').disabled = isNoteRule;
-        setFieldDisabled('window-sync-note-row', isNoteRule);
         $('fade-keep-step').disabled = isNoteRule;
         setFieldDisabled('fade-keep-step-row', isNoteRule);
 
         Object.assign(model, {
           speed: settings.speed,
           pitch: settings.pitch,
-          noteGap: settings.noteGap,
-          windowScale: settings.windowScale,
+          notePeriod: settings.notePeriod,
         });
+        followWindowLock();
         scheduleDraw();
       }
 
@@ -2615,7 +2648,6 @@
         note = midiNote;
         sounding.add(midiNote);
         const settings = noteSettings(midiNote);
-        send({ type: 'noteOn', ...settings });
         liveVoice = {
           note: midiNote,
           startedAt: ctx.currentTime,
@@ -2624,6 +2656,7 @@
           moveRate: settings.moveRate,
         };
         showLastNote();
+        send({ type: 'noteOn', ...settings });
         ensureAnimLoop();
         saveControls();
       }
@@ -2647,6 +2680,7 @@
         $('length').disabled = !on;
         setFieldDisabled('length-field', !on);
         send({ type: 'setLoop', on });
+        followWindowLock();
       }
 
       function sendLength() {
@@ -2688,35 +2722,35 @@
         }
         send({ type: 'setWindowRule', rule });
         $('window').disabled = rule === 'note';
-        sendWindow();
         showLastNote();
       }
 
-      function sendWindow() {
-        const ms = 500 ** ($('window').value / $('window').max);
-        send({ type: 'setWindowLength', length: (ms / 1000) * ctx.sampleRate });
+      function sendWindow(ms = 500 ** ($('window').value / $('window').max)) {
+        const length = (ms / 1000) * ctx.sampleRate;
+        if (length !== model.windowLength) send({ type: 'setWindowLength', length });
       }
 
-      let fadeDragStepMs = null;
+      let fadeDragStartIntervalMs = null;
       $('fade').addEventListener('pointerdown', () => {
-        const sizeMs = 500 ** (Number($('window').value) / Number($('window').max));
-        fadeDragStepMs = sizeMs * (1 - model.fadeRatio);
+        const windowLengthMs = 500 ** (Number($('window').value) / Number($('window').max));
+        fadeDragStartIntervalMs = windowLengthMs * (1 - model.fadeRatio);
       });
       const clearFadeDrag = () => {
-        fadeDragStepMs = null;
+        fadeDragStartIntervalMs = null;
       };
       window.addEventListener('pointerup', clearFadeDrag);
       window.addEventListener('pointercancel', clearFadeDrag);
 
       function onFadeInput() {
         const newRatio = Number($('fade').value);
-        if ($('fade-keep-step').checked && $('window-rule').value !== 'note') {
-          const oldSizeMs = 500 ** (Number($('window').value) / Number($('window').max));
-          const stepMs = fadeDragStepMs ?? oldSizeMs * (1 - model.fadeRatio);
-          const newSizeMs = stepMs / (1 - newRatio);
+        if (!windowLock && $('fade-keep-step').checked && $('window-rule').value !== 'note') {
+          const oldWindowLengthMs = 500 ** (Number($('window').value) / Number($('window').max));
+          const startIntervalMs =
+            fadeDragStartIntervalMs ?? oldWindowLengthMs * (1 - model.fadeRatio);
+          const newWindowLengthMs = startIntervalMs / (1 - newRatio);
           const nextVal = Math.min(
             1000,
-            Math.max(0, (1000 * Math.log(Math.max(1, newSizeMs))) / Math.log(500)),
+            Math.max(0, (1000 * Math.log(Math.max(1, newWindowLengthMs))) / Math.log(500)),
           );
           $('window').value = nextVal.toFixed(1);
           sendWindow();
@@ -2728,6 +2762,7 @@
         const ratio = Number($('fade').value);
         $('fade-readout').textContent = `${Math.round(ratio * 100)}%`;
         send({ type: 'setFadeRatio', ratio });
+        followWindowLock();
       }
 
       // --- Source & Transport
@@ -2810,7 +2845,9 @@
       });
 
       // --- Storage
-      const controls = [...document.querySelectorAll('.controls input, .controls select')];
+      const controls = [
+        ...document.querySelectorAll('.controls input:not(#window-lock), .controls select'),
+      ];
       const readControl = (el) => (el.type === 'checkbox' ? el.checked : el.value);
       const writeControl = (el, val) => {
         if (el.type === 'checkbox') el.checked = val;
@@ -2824,6 +2861,7 @@
       };
 
       function sendAll() {
+        sendWindow();
         sendLoop();
         sendRule();
         sendFade();
@@ -2835,7 +2873,7 @@
       function saveControls() {
         const values = Object.fromEntries(controls.map((el) => [el.id, readControl(el)]));
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({ values, note }));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ values, note, windowLock }));
         } catch {}
       }
 
@@ -2849,11 +2887,13 @@
           if (el.id in saved.values) writeControl(el, saved.values[el.id]);
         }
         if (Number.isFinite(saved.note)) note = saved.note;
+        return typeof saved.windowLock === 'string' ? saved.windowLock : null;
       }
 
       $('reset').addEventListener('click', () => {
         for (const el of controls) writeControl(el, defaultOf(el));
         note = DEFAULT_NOTE;
+        windowLock = null;
         sendAll();
         saveControls();
       });
@@ -2908,29 +2948,37 @@
       $('length').addEventListener('input', () => {
         applyDetent($('length'), lengthTicks(getSim()));
         sendLength();
+        followWindowLock();
       });
       $('position').addEventListener('input', sendStart);
       $('move').addEventListener('change', sendMoveRate);
       $('move-rate').addEventListener('input', sendMoveRate);
       $('window-rule').addEventListener('change', sendRule);
+      $('show-note-ticks').addEventListener('change', scheduleDraw);
+      $('show-loop-ticks').addEventListener('change', scheduleDraw);
       $('window').addEventListener('input', () => {
-        applyDetent($('window'), windowTicks(getSim()));
-        sendWindow();
+        const ticks = windowTicks(getSim());
+        applyDetent($('window'), ticks);
+        if (windowLock !== null) windowLock = windowLockTick(ticks, '')?.lockLabel ?? '';
+        if (windowLock) followWindowLock();
+        else sendWindow();
+        scheduleDraw();
       });
-      $('window-sync-speed').addEventListener('change', () => {
-        if ($('window-sync-speed').checked) $('window-sync-note').checked = false;
-        sendNotes();
-      });
-      $('window-sync-note').addEventListener('change', () => {
-        if ($('window-sync-note').checked) $('window-sync-speed').checked = false;
-        sendNotes();
+      $('window-lock').addEventListener('change', () => {
+        const ticks = windowTicks(getSim());
+        windowLock = $('window-lock').checked ? (windowLockTick(ticks)?.lockLabel ?? '') : null;
+        followWindowLock();
+        scheduleDraw();
       });
       $('fade').addEventListener('input', onFadeInput);
 
-      restoreControls();
+      const savedWindowLock = restoreControls();
       sendAll();
+      windowLock = savedWindowLock ?? null;
       const savedSample = await restoreSample();
       if (savedSample) await loadSample(savedSample).catch(() => {});
+      followWindowLock();
+      scheduleDraw();
     </script>
   </body>
 </html>
