@@ -507,6 +507,7 @@ export class SamplePlayerVoice {
     this.startFadeFrames = 0;
     this.#clearStop();
     this.triggerId = 0;
+    this.#postedGrainCount = 0;
 
     this.#needsStartPosition = false;
     this.#resetNoteLoop();
@@ -559,12 +560,17 @@ export class SamplePlayerVoice {
     this.#stopFadeFrames = 0;
   }
 
-  // Every note that ends, by stop or at the playback boundary, reports it once.
-  #halt() {
+  /** Posts the final empty `voice:grains` report if grains were reported for the active note. */
+  clearReportedGrains() {
     if (this.#postedGrainCount > 0) {
       this.#postedGrainCount = 0;
       this.#postMessage({ type: 'voice:grains', grains: [], triggerId: this.triggerId });
     }
+  }
+
+  // Every note that ends, by stop or at the playback boundary, reports it once.
+  #halt() {
+    this.clearReportedGrains();
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
     this.#pendingRates.length = 0;

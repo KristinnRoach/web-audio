@@ -119,6 +119,7 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         // Allocation can already be available while a scheduled stop is still pending.
         if (voice.isPlaying) {
           voiceSlot.markAvailable();
+          voice.clearReportedGrains();
           postMessage({ type: 'voice:ended', triggerId: voice.triggerId });
         }
         voice.setBuffer(buffer);

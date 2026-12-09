@@ -496,6 +496,33 @@ describe('spawned grains (grainMix)', () => {
     // Without loop, trim range [0.1, 0.5]: offset is -0.25 * 0.4 = -0.1 -> wraps from 0.1 to 0.4.
     expect(await spawnStart(false)).toBeCloseTo(0.4, 3);
   });
+
+  it('posts an empty voice:grains report before voice:ended when setBuffer replaces a playing voice', async () => {
+    const source = new Float32Array(48_000).fill(0.5);
+    const processor = await startProcessor();
+    const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    send({ type: 'voice:reportPlayheadPosition', value: true });
+    send({ type: 'voice:setGrainMix', value: 0.5 });
+    send({ type: 'voice:start', triggerId: 9 });
+
+    const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
+    processor.process([], [[new Float32Array(128), new Float32Array(128)]], params);
+    const posted = () =>
+      processor.port.postMessage.mock.calls.map(
+        (call) => call[0] as { type: string; grains?: unknown[]; triggerId?: number },
+      );
+    expect(posted().some((m) => m.type === 'voice:grains' && (m.grains?.length ?? 0) > 0)).toBe(
+      true,
+    );
+
+    send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
+    const events = posted().filter((m) => m.type === 'voice:grains' || m.type === 'voice:ended');
+    expect(events.slice(-2)).toEqual([
+      { type: 'voice:grains', grains: [], triggerId: 9, voice: 0 },
+      { type: 'voice:ended', triggerId: 9, voice: 0 },
+    ]);
+  });
 });
 
 describe('loop jump crossfade', () => {
