@@ -321,6 +321,7 @@ export class SamplePlayerVoice {
   }
 
   setBuffer(buffer) {
+    if (this.isPlaying) this.#halt();
     this.reset();
     for (const head of this.readHeads) head.source.samples = null;
     this.#zeroCrossings = [];
@@ -560,17 +561,12 @@ export class SamplePlayerVoice {
     this.#stopFadeFrames = 0;
   }
 
-  /** Posts the final empty `voice:grains` report if grains were reported for the active note. */
-  clearReportedGrains() {
+  // Every note that ends, by stop, playback boundary, or buffer swap, reports it once.
+  #halt() {
     if (this.#postedGrainCount > 0) {
       this.#postedGrainCount = 0;
       this.#postMessage({ type: 'voice:grains', grains: [], triggerId: this.triggerId });
     }
-  }
-
-  // Every note that ends, by stop or at the playback boundary, reports it once.
-  #halt() {
-    this.clearReportedGrains();
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
     this.#pendingRates.length = 0;

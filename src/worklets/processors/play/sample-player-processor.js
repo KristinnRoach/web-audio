@@ -94,7 +94,7 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
   }
 
   #handleVoiceMessage(voiceSlot, data) {
-    const { voice, postMessage } = voiceSlot;
+    const { voice } = voiceSlot;
     const {
       type,
       value,
@@ -113,18 +113,9 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         voice.setLoopQuantizePeriods(value);
         break;
 
-      case 'voice:setBuffer': {
-        // The swap drops a sounding note without a report. The node stops its
-        // own first, but a note the pool started meanwhile is news to it.
-        // Allocation can already be available while a scheduled stop is still pending.
-        if (voice.isPlaying) {
-          voiceSlot.markAvailable();
-          voice.clearReportedGrains();
-          postMessage({ type: 'voice:ended', triggerId: voice.triggerId });
-        }
+      case 'voice:setBuffer':
         voice.setBuffer(buffer);
         break;
-      }
 
       case 'voice:setZeroCrossings':
         voice.setZeroCrossings(zeroCrossings);
