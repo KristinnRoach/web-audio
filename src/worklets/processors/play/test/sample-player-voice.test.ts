@@ -170,3 +170,81 @@ it.each([0.5, 1, 2])('fades a scheduled stereo start across blocks at playback r
     expect(channel.subarray(start + 16).every((value) => value === full)).toBe(true);
   }
 });
+
+it('reports spawned grains while position tracking is on, then one empty report', () => {
+  const postMessage = vi.fn();
+  const voice = new SamplePlayerVoice({ sampleRate: SR, random: () => 0.5, postMessage });
+  voice.setBuffer([new Float32Array(SR).fill(0.5)]);
+  voice.reportPlayheadPosition = true;
+  voice.setGrainMix(0.5);
+  voice.start(1, 0);
+  const parameters = makeParameters();
+  const output = new Float32Array(QUANTUM);
+  let frame = 0;
+  const renderSeconds = (seconds: number) => {
+    for (const end = frame + seconds * SR; frame < end; frame += QUANTUM) {
+      voice.render([output], parameters, frame, frame / SR);
+    }
+  };
+  const grainReports = () =>
+    postMessage.mock.calls.map(([message]) => message).filter((m) => m.type === 'voice:grains');
+
+  renderSeconds(0.2);
+  const reports = grainReports();
+  expect(reports.length).toBeGreaterThan(0);
+  const { grains } = reports.at(-1);
+  expect(grains.length).toBeGreaterThan(0);
+  expect(grains.length).toBeLessThanOrEqual(2);
+  for (const grain of grains) {
+    expect(grain.position).toBeGreaterThanOrEqual(0);
+    expect(grain.position).toBeLessThan(1);
+    expect(grain.gain).toBeGreaterThanOrEqual(0);
+    expect(grain.gain).toBeLessThanOrEqual(1);
+    expect(grain.start).toBeGreaterThanOrEqual(0);
+    expect(grain.start).toBeLessThanOrEqual(grain.position); // forward playback
+    expect(Math.abs(grain.pan)).toBeLessThanOrEqual(1);
+    expect(Number.isFinite(grain.detuneCents)).toBe(true);
+  }
+
+  voice.setGrainMix(0); // spawned grains finish, none replace them
+  renderSeconds(0.3);
+  expect(grainReports().at(-1).grains).toEqual([]);
+  const count = grainReports().length;
+  renderSeconds(0.1);
+  expect(grainReports()).toHaveLength(count);
+});
+
+it('posts an unthrottled empty voice:grains report before voice:ended on stop and natural exhaustion', () => {
+  const runCase = (triggerEnd: (voice: SamplePlayerVoice) => void) => {
+    const postMessage = vi.fn();
+    const voice = new SamplePlayerVoice({ sampleRate: SR, random: () => 0.5, postMessage });
+    voice.setBuffer([new Float32Array(Math.round(SR * 0.25)).fill(0.5)]);
+    voice.reportPlayheadPosition = true;
+    voice.setGrainMix(0.5);
+    voice.start(7, 0);
+    const parameters = makeParameters({ loopStart: 0, loopEnd: 0.25 });
+    const output = new Float32Array(QUANTUM);
+
+    let frame = 0;
+    const renderUntil = (predicate: () => boolean, maxSeconds = 1) => {
+      for (const end = frame + maxSeconds * SR; frame < end && !predicate(); frame += QUANTUM) {
+        voice.render([output], parameters, frame, frame / SR);
+      }
+    };
+    const posted = () => postMessage.mock.calls.map(([message]) => message);
+
+    // Wait for the first non-empty grain report, then end immediately (within the 60 Hz throttle).
+    renderUntil(() => posted().some((m) => m.type === 'voice:grains' && m.grains.length > 0));
+    triggerEnd(voice);
+    renderUntil(() => !voice.isPlaying);
+
+    const events = posted().filter((m) => m.type === 'voice:grains' || m.type === 'voice:ended');
+    expect(events.slice(-2)).toEqual([
+      { type: 'voice:grains', grains: [], triggerId: 7 },
+      { type: 'voice:ended', triggerId: 7 },
+    ]);
+  };
+
+  runCase((voice) => voice.stop(0));
+  runCase(() => {}); // one-shot reaches trimEnd and waits for spawned grains to finish
+});

@@ -94,7 +94,7 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
   }
 
   #handleVoiceMessage(voiceSlot, data) {
-    const { voice, postMessage } = voiceSlot;
+    const { voice } = voiceSlot;
     const {
       type,
       value,
@@ -113,17 +113,9 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         voice.setLoopQuantizePeriods(value);
         break;
 
-      case 'voice:setBuffer': {
-        // The swap drops a sounding note without a report. The node stops its
-        // own first, but a note the pool started meanwhile is news to it.
-        // Allocation can already be available while a scheduled stop is still pending.
-        if (voice.isPlaying) {
-          voiceSlot.markAvailable();
-          postMessage({ type: 'voice:ended', triggerId: voice.triggerId });
-        }
+      case 'voice:setBuffer':
         voice.setBuffer(buffer);
         break;
-      }
 
       case 'voice:setZeroCrossings':
         voice.setZeroCrossings(zeroCrossings);
@@ -190,6 +182,42 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
 
       case 'voice:setInterpolation':
         voice.interpolation = value;
+        break;
+
+      case 'voice:setGrainMix':
+        voice.setGrainMix(value);
+        break;
+
+      case 'voice:setGrainSize':
+        voice.setGrainSize(value);
+        break;
+
+      case 'voice:setGrainStartRandom':
+        voice.setGrainStartRandom(value);
+        break;
+
+      case 'voice:setGrainDensity':
+        voice.setGrainDensity(value);
+        break;
+
+      case 'voice:setGrainShape':
+        voice.setGrainShape(value);
+        break;
+
+      case 'voice:setGrainLoop':
+        voice.setGrainLoop(value);
+        break;
+
+      case 'voice:setGrainPitch':
+        voice.setGrainPitch(value);
+        break;
+
+      case 'voice:setGrainDetune':
+        voice.setGrainDetune(value);
+        break;
+
+      case 'voice:setGrainSpread':
+        voice.setGrainSpread(value);
         break;
     }
   }

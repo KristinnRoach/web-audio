@@ -137,6 +137,15 @@ export class SamplePlayer {
   #loopPitchPeriods = this.#getNotePeriodsInSeconds([0], 1, 5);
   #positionTracking = false;
   #keytrackLoopAmount: number = samplerParams.keytrackLoop.defaultValue;
+  #grainMix: number = samplerParams.grainMix.defaultValue;
+  #grainSize: number = samplerParams.grainSize.defaultValue;
+  #grainStartRandom: number = samplerParams.grainStartRandom.defaultValue;
+  #grainDensity: number = samplerParams.grainDensity.defaultValue;
+  #grainShape: number = samplerParams.grainShape.defaultValue;
+  #grainLoop = samplerParams.grainLoop.defaultValue === 1;
+  #grainPitch: number = samplerParams.grainPitch.defaultValue;
+  #grainDetune: number = samplerParams.grainDetune.defaultValue;
+  #grainSpread: number = samplerParams.grainSpread.defaultValue;
   #hpfCutoff: number = samplerParams.highpassFilter.defaultValue;
   #lpfCutoff: number = samplerParams.lowpassFilter.defaultValue;
 
@@ -235,6 +244,15 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
+        this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
+        this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
+        this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
+        this.#post({ type: 'voice:setGrainDensity', value: this.#grainDensity });
+        this.#post({ type: 'voice:setGrainShape', value: this.#grainShape });
+        this.#post({ type: 'voice:setGrainLoop', value: this.#grainLoop });
+        this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
+        this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
+        this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -436,7 +454,8 @@ export class SamplePlayer {
 
       case 'loop:range':
       case 'trim:range':
-      case 'voice:position': {
+      case 'voice:position':
+      case 'voice:grains': {
         // Idle report: the steady loop for the next note, not a playing range.
         if (report.idle) return;
         if (voice.midiNote === null || report.triggerId !== voice.triggerId) return;
@@ -968,7 +987,10 @@ export class SamplePlayer {
     }
   }
 
-  /** Posts `voice:position` (fraction of the sample, can pass 1; ~60 Hz) per sounding voice. Off by default. */
+  /**
+   * Posts `voice:position` (fraction of the sample, can pass 1; ~60 Hz) per sounding voice,
+   * and `voice:grains` (spawned grains' `position`, `start`, `gain`, `pan`, `detuneCents`) while it has any. Off by default.
+   */
   enablePositionTracking(enabled: boolean): this {
     this.#positionTracking = enabled;
     this.#post({ type: 'voice:reportPlayheadPosition', value: enabled });
@@ -1162,6 +1184,115 @@ export class SamplePlayer {
   }
 
   getKeytrackLoopAmount = () => this.#keytrackLoopAmount;
+
+  /**
+   * Playhead / spawned grain balance (0-1), an equal-power crossfade: 0 = playhead only
+   * (no grains spawn), 1 = grains only.
+   */
+  setGrainMix(mix: number): this {
+    const { min, max, defaultValue } = samplerParams.grainMix;
+    this.#grainMix = Number.isFinite(mix) ? Math.max(min, Math.min(max, mix)) : defaultValue;
+    this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
+    return this;
+  }
+
+  getGrainMix = () => this.#grainMix;
+
+  /** Spawned grain length in seconds. */
+  setGrainSize(seconds: number): this {
+    const { min, max, defaultValue } = samplerParams.grainSize;
+    this.#grainSize = Number.isFinite(seconds)
+      ? Math.max(min, Math.min(max, seconds))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
+    return this;
+  }
+
+  getGrainSize = () => this.#grainSize;
+
+  /**
+   * Random shift of each spawned grain's start in [0, 1]: 1 = up to ± half the region from
+   * the playhead (the loop window while looping, otherwise the trim range), wrapping inside it.
+   */
+  setGrainStartRandom(amount: number): this {
+    const { defaultValue } = samplerParams.grainStartRandom;
+    this.#grainStartRandom = Number.isFinite(amount)
+      ? Math.max(0, Math.min(1, amount))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
+    return this;
+  }
+
+  getGrainStartRandom = () => this.#grainStartRandom;
+
+  /** Spawned grains started per second on average (1-100), at most 8 at once. */
+  setGrainDensity(perSecond: number): this {
+    const { min, max, defaultValue } = samplerParams.grainDensity;
+    this.#grainDensity = Number.isFinite(perSecond)
+      ? Math.max(min, Math.min(max, perSecond))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainDensity', value: this.#grainDensity });
+    return this;
+  }
+
+  getGrainDensity = () => this.#grainDensity;
+
+  /** Spawned grain window (0.01-1): each Hann fade lasts shape / 2; 1 = full Hann. */
+  setGrainShape(shape: number): this {
+    const { min, max, defaultValue } = samplerParams.grainShape;
+    this.#grainShape = Number.isFinite(shape) ? Math.max(min, Math.min(max, shape)) : defaultValue;
+    this.#post({ type: 'voice:setGrainShape', value: this.#grainShape });
+    return this;
+  }
+
+  getGrainShape = () => this.#grainShape;
+
+  /**
+   * Grain loop: on, a spawned grain that starts while the voice loops wraps or turns
+   * inside that loop window (with a short fade at each edge); off, it reads straight
+   * through the sample.
+   */
+  setGrainLoop(enabled: boolean): this {
+    this.#grainLoop = Boolean(enabled);
+    this.#post({ type: 'voice:setGrainLoop', value: this.#grainLoop });
+    return this;
+  }
+
+  getGrainLoop = () => this.#grainLoop;
+
+  /** Spawned grain pitch offset in semitones (-24 to 24). */
+  setGrainPitch(semitones: number): this {
+    const { min, max, defaultValue } = samplerParams.grainPitch;
+    this.#grainPitch = Number.isFinite(semitones)
+      ? Math.max(min, Math.min(max, semitones))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
+    return this;
+  }
+
+  getGrainPitch = () => this.#grainPitch;
+
+  /** Spawned grain detune: random within ± `cents` (0-50). */
+  setGrainDetune(cents: number): this {
+    const { min, max, defaultValue } = samplerParams.grainDetune;
+    this.#grainDetune = Number.isFinite(cents) ? Math.max(min, Math.min(max, cents)) : defaultValue;
+    this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
+    return this;
+  }
+
+  getGrainDetune = () => this.#grainDetune;
+
+  /** Spawned grain stereo spread: random pan within ± `spread` (0-1). */
+  setGrainSpread(spread: number): this {
+    const { min, max, defaultValue } = samplerParams.grainSpread;
+    this.#grainSpread = Number.isFinite(spread)
+      ? Math.max(min, Math.min(max, spread))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
+    return this;
+  }
+
+  getGrainSpread = () => this.#grainSpread;
 
   #setLoopEdge(loopEdge: 'start' | 'end', loopStartSeconds: number, loopEndSeconds: number) {
     // Each point is stored as given so the result doesn't depend on set order.

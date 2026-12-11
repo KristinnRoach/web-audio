@@ -45,16 +45,20 @@ How `SamplePlayerVoice` turns `loopStart`/`loopEnd` into what it plays (`engine/
 - **Loop mode**: How the playhead passes a loop edge. **Forward** jumps to the other edge (**wrap**). **Reverse** (loop start after loop end) turns around once, then wraps. **Ping-pong** turns around at every edge (**turn**). Reported as `loopMode`; set by loop point order and `voice:setLoopPingPong`.
   - _Not to confuse with_: **playback direction**, which sets which way the playhead approaches the loop. Both can be `'reverse'` and they combine, so say "reverse loop" or "reverse playback", never bare "reverse".
   - _Avoid_: "backward" for the loop mode.
-- **Latched loop window**: The loop window a loop pass plays (the pass scheduler's `pass` while `isLoopPass`). Copied from the resolved window when the playhead reaches the loop and at every wrap or turn. Moves, loop mode and longer loops are heard at the next edge; a shorter loop is heard at once (shrink only).
+- **Latched loop window**: The loop window a loop pass started from (the pass scheduler's `latched` while `isLoopPass`). Copied from the resolved window when the transport reaches the loop and at every wrap or turn, and never changed mid-pass. Moves, loop mode, longer loops and length glide progress are heard at the next edge; a shorter loop is heard at once by shrinking the pass (`pass`), not the latched window.
 - **Loop crossfade**: The grain fade at a wrap or turn. Lasts a fraction of the pass, or `LOOP_MOVE_CROSSFADE_SECONDS` of output time when the loop moves to a new start.
 
 ## Playback
 
 How a voice reads the source (`engine/grain-pool.js`, `engine/pass-scheduler.js`).
 
-- **Grain**: One read of the source: a position, a direction and a fade. The **playhead** is the current grain; at an edge it hands off to an outgoing grain that reads on past the edge and fades out.
-  - _Avoid_: "read window" or "`Window`" for a grain. A **read head** is any grain (or the stretcher's fade head) mixed in one sample.
-- **Grain pool**: `GrainPool`. The playhead plus up to `MAX_OUTGOING_GRAINS` outgoing grains, mixed newest inside oldest.
-- **Pass**: One stretch of playback that ends at an edge in its direction of travel. A note's first pass runs from the note start toward the trim end; each **loop pass** plays the latched loop window.
-- **Pass scheduler**: `PassScheduler`. Decides what happens at each pass's edge: wrap or turn into the next loop pass, play on to the trim end (loop turned off), or stop at the note's last edge. Every edge that moves or stops the playhead uses the same grain fade.
-- **Shrink only**: An edit can pull the current pass's end in, never push it out. Trim pulls a first pass's end in; a shorter resolved loop shortens a loop pass. If the playhead is already past the new end, the pass ends now.
+- **Grain**: One read of the source: a position, a direction and a fade. The **playhead** is the current grain; at an edge it hands off to an **outgoing grain** that reads on past the edge and fades out. A **spawned grain** is a finite windowed read (Hann taper, random start, detune and pan) layered alongside the playhead. With **grain loop** on, a spawned grain that starts in a loop pass wraps or turns inside its own copy of the latched loop window, fading a **tail** read at each edge. Public `grain*` controls and `voice:grains` refer to spawned grains.
+  - _Avoid_: "read window" or "`Window`" for a grain. A **read head** is any grain (or the timestretch fade head) mixed in one sample.
+- **Grain pool**: `GrainPool`. The playhead and one ordered list of grains: up to `MAX_OUTGOING_GRAINS` outgoing grains (mixed newest inside oldest, faded over source samples) and up to `MAX_SPAWNED_GRAINS` spawned grains (summed additively, windowed over output frames). Each grain is heard only inside its audible range.
+- **Pass**: One run of playback that ends at an edge in its direction of travel. A note's first pass runs from the note start toward the trim end; each **loop pass** plays the latched loop window.
+- **Transport**: Where the note is in its passes: a **phase** in source samples from the latched window's start (`latched.start + phase`). The playhead reads at the transport, or near it in period jumps while timestretch is stretching (the original-speed position). `playheadPosition` is derived from it.
+- **Pass scheduler**: `PassScheduler`. Owns the transport and decides what happens at each pass's edge: wrap or turn into the next loop pass, play on to the trim end (loop turned off), or stop at the note's last edge. Every edge that moves or stops the playhead uses the same grain fade.
+- **Shrink only**: An edit can pull the current pass's end in, never push it out. Trim pulls a first pass's end in; a shorter resolved loop shortens a loop pass. If the transport is already past the new end, the pass ends now. A gliding loop length is heard from the next pass; trim, the `loopEnd` envelope and a length step (`loopLengthGlide` 0) shrink the pass at once.
+- **Timestretch**: Changes playback duration without changing pitch (`timestretch` in the voice, `setTimestretchMode`). The implementation is swappable per mode; say "timestretch" unless a mode matters. Its **fade head** is the read that fades out after a jump.
+  - **Period stretch**: The `'period'` mode (`PeriodLockStretcher`): repeats or skips whole pitch periods.
+  - _Avoid_: bare "stretcher", and "stretch" for anything that isn't timestretch.
