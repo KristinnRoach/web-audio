@@ -10,6 +10,7 @@ import {
   MAX_SPAWNED_GRAINS,
   OUTGOING_GRAIN,
   SPAWNED_GRAIN,
+  windowGain,
 } from './grain-pool.js';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
 import { LoopWindow } from './loop-window.js';
@@ -82,6 +83,21 @@ function audibleGain(position, audibleStart, audibleEnd) {
 function panGain(channel, numChannels, pan) {
   if (numChannels !== 2) return 1;
   return channel === 0 ? 1 - Math.max(0, pan) : 1 - Math.max(0, -pan);
+}
+
+// Mean power of one spawned grain: its window (fades) times its random pan, sampled from
+// the functions that shape it so this follows changes to either.
+function spawnedGrainPower(shape, spread) {
+  const steps = 64;
+  let windowPower = 0;
+  let panPower = 0;
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    windowPower += windowGain(t, 1, shape / 2) ** 2;
+    const pan = (2 * t - 1) * spread;
+    panPower += (panGain(0, 2, pan) ** 2 + panGain(1, 2, pan) ** 2) / 2;
+  }
+  return (windowPower / steps) * (panPower / steps);
 }
 
 /**
@@ -161,6 +177,7 @@ export class SamplePlayerVoice {
   #grainPitchSemitones;
   #grainDetuneCents;
   #grainSpread;
+  #spawnedGrainPower;
   #grainLoopWindow;
   #playheadMixGain;
   #grainMixGain;
@@ -216,6 +233,7 @@ export class SamplePlayerVoice {
     this.#grainPitchSemitones = 0;
     this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
     this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
+    this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
     this.#grainMixCoefficient = glideCoefficient(SPAWNED_GRAIN_MIX_GLIDE_SECONDS, sampleRate);
     // Reused per spawn: the loop window a looping spawned grain copies.
     this.#grainLoopWindow = {
@@ -428,14 +446,18 @@ export class SamplePlayerVoice {
   }
 
   // Equal-power crossfade between the playhead and spawned grains. Grains are scaled by
-  // the overlap the settings imply, not a live count, so the level doesn't pump.
+  // the overlap the settings imply, not a live count, so the level doesn't pump, and by
+  // the power their fades and pan take away, so grains alone match the playhead's level.
   #playheadMixTarget() {
     return Math.cos(this.#grainMix * Math.PI * 0.5);
   }
 
   #grainMixTarget() {
     const overlap = Math.min(MAX_SPAWNED_GRAINS, this.#grainDensity * this.#grainSeconds);
-    return Math.sin(this.#grainMix * Math.PI * 0.5) / Math.sqrt(Math.max(1, overlap));
+    return (
+      Math.sin(this.#grainMix * Math.PI * 0.5) /
+      Math.sqrt(Math.max(1, overlap) * this.#spawnedGrainPower)
+    );
   }
 
   /** Spawned grain length in seconds. */
@@ -465,6 +487,7 @@ export class SamplePlayerVoice {
     this.#grainShape = Number.isFinite(shape)
       ? Math.max(0, Math.min(1, shape))
       : SPAWNED_GRAIN_SHAPE;
+    this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
   }
 
   /**
@@ -497,6 +520,7 @@ export class SamplePlayerVoice {
     this.#grainSpread = Number.isFinite(spread)
       ? Math.max(0, Math.min(1, spread))
       : SPAWNED_GRAIN_PAN_SPREAD;
+    this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
   }
 
   // ===== METHODS =====

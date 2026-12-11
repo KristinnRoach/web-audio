@@ -22,7 +22,7 @@ export const OUTGOING_GRAIN = 0;
 export const SPAWNED_GRAIN = 1;
 
 // Symmetric Hann-tapered window: raised-cosine fade-in and fade-out, flat top in between.
-function windowGain(age, length, fadeLength) {
+export function windowGain(age, length, fadeLength) {
   if (fadeLength <= 0) return 1;
   if (age < fadeLength) return 0.5 - 0.5 * Math.cos((Math.PI * age) / fadeLength);
   const remaining = length - age;

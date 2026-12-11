@@ -449,10 +449,44 @@ describe('spawned grains (grainMix)', () => {
     expect(box[1200]).toBeCloseTo(0.6, 4);
     expect(box[2400]).toBeCloseTo(0.6, 4);
 
-    // Full Hann: half amplitude at 1/4 grain length, full at midpoint.
+    // Full Hann: half amplitude at 1/4 grain length (level is power-compensated).
     const hann = await render(1);
-    expect(hann[1200]).toBeCloseTo(0.3, 3);
-    expect(hann[2400]).toBeCloseTo(0.6, 3);
+    expect(hann[1200] / hann[2400]).toBeCloseTo(0.5, 3);
+  });
+
+  it('matches the playhead level at grainMix = 1 with default fades and spread', async () => {
+    // Seeded noise, so grains at different starts and rates don't correlate. Low-passed
+    // (~2 kHz), since interpolating between samples dulls white noise.
+    let seed = 1;
+    let smoothed = 0;
+    const noise = Float32Array.from({ length: 96_000 }, () => {
+      seed = (seed * 1_664_525 + 1_013_904_223) % 2 ** 32;
+      smoothed += 0.25 * ((seed / 2 ** 32) * 2 - 1 - smoothed);
+      return smoothed;
+    });
+    const power = async (mix: number) => {
+      const processor = await startProcessor();
+      const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
+      send({ type: 'voice:setBuffer', buffer: [noise], durationSeconds: 2 });
+      send({ type: 'voice:setLoopEnabled', value: true });
+      send({ type: 'voice:setPanDriftEnabled', value: false });
+      send({ type: 'voice:setGrainMix', value: mix });
+      send({ type: 'voice:start', triggerId: 1 });
+      const left = new Float32Array(96_000);
+      const right = new Float32Array(96_000);
+      processor.process(
+        [],
+        [[left, right]],
+        makeParameters({ loopStart: 0, loopEnd: 2, loopDurationDriftAmount: 0 }),
+      );
+      // Skip the first 0.25 s while grains build up.
+      let sum = 0;
+      for (let i = 12_000; i < left.length; i++) sum += left[i] ** 2 + right[i] ** 2;
+      return sum;
+    };
+
+    const dB = 10 * Math.log10((await power(1)) / (await power(0)));
+    expect(Math.abs(dB)).toBeLessThan(1.5);
   });
 
   it('wraps grainStartRandom starts inside the active loop window or trim range', async () => {
