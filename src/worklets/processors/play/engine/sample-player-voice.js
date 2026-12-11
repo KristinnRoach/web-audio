@@ -1423,7 +1423,8 @@ export class SamplePlayerVoice {
 
       if (!timestretchActive) {
         this.timestretch.reset();
-        // After stretching, the transport carries on from what is audible.
+        // The one place a read moves the transport: after stretching, it jumps to what is
+        // audible, at most one period. A crossfade handoff instead thumps (reads out of phase).
         if (this.#stretching) passes.moveTo(current.position);
       }
       passes.advance(direction * speed);
