@@ -611,15 +611,16 @@ export class SamplePlayerVoice {
   /**
    * Ends the current pass once the playhead reaches its edge, through the pass
    * scheduler. Every edge that moves or stops the playhead fades a grain out from
-   * where it was: a wrap, a turn, or the note's last edge.
+   * where it was: a wrap, a turn, or the note's last edge. `speed` moves the
+   * transport; `rate` moves the reads, so it sets fade lengths.
    */
-  #passEdge(approachDirection, resolved, trimRange, timestretchActive, speed) {
+  #passEdge(approachDirection, resolved, trimRange, timestretchActive, speed, rate) {
     const passes = this.#passes;
     const direction = passes.direction(approachDirection);
     const tailEnd = passes.pass.tailEnd;
     const edge = passes.passEdge(
       approachDirection,
-      timestretchActive ? 1 : speed,
+      speed,
       this.loopEnabled,
       this.loopPingPong,
       resolved,
@@ -629,7 +630,7 @@ export class SamplePlayerVoice {
 
     if (this.enableEdgeFades && (!passes.turnedAtEdge || LOOP_TURN_CROSSFADE)) {
       // The outgoing grain carries on past the edge in the pre-turn direction.
-      const length = this.#crossfadeLength(passes.endedLength, passes.moved, speed);
+      const length = this.#crossfadeLength(passes.endedLength, passes.moved, rate);
       this.grains.fadeOut(direction, length, tailEnd);
     }
     if (edge === EDGE_END) return this.grains.endCurrent();
@@ -646,7 +647,7 @@ export class SamplePlayerVoice {
   // Grain spawner: starts grainDensity grains per second on average, with a random gap
   // so they don't pulse in unison, keeping at most MAX_SPAWNED_GRAINS sounding alongside the
   // playhead. Each grain gets a random start, detune and pan.
-  #maybeSpawnGrain(direction, speed, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
+  #maybeSpawnGrain(direction, rate, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
     if (this.grains.spawnedCount >= MAX_SPAWNED_GRAINS || this.#spawnCountdown > 0) return;
 
@@ -657,7 +658,7 @@ export class SamplePlayerVoice {
     const offset = (this.#random() * 2 - 1) * startRandomRange;
     // Wrap starts past a region edge back inside, so they spread evenly instead of
     // piling up at the edges.
-    const fromStart = this.grains.current.position + offset - regionStart;
+    const fromStart = this.#passes.position + offset - regionStart;
     const position =
       regionLength > 0
         ? regionStart + (((fromStart % regionLength) + regionLength) % regionLength)
@@ -670,7 +671,7 @@ export class SamplePlayerVoice {
     if (loop) {
       loop.edgeFadeLength = this.enableEdgeFades
         ? Math.min(
-            GRAIN_LOOP_CROSSFADE_SECONDS * this.sampleRate * Math.max(1, speed * rateRatio),
+            GRAIN_LOOP_CROSSFADE_SECONDS * this.sampleRate * Math.max(1, rate * rateRatio),
             loop.length / 4,
           )
         : 0;
@@ -1319,6 +1320,9 @@ export class SamplePlayerVoice {
       );
 
       const timestretchActive = !(inLoop && playWindow.isPitchLoop) && canStretch;
+      // The transport's speed in source samples per output sample. Reads move at the
+      // playback rate; stretch keeps the transport at the original speed.
+      const speed = timestretchActive ? 1 : Math.abs(playbackRate);
 
       if (playing) {
         passes.pullEndIn(
@@ -1332,6 +1336,7 @@ export class SamplePlayerVoice {
           loopWindow,
           trimRange,
           timestretchActive,
+          speed,
           Math.abs(playbackRate),
         );
         if (this.grains.isSilent) return this.#halt();
@@ -1343,7 +1348,7 @@ export class SamplePlayerVoice {
       const direction = passes.direction(approachDirection);
       const playbackStep = direction * Math.abs(playbackRate);
       // Next sample's envelope timing uses the transport rate that produced its loop state.
-      this.#loopRate = timestretchActive ? 1 : Math.abs(playbackStep);
+      this.#loopRate = speed;
 
       const timestretchJumpTarget = this.timestretch.prepareJump(
         timestretchActive,
@@ -1416,21 +1421,18 @@ export class SamplePlayerVoice {
       }
       this.grains.advance(Math.abs(playbackStep));
 
-      if (timestretchActive) {
-        // The transport moves at the original speed; the playhead follows it in period jumps.
-        current.position = this.timestretch.advance(
-          current.position,
-          playbackStep,
-          timestretchJumpTarget,
-        );
-        passes.advance(playbackStep < 0 ? -1 : 1);
-      } else {
+      if (!timestretchActive) {
         this.timestretch.reset();
-        // After stretching, the transport carries on from what is audible.
+        // The one place a read moves the transport: after stretching, it jumps to what is
+        // audible: at most one period, more where a keytracked loop runs past trim (jumps
+        // stop at trim). A crossfade handoff instead thumps (reads out of phase).
         if (this.#stretching) passes.moveTo(current.position);
-        passes.advance(playbackStep);
-        current.position = passes.position;
       }
+      passes.advance(direction * speed);
+      // While stretching, the playhead follows the transport in period jumps.
+      current.position = timestretchActive
+        ? this.timestretch.advance(current.position, playbackStep, timestretchJumpTarget)
+        : passes.position;
       this.#stretching = timestretchActive;
     }
 

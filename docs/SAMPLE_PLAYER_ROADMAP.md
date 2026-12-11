@@ -6,7 +6,7 @@ Goal: a small, stable sampler core that morphing, granular and anti-aliasing can
 
 How the voice works today:
 
-1. **Passes:** a note is a sequence of passes: from the note start toward the trim end, then one per loop cycle. Each loop pass plays the latched `LoopWindow` (`start`, `length`, requested `direction`), latched when the transport reaches the loop and at every wrap or turn. The transport is a phase in the latched window; the playhead reads at it, or near it while timestretch is stretching. Pass ends are shrink only.
+1. **Passes:** a note is a sequence of passes: from the note start toward the trim end, then one per loop cycle. Each loop pass plays the latched `LoopWindow` (`start`, `length`, requested `direction`), latched when the transport reaches the loop and at every wrap or turn. The transport is a phase in the latched window and moves at its own speed (the playback rate, or 1 while stretching); the playhead reads at it, or near it while timestretch is stretching. Pass ends are shrink only.
 2. **Pitch loop vs time loop,** decided once per window:
    - **Pitch loop:** quantize, length and position glide. Morphing goes here.
    - **Time loop:** keytrack, zero-crossing snap, tempo sync later.
@@ -29,6 +29,7 @@ Engine only; the `SamplePlayer` API stays as it is. Modelled on [Spotykach](http
 
 - Replace the absolute playhead with a loop anchor plus a phase within the latched loop window — done: the transport is `latched.start + phase`, and length glide progress latches per pass.
 - Make every read head a grain, so granular becomes more grains. Outgoing and spawned grains share one grain model and list; the playhead and the timestretch fade head are still separate. `grainLoop` keeps spawned grains inside the loop window latched when they spawned (B); following the playhead's current window instead (C) would read that window in place of the copy. A unison stack (continuous copies, evenly detuned, period-locked to the playhead) was tried and dropped: detuned copies of the same audio at small offsets sound like a phaser or flanger.
+- The transport is the only timing source: it moves at its own speed and reads follow it. Exception: when stretch stops, it jumps to the playhead (at most one period, more where a keytracked loop runs past trim). Deferred: a phase-aware handoff, loop entry on the transport alone, and the timestretch fade head as a grain ([#222](https://github.com/KristinnRoach/web-audio/pull/222)).
 - Play normal playback and loops as one system: a note is a sequence of passes (from the note start, then each loop pass), with the same edge fade and one direction model.
 - Pass ends are shrink only: an edit can pull the current pass's end in (fading out if the playhead is already past it), not push it out. Keep the end editable mid-pass, so a live end can be added later.
 - Open: the boundary between time loops and pitch loops should need no special case to cross smoothly.
