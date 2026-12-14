@@ -16,7 +16,7 @@ Each route converts its source into an offset appropriate for the target mapping
 
 A target's mapping defines how modulation depth changes its value.
 
-- **Exponential:** frequency, duration, playback speed, length. Values are scaled multiplicatively; the formula uses base-2 logarithms internally. A change of 1 in this domain doubles a value. For musical pitch, that is one octave.
+- **Exponential:** frequency, duration, playback rate, length. Values are scaled multiplicatively; the formula uses base-2 logarithms internally. A change of 1 in this domain doubles a value. For musical pitch, that is one octave.
 - **Linear:** MIDI pitch, gain, pan, mix, position. Values receive an additive offset; depth uses the target's units.
 
 ## Sources

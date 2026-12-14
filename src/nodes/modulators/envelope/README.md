@@ -89,7 +89,7 @@ by its original timestamp. Catch-up handovers are scheduled at least 10 ms ahead
 avoid editing the render quantum already in flight; the preceding run continues until
 then. If the resumed phase's value differs from the held one, as when a retrigger
 changes the loop's length or phase, the handover ramps over 5 ms to where the new
-phase will be at the ramp's end instead of stepping. Ordinary triggers still start at
+phase will be at the ramp's end instead of jumping. Ordinary triggers still start at
 point 0 now. Retriggering preserves the old ramp
 up to the handover before replacing future automation.
 
@@ -101,7 +101,7 @@ A looping envelope keeps scheduling ahead on a timer until you call `release()` 
 | ----------- | ------------ | ---------------------------------------------------------------------------- |
 | `base`      | `0`          | Param value when the shape reads 0.                                          |
 | `depth`     | `1`          | How far the param moves per unit of shape. Negative values invert the shape. |
-| `timeScale` | `1`          | Playback speed. `2` plays twice as fast.                                     |
+| `timeScale` | `1`          | Playback rate. `2` plays twice as fast.                                      |
 | `shape`     | stored shape | Plays a different shape for this run only.                                   |
 | `fromPoint` | `0`          | Loops only: start the first pass at this point index.                        |
 | `catchUp`   | `false`      | Loops only: resume elapsed phase when the trigger timestamp is past.         |
@@ -148,7 +148,7 @@ Resize a sampler envelope with `player.updateEnvelope('amp', { duration: seconds
 use `{ durationRatio: 1 }` to match the loaded sample's full duration exactly for a
 zero-origin shape. Ratios are positive multiples: `0.5` is half the sample and `2` is
 twice its length. They require a loaded sample and cannot be combined with `duration`.
-Both inputs resize point times before speed/rate sync and follow the existing live-edit
+Both inputs resize point times before rate sync and follow the existing live-edit
 rules. Neither is stored as a second config field; sample loads still resize shapes
 to the new sample's full duration.
 
