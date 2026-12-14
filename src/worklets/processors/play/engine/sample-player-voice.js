@@ -150,7 +150,7 @@ export class SamplePlayerVoice {
   #trimMessage;
   #loopMessage;
   #positionMessage;
-  #readHeadCount;
+  #mixInputCount;
   #idleLoopInputs;
   #idleLoopKey;
   #idleLoopPostTime;
@@ -277,7 +277,7 @@ export class SamplePlayerVoice {
     this.#positionMessage = { type: 'voice:position', position: 0 };
     // Everything sounding this sample: the playhead, the timestretch fade-out head,
     // outgoing grains, and spawned grains with their edge fade tails.
-    this.readHeads = Array.from(
+    this.mixInputs = Array.from(
       { length: MAX_OUTGOING_GRAINS + 2 * MAX_SPAWNED_GRAINS + 2 },
       () => ({
         position: 0,
@@ -288,7 +288,7 @@ export class SamplePlayerVoice {
         sincKernel: new SincKernel(),
       }),
     );
-    this.#readHeadCount = 0;
+    this.#mixInputCount = 0;
     this.#idleLoopInputs = [];
     this.#idleLoopKey = [];
 
@@ -341,7 +341,7 @@ export class SamplePlayerVoice {
   setBuffer(buffer) {
     if (this.isPlaying) this.#halt();
     this.reset();
-    for (const head of this.readHeads) head.source.samples = null;
+    for (const input of this.mixInputs) input.source.samples = null;
     this.#zeroCrossings = [];
     this.timestretch.setPeriods(null, 1);
     this.buffer = buffer ?? null;
@@ -693,27 +693,27 @@ export class SamplePlayerVoice {
     this.#spawnCountdown = Math.max(1, Math.round(gap));
   }
 
-  #addReadHead(position, gain, rateRatio = 1, pan = 0) {
-    const head = this.readHeads[this.#readHeadCount++];
-    head.position = position;
-    head.gain = gain;
-    head.rateRatio = rateRatio;
-    head.pan = pan;
+  #addMixInput(position, gain, rateRatio = 1, pan = 0) {
+    const input = this.mixInputs[this.#mixInputCount++];
+    input.position = position;
+    input.gain = gain;
+    input.rateRatio = rateRatio;
+    input.pan = pan;
   }
 
-  // Collects every active read head with its additive weight. The playhead, timestretch
+  // Collects the mix inputs for one frame. The playhead, timestretch
   // fade head and outgoing grains resolve their nested crossfade into plain weights
   // (outermost to innermost, summing to 1); spawned grains add on top with their own
   // envelope gain, rate ratio and pan.
-  #collectReadHeads(tailGain, playheadMixGain, grainMixGain) {
-    this.#readHeadCount = 0;
+  #collectMixInputs(tailGain, playheadMixGain, grainMixGain) {
+    this.#mixInputCount = 0;
     const grains = this.grains;
     let remaining = playheadMixGain;
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
       if (grain.kind !== OUTGOING_GRAIN) continue;
       const { position, audibleStart, audibleEnd, mix } = grain;
-      this.#addReadHead(
+      this.#addMixInput(
         position,
         audibleGain(position, audibleStart, audibleEnd) * remaining * (1 - mix),
       );
@@ -721,12 +721,12 @@ export class SamplePlayerVoice {
     }
     if (this.timestretch.fadeOutPosition !== null) {
       const mix = this.timestretch.crossfadeMix;
-      this.#addReadHead(this.timestretch.fadeOutPosition, tailGain * remaining * (1 - mix));
+      this.#addMixInput(this.timestretch.fadeOutPosition, tailGain * remaining * (1 - mix));
       remaining *= mix;
     }
     // Once the playhead stops, outgoing grains fade out to silence.
     if (grains.current.active) {
-      this.#addReadHead(grains.current.position, tailGain * remaining);
+      this.#addMixInput(grains.current.position, tailGain * remaining);
     }
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
@@ -738,24 +738,24 @@ export class SamplePlayerVoice {
         // A looping grain's edge fade: its tail reads on past the edge, fading out.
         const { tailPosition, tailMix } = grain;
         const tailGain = audibleGain(tailPosition, audibleStart, audibleEnd) * gain * (1 - tailMix);
-        if (tailGain > 0) this.#addReadHead(tailPosition, tailGain, rateRatio, pan);
+        if (tailGain > 0) this.#addMixInput(tailPosition, tailGain, rateRatio, pan);
       }
-      const headGain = audibleGain(position, audibleStart, audibleEnd) * gain * grain.tailMix;
-      if (headGain <= 0) continue;
-      this.#addReadHead(position, headGain, rateRatio, pan);
+      const mainGain = audibleGain(position, audibleStart, audibleEnd) * gain * grain.tailMix;
+      if (mainGain <= 0) continue;
+      this.#addMixInput(position, mainGain, rateRatio, pan);
     }
   }
 
-  // Sums every read head with its own playback rate and pan offset.
-  #mixReadHeads(channel, numChannels, rate, effectivePan) {
+  // Sums every mix input with its own playback rate and pan offset.
+  #mixInputs(channel, numChannels, rate, effectivePan) {
     let sum = 0;
-    for (let i = 0; i < this.#readHeadCount; i++) {
-      const { source, sincKernel, position, gain, rateRatio, pan } = this.readHeads[i];
+    for (let i = 0; i < this.#mixInputCount; i++) {
+      const { source, sincKernel, position, gain, rateRatio, pan } = this.mixInputs[i];
       // Mono sources feed every output channel.
       source.samples = this.buffer[Math.min(channel, this.buffer.length - 1)];
       const value = readSource(this.interpolation, source, position, rate * rateRatio, sincKernel);
-      const headPan = pan === 0 ? effectivePan : Math.max(-1, Math.min(1, effectivePan + pan));
-      sum += value * gain * panGain(channel, numChannels, headPan);
+      const inputPan = pan === 0 ? effectivePan : Math.max(-1, Math.min(1, effectivePan + pan));
+      sum += value * gain * panGain(channel, numChannels, inputPan);
     }
     return sum;
   }
@@ -1398,7 +1398,7 @@ export class SamplePlayerVoice {
       );
       this.#grainMixGain = glideTo(this.#grainMixGain, grainMixTarget, this.#grainMixCoefficient);
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
-      this.#collectReadHeads(
+      this.#collectMixInputs(
         audibleGain(current.position, -Infinity, passes.activeRegion.tailEnd),
         this.#playheadMixGain,
         this.#grainMixGain,
@@ -1408,12 +1408,7 @@ export class SamplePlayerVoice {
         // Safety check: ensure output channel exists
         if (!outputChannels[channel]) continue;
 
-        const mixed = this.#mixReadHeads(
-          channel,
-          numChannels,
-          Math.abs(playbackStep),
-          effectivePan,
-        );
+        const mixed = this.#mixInputs(channel, numChannels, Math.abs(playbackStep), effectivePan);
         const finalSample = mixed * velocityGain * envelopeGain * masterGain * startGain * stopGain;
 
         // Basic hard limiting
