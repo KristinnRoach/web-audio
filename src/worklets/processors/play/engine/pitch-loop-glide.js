@@ -7,7 +7,7 @@ import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/ds
 const LOG_LENGTH_SNAP_DISTANCE = 1e-4;
 const POSITION_SNAP_DISTANCE = 1e-6;
 
-export class LoopGlide {
+export class PitchLoopGlide {
   #sampleRate;
   #lengthCoefficient;
   #positionCoefficient;

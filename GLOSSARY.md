@@ -28,7 +28,7 @@ Internal to the worklet (`src/worklets/processors/play/`). The public API is `Sa
 
 ## Loops
 
-How `SamplePlayerVoice` turns `loopStart`/`loopEnd` into what it plays (`engine/loop-*.js`, `sample-player-voice.js`).
+How `SamplePlayerVoice` turns `loopStart`/`loopEnd` into what it plays (`engine/loop-*.js`, `engine/pitch-loop-glide.js`, `sample-player-voice.js`).
 
 - **Region** (`PlaybackRegion`): A section of the source described by its start and length in samples, plus loop settings.
   - **Target region** (`#targetRegion`): What the requested loop (`loopStart` and `loopEnd` in seconds) becomes after trim, quantize, glide, keytrack and drift.
@@ -64,7 +64,7 @@ How a voice reads the source (`engine/grain-pool.js`, `engine/playhead.js`).
   - **Period stretch**: The `'period'` mode (`PeriodLockStretcher`): repeats or skips whole pitch periods.
   - _Avoid_: bare "stretcher", and "stretch" for anything that isn't timestretch.
 
-## Smoothing and glide
+## Param value smoothing
 
 - **Smoothing**: Moving a value toward a target over time so changes don't click (`shared/dsp/smoothing.js`). Name helpers by method (`onePoleSmooth`), state by result (`smoothed`).
   - _Avoid_: "interpolation", which means reading between samples or points.

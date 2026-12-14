@@ -25,7 +25,7 @@ import {
   loopDriftSamples,
   quantizeLoopLength,
 } from './loop-length.js';
-import { LoopGlide } from './loop-glide.js';
+import { PitchLoopGlide } from './pitch-loop-glide.js';
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
@@ -143,7 +143,7 @@ export class SamplePlayerVoice {
   #playhead;
   #keytrackLoopAmount;
   #loopKeytrackOptions;
-  #loopGlide;
+  #pitchLoopGlide;
   #positionParams;
   #trimRange;
   #previousRequestedLoop;
@@ -267,7 +267,7 @@ export class SamplePlayerVoice {
 
     // Glide time constants for pitch loops, not arrival times (~95% after 3x).
     // 0 = stepped. Initial values match samplerParams.loopLengthGlide / loopPositionGlide.
-    this.#loopGlide = new LoopGlide(sampleRate, 0.125, 0);
+    this.#pitchLoopGlide = new PitchLoopGlide(sampleRate, 0.125, 0);
 
     // Reused per block and per sample, so rendering doesn't allocate.
     this.#positionParams = {
@@ -428,11 +428,11 @@ export class SamplePlayerVoice {
   }
 
   setLoopLengthGlide(seconds) {
-    this.#loopGlide.setLengthGlide(seconds);
+    this.#pitchLoopGlide.setLengthGlide(seconds);
   }
 
   setLoopPositionGlide(seconds) {
-    this.#loopGlide.setPositionGlide(seconds);
+    this.#pitchLoopGlide.setPositionGlide(seconds);
   }
 
   setKeytrackLoopAmount(amount) {
@@ -560,7 +560,7 @@ export class SamplePlayerVoice {
     // Each note starts at its mix; mid-note changes are smoothed.
     this.#mainGrainMixGain = this.#mainGrainMixTarget();
     this.#grainMixGain = this.#grainMixTarget();
-    this.#loopGlide.reset(); // new notes start on the target range
+    this.#pitchLoopGlide.reset(); // new notes start on the target range
     this.#previousRequestedLoop.start = null;
     this.#previousRequestedLoop.end = null;
     this.#previousRequestedLoop.endOffset = 0;
@@ -889,7 +889,7 @@ export class SamplePlayerVoice {
         this.#loopQuantizePeriods,
       );
       const glidedBase = applyGlide
-        ? this.#loopGlide.glideLength(baseTarget, trimLength, this.loopEnabled)
+        ? this.#pitchLoopGlide.glideLength(baseTarget, trimLength, this.loopEnabled)
         : Math.min(baseTarget, trimLength);
       const modDelta = calcLoopEnd - calcLoopStart - baseLength;
       const fittedLength = Math.min(
@@ -898,7 +898,11 @@ export class SamplePlayerVoice {
       );
       pitchBaseLength = glidedBase;
       const initialRegion = this.#playhead.initialRegion;
-      if (applyGlide && this.#loopGlide.glidesLength && initialRegion.baseLength > glidedBase) {
+      if (
+        applyGlide &&
+        this.#pitchLoopGlide.glidesLength &&
+        initialRegion.baseLength > glidedBase
+      ) {
         shrinkExtra =
           Math.min(
             Math.max(this.minRangeSamples, initialRegion.baseLength + modDelta),
@@ -914,14 +918,14 @@ export class SamplePlayerVoice {
         const tolerance =
           Math.max(
             Math.abs(clampedStart),
-            Math.abs(this.#loopGlide.start ?? 0),
+            Math.abs(this.#pitchLoopGlide.start ?? 0),
             Math.abs(requestedSpan),
             1,
           ) *
           2 ** -22;
         const lengthUnchanged =
           Math.abs(requestedSpan - (previous.end - previous.start)) <= tolerance;
-        calcLoopStart = this.#loopGlide.glidePosition(
+        calcLoopStart = this.#pitchLoopGlide.glidePosition(
           clampedStart,
           trimStart,
           maxStart,
@@ -1014,7 +1018,7 @@ export class SamplePlayerVoice {
     // Seed glide state from the resolved time loop (or base length when modulation
     // temporarily pushed a pitch loop above pitchCutoff) so crossing into pitch range glides smoothly.
     if (applyGlide && !isPitchLoop)
-      this.#loopGlide.seedTimeLoop(targetRegion.start, targetRegion.baseLength);
+      this.#pitchLoopGlide.seedTimeLoop(targetRegion.start, targetRegion.baseLength);
     return targetRegion;
   }
 
@@ -1268,7 +1272,7 @@ export class SamplePlayerVoice {
       if (
         !targetRegion ||
         (rangeInputsChanged && followsPointsPerSample) ||
-        this.#loopGlide.isGliding ||
+        this.#pitchLoopGlide.isGliding ||
         driftPending
       ) {
         targetRegion = this.#calculateTargetRegion(

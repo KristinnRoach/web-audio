@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { LoopGlide } from '../engine/loop-glide.js';
+import { PitchLoopGlide } from '../engine/pitch-loop-glide.js';
 import {
   makeParameters,
   setupProcessorGlobals,
@@ -9,9 +9,9 @@ import {
 
 setupProcessorGlobals();
 
-describe('LoopGlide', () => {
+describe('PitchLoopGlide', () => {
   it('glides pitch loop length in log space and settles within 1.5 s at default 0.125 s', () => {
-    const glide = new LoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
     expect(glide.glideLength(200, 48000, true)).toBe(200);
     expect(glide.lengthGliding).toBe(false);
 
@@ -30,7 +30,7 @@ describe('LoopGlide', () => {
   });
 
   it('clamps glide state to trimLength so narrow trim cannot hide an imaginary glide', () => {
-    const glide = new LoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
     glide.glideLength(800, 48000, true);
     // Trim shrinks to 200 samples while target is 400: clamped immediately to 200.
     expect(glide.glideLength(400, 200, true)).toBe(200);
@@ -43,7 +43,7 @@ describe('LoopGlide', () => {
   });
 
   it('skips gliding when looping is off', () => {
-    const glide = new LoopGlide(TEST_SAMPLE_RATE, 0.125, 0.05);
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0.05);
     glide.glideLength(200, 48000, false);
     expect(glide.glideLength(400, 48000, false)).toBe(400);
     expect(glide.lengthGliding).toBe(false);
