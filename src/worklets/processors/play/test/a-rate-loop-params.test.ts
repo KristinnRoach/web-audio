@@ -142,9 +142,9 @@ describe('a-rate loop points and duration glide', () => {
       moving.process([], [[new Float32Array(1)]], movingParams);
       const actualStart = (
         moving.voice as typeof moving.voice & {
-          loopWindow: { start: number };
+          loopRegion: { start: number };
         }
-      ).loopWindow.start;
+      ).loopRegion.start;
       expect(moving.voice.playheadPosition - actualStart).toBeCloseTo(
         fixed.voice.playheadPosition,
         5,
@@ -208,8 +208,8 @@ describe('a-rate loop points and duration glide', () => {
       // Past the 0.002 s loop's edge, so the pass after it is latched
       processor.process([], [[new Float32Array(100)]], makeParameters({ loopEnd: 0.0075 }));
       const { length } = (
-        processor.voice as typeof processor.voice & { loopWindow: { length: number } }
-      ).loopWindow;
+        processor.voice as typeof processor.voice & { loopRegion: { length: number } }
+      ).loopRegion;
       const seconds = length / TEST_SAMPLE_RATE;
       if (lengthGlideSeconds === 0) {
         expect(seconds).toBeCloseTo(0.008, 10);

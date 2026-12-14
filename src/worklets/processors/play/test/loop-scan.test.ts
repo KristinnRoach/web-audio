@@ -21,9 +21,9 @@ describe('loop position glide timing', () => {
       processor.process([], [[new Float32Array(frames)]], params);
       return (
         processor.voice as typeof processor.voice & {
-          loopWindow: { start: number; length: number };
+          loopRegion: { start: number; length: number };
         }
-      ).loopWindow;
+      ).loopRegion;
     };
     process(0, 0.004);
     return { process };

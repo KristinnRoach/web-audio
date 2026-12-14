@@ -26,7 +26,7 @@ export type TestProcessor = {
       readonly size: number;
       grain(i: number): { kind: number; position: number; pan: number; rateRatio: number };
     };
-    readonly loopWindow: { start: number };
+    readonly loopRegion: { start: number };
   };
   port: WorkletPort;
   process(inputs: Float32Array[][], outputs: Float32Array[][], parameters: Parameters): boolean;

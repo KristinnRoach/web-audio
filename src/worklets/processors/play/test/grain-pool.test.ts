@@ -97,7 +97,7 @@ describe('looping spawned grains', () => {
     ...overrides,
   });
 
-  it('wraps inside its loop window and fades a tail read on past the edge', () => {
+  it('wraps inside its loop region and fades a tail read on past the edge', () => {
     const pool = new GrainPool();
     pool.spawn(110, 1, 1, 0, 100, 0, -Infinity, Infinity, loop());
     for (let i = 0; i < 6; i++) pool.advance(1);
@@ -197,7 +197,7 @@ describe('spawned grains (grainMix)', () => {
     return grains;
   }
 
-  it('keeps spawned grains inside the loop window with grain loop on', async () => {
+  it('keeps spawned grains inside the loop region with grain loop on', async () => {
     const LOOP_END = 0.004 * 48_000;
     const looping = await pitchLoopGrains([{ type: 'voice:setGrainLoop', value: true }]);
     for (const { position } of looping) {
@@ -489,7 +489,7 @@ describe('spawned grains (grainMix)', () => {
     expect(Math.abs(dB)).toBeLessThan(1.5);
   });
 
-  it('wraps grainStartRandom starts inside the active loop window or trim range', async () => {
+  it('wraps grainStartRandom starts inside the active loop region or trim range', async () => {
     const source = new Float32Array(48_000).fill(0.5);
     const spawnStart = async (loopEnabled: boolean) => {
       // 0 rolls the most negative offset (-half region), pushing the start before regionStart.

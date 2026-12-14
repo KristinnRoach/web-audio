@@ -10,7 +10,7 @@
 // - A spawned grain is a finite windowed read (Hann fade-in, sustain, Hann fade-out) with
 //   its own rate ratio and stereo pan, summed on top of the playhead. Its window runs in
 //   output frames. A looping spawned grain (grain loop on) reads as a phase in its own
-//   copy of the loop window latched when it spawned, and wraps or turns inside it per
+//   copy of the loop region latched when it spawned, and wraps or turns inside it per
 //   the loop mode, with a short fade at each edge through its own tail read.
 
 export const MAX_OUTGOING_GRAINS = 4; // reasonable: 2-16
@@ -57,7 +57,7 @@ export class GrainPool {
     mix: 0,
     /** Spawned grains: the window gain. */
     gain: 0,
-    /** Looping spawned grains: reads as `loopStart + phase` inside its loop window. */
+    /** Looping spawned grains: reads as `loopStart + phase` inside its loop region. */
     loops: false,
     loopStart: 0,
     loopLength: 0,
@@ -133,7 +133,7 @@ export class GrainPool {
    * @param {number} [audibleStart=-Infinity] Below this the grain is silent.
    * @param {number} [audibleEnd=Infinity] From this on the grain is silent.
    * @param {{ start: number, length: number, direction: 1 | -1, pingPong: boolean,
-   *   edgeFadeLength: number } | null} [loop=null] The loop window to wrap or turn in, read
+   *   edgeFadeLength: number } | null} [loop=null] The loop region to wrap or turn in, read
    *   once: `direction` is the one it wraps in, `edgeFadeLength` in source samples.
    */
   spawn(

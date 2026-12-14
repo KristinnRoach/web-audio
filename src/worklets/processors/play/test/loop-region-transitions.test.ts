@@ -30,11 +30,11 @@ async function setup() {
     return output[0];
   };
   render(0.125, 0.004, 32);
-  render(0.25); // a move mid-pass: the playhead stays in the latched window
+  render(0.25); // a move mid-pass: the playhead stays in the initial region
   return { render, send };
 }
 
-describe('loop window coordinate transitions', () => {
+describe('loop region coordinate transitions', () => {
   it('continues from the audible source position when looping is disabled', async () => {
     const { render, send } = await setup();
     send({ type: 'voice:setLoopEnabled', value: false });

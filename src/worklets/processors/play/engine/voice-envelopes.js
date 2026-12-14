@@ -80,13 +80,13 @@ export class VoiceEnvelopes {
   }
 
   /**
-   * Steps every active envelope one sample. `loopWindow` is the last loop window
+   * Steps every active envelope one sample. `loopRegion` is the last loop region
    * (null before the note's first), `loopWrapped` true on the sample after a wrap.
    * `loopRate` is the transport's source samples per output sample (1 under period stretch).
    * `inLoop` is the voice's previous-sample state: loop on and the playhead in or past the
    * loop. Only the loopEnd envelope waits for it.
    */
-  advance(frame, loopRate, loopEnabled, loopWrapped, loopWindow, bufferLength, inLoop) {
+  advance(frame, loopRate, loopEnabled, loopWrapped, loopRegion, bufferLength, inLoop) {
     const released = this.pendingReleaseFrame !== null && frame >= this.pendingReleaseFrame;
     if (released) this.pendingReleaseFrame = null;
 
@@ -106,8 +106,8 @@ export class VoiceEnvelopes {
       // `inLoop` is from the previous sample, so a loop turned off since then still waits.
       const awaitingLoopEntry =
         slot === this.loopEnd && slot.triggerPending && (!loopEnabled || !inLoop) && !released;
-      // Loop sync needs the loop window's length, known one sample after the note starts.
-      const awaitingLoopLength = restart && loopSync && !loopWindow;
+      // Loop sync needs the loop region's length, known one sample after the note starts.
+      const awaitingLoopLength = restart && loopSync && !loopRegion;
 
       if (awaitingLoopEntry || awaitingLoopLength) {
         // Hold the opening value meanwhile.
@@ -119,8 +119,8 @@ export class VoiceEnvelopes {
         // fractional envelope progress would be needed for continuous tracking.
         envelope.timeScale =
           (config.timeScale ?? 1) *
-          (loopSync && loopWindow.length > 0
-            ? (bufferLength * Math.abs(loopRate)) / loopWindow.length
+          (loopSync && loopRegion.length > 0
+            ? (bufferLength * Math.abs(loopRate)) / loopRegion.length
             : config.playbackRateSync
               ? Math.abs(this.noteRate)
               : 1);

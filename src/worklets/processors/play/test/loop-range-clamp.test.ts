@@ -219,9 +219,9 @@ describe('loop range clamping', () => {
         const parameters = at(Math.max(0, k - 300) * perBlock);
         for (let i = 0; i < block; i++) {
           processor.process([], [output], parameters);
-          const { playheadPosition, loopWindow } = processor.voice;
+          const { playheadPosition, loopRegion } = processor.voice;
           // Measure wraps relative to the moving loop start.
-          phases.push(playheadPosition - loopWindow.start);
+          phases.push(playheadPosition - loopRegion.start);
         }
       }
 

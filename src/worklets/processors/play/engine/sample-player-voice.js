@@ -13,7 +13,7 @@ import {
   windowGain,
 } from './grain-pool.js';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
-import { LoopWindow } from './loop-window.js';
+import { PlaybackRegion } from './playback-region.js';
 import { getKeytrackedValue } from './keytrack.js';
 import { ClampedSourceReader } from './source-reader.js';
 import { VoiceEnvelopes } from './voice-envelopes.js';
@@ -53,7 +53,7 @@ const START_FADE_FRAMES = 16;
 // Pan drift glide, so a new roll doesn't step the channel gains and click. Tune by ear.
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Finite spawned grains (grainMix > 0): defaults for size, start random, density and shape.
-// Start random 1 shifts a grain's start up to ± half the region (loop window or trim range).
+// Start random 1 shifts a grain's start up to ± half the region (loop region or trim range).
 // Shape 0 is a box, 1 a full Hann window; each fade lasts shape / 2.
 const SPAWNED_GRAIN_SECONDS = 0.1;
 const SPAWNED_GRAIN_START_RANDOM = 0.1; // ±5% of the region
@@ -139,7 +139,7 @@ export class SamplePlayerVoice {
   #noteRateCoefficient;
   #velocityGain;
   #pendingRates;
-  #resolvedLoopWindow;
+  #targetRegion;
   #passes;
   #keytrackLoopAmount;
   #loopKeytrackOptions;
@@ -178,7 +178,7 @@ export class SamplePlayerVoice {
   #grainDetuneCents;
   #grainSpread;
   #spawnedGrainPower;
-  #grainLoopWindow;
+  #grainLoopRegion;
   #playheadMixGain;
   #grainMixGain;
   #grainMixCoefficient;
@@ -235,17 +235,17 @@ export class SamplePlayerVoice {
     this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
     this.#grainMixCoefficient = glideCoefficient(SPAWNED_GRAIN_MIX_GLIDE_SECONDS, sampleRate);
-    // Reused per spawn: the loop window a looping spawned grain copies.
-    this.#grainLoopWindow = {
+    // Reused per spawn: the loop region a looping spawned grain copies.
+    this.#grainLoopRegion = {
       start: 0,
       length: 0,
       direction: 1,
       pingPong: false,
       edgeFadeLength: 0,
     };
-    // The loop window as the params ask for it now, reused per resolve.
-    this.#resolvedLoopWindow = new LoopWindow();
-    // The note's passes. A loop pass plays the latched loop window: loop changes are
+    // Recompute the target region in place as the controls change.
+    this.#targetRegion = new PlaybackRegion();
+    // The scheduler copies the target region at loop entry. Later changes are
     // heard at the next wrap or turn, or sooner when they pull its end in.
     this.#passes = new PassScheduler();
     // Ping-pong turns around at both loop edges and overrides loop edge order.
@@ -298,7 +298,7 @@ export class SamplePlayerVoice {
 
   /**
    * The playhead's read position in source samples, for display and tests. Derived each
-   * sample from the transport (the pass scheduler's phase in the latched window), or from
+   * sample from the transport (the pass scheduler's phase in the initial region), or from
    * timestretch while it is stretching.
    */
   get playheadPosition() {
@@ -492,7 +492,7 @@ export class SamplePlayerVoice {
 
   /**
    * Grain loop: a spawned grain that starts during a loop pass wraps or turns inside
-   * the loop window latched when it spawned. Off: it reads straight through.
+   * the initial region copied when it spawned. Off: it reads straight through.
    */
   setGrainLoop(enabled) {
     this.#grainLoop = Boolean(enabled);
@@ -546,7 +546,7 @@ export class SamplePlayerVoice {
     this.loopWrapped = false;
     this.#inLoop = false; // as of the previous sample
     this.isInPitchLoop = false;
-    this.loopWindow = null;
+    this.loopRegion = null;
     this.#loopRate = 1;
     this.#loopShrinkLength = Infinity;
     this.#stretching = false;
@@ -614,16 +614,16 @@ export class SamplePlayerVoice {
    * where it was: a wrap, a turn, or the note's last edge. `speed` moves the
    * transport; `rate` moves the reads, so it sets fade lengths.
    */
-  #passEdge(approachDirection, resolved, trimRange, timestretchActive, speed, rate) {
+  #passEdge(approachDirection, targetRegion, trimRange, timestretchActive, speed, rate) {
     const passes = this.#passes;
     const direction = passes.direction(approachDirection);
-    const tailEnd = passes.pass.tailEnd;
+    const tailEnd = passes.activeRegion.tailEnd;
     const edge = passes.passEdge(
       approachDirection,
       speed,
       this.loopEnabled,
       this.loopPingPong,
-      resolved,
+      targetRegion,
       trimRange,
     );
     if (edge === EDGE_NONE) return;
@@ -846,10 +846,10 @@ export class SamplePlayerVoice {
    * @param {number} playbackRate - Sounding playback rate, pitch modulation included
    * @param {boolean} applyGlide - Whether to advance/seed loop glide state
    * @param {number} loopEndOffsetSamples - Modulation offset on loopEnd in samples
-   * @returns {LoopWindow} - Resolved source window with drift applied.
+   * @returns {PlaybackRegion} - Target region in source samples with drift applied.
    *   A reused object, valid until the call after next; copy it to keep it longer.
    */
-  #calculateLoopWindow(
+  #calculateTargetRegion(
     params,
     trimRange,
     driftAmount = 0,
@@ -873,7 +873,7 @@ export class SamplePlayerVoice {
     const isPitchLoop = calcLoopEnd - calcLoopStart <= this.pitchCutoff;
     let pitchBaseLength = 0;
     // How much longer than the resolved length a loop pass may stay: glide progress is
-    // heard from the next pass, so the shrink bound keeps the latched base length.
+    // heard from the next pass, so the shrink bound keeps the initial base length.
     let shrinkExtra = 0;
 
     if (isPitchLoop) {
@@ -893,11 +893,13 @@ export class SamplePlayerVoice {
         trimLength,
       );
       pitchBaseLength = glidedBase;
-      const latched = this.#passes.latched;
-      if (applyGlide && this.#loopGlide.glidesLength && latched.baseLength > glidedBase) {
+      const initialRegion = this.#passes.initialRegion;
+      if (applyGlide && this.#loopGlide.glidesLength && initialRegion.baseLength > glidedBase) {
         shrinkExtra =
-          Math.min(Math.max(this.minRangeSamples, latched.baseLength + modDelta), trimLength) -
-          fittedLength;
+          Math.min(
+            Math.max(this.minRangeSamples, initialRegion.baseLength + modDelta),
+            trimLength,
+          ) - fittedLength;
       }
       const maxStart = trimEnd - fittedLength;
       const clampedStart = Math.min(Math.max(calcLoopStart, trimStart), maxStart);
@@ -987,27 +989,29 @@ export class SamplePlayerVoice {
       calcLoopEnd = this.#snapEnd(calcLoopStart, calcLoopEnd);
     }
 
-    // Reused instead of a new object per sample; the latched window is a copy.
-    const window = this.#resolvedLoopWindow;
-    window.start = calcLoopStart;
-    window.length = calcLoopEnd - calcLoopStart;
-    window.isPitchLoop = isPitchLoop;
+    // Reused instead of a new object per sample; the scheduler keeps its own copies.
+    const targetRegion = this.#targetRegion;
+    targetRegion.start = calcLoopStart;
+    targetRegion.length = calcLoopEnd - calcLoopStart;
+    targetRegion.isPitchLoop = isPitchLoop;
     // The base length a pass latches: a pitch loop's glided length before loopEnd
     // modulation; for a time loop, the length a pitch loop glide would start from.
-    window.baseLength = isPitchLoop
+    targetRegion.baseLength = isPitchLoop
       ? pitchBaseLength
       : loopEndOffsetSamples === 0
-        ? window.length
+        ? targetRegion.length
         : baseLength;
     if (applyGlide) {
-      this.#loopShrinkLength = shrinkExtra > 0 ? window.length + shrinkExtra : window.length;
+      this.#loopShrinkLength =
+        shrinkExtra > 0 ? targetRegion.length + shrinkExtra : targetRegion.length;
     }
-    // A window resolved past trimEnd plays silence past it.
-    window.tailEnd = calcLoopEnd > trimEnd ? trimEnd : Infinity;
+    // A target region extending past trimEnd plays silence past it.
+    targetRegion.tailEnd = calcLoopEnd > trimEnd ? trimEnd : Infinity;
     // Seed glide state from the resolved time loop (or base length when modulation
     // temporarily pushed a pitch loop above pitchCutoff) so crossing into pitch range glides smoothly.
-    if (applyGlide && !isPitchLoop) this.#loopGlide.seedTimeLoop(window.start, window.baseLength);
-    return window;
+    if (applyGlide && !isPitchLoop)
+      this.#loopGlide.seedTimeLoop(targetRegion.start, targetRegion.baseLength);
+    return targetRegion;
   }
 
   #getSafeParam(paramArray, index, isConstant = paramArray.length === 1) {
@@ -1107,7 +1111,7 @@ export class SamplePlayerVoice {
     this.#idleLoopPostTime = blockTime;
 
     const positionParams = this.#extractPositionParams(parameters);
-    const loopWindow = this.#calculateLoopWindow(
+    const targetRegion = this.#calculateTargetRegion(
       positionParams,
       this.#calculateTrimRange(positionParams),
       0,
@@ -1119,10 +1123,10 @@ export class SamplePlayerVoice {
     // check already limits this to real changes.
     this.#postMessage({
       type: 'loop:range',
-      loopStart: loopWindow.start / this.sampleRate,
-      loopEnd: loopWindow.end / this.sampleRate,
+      loopStart: targetRegion.start / this.sampleRate,
+      loopEnd: targetRegion.end / this.sampleRate,
       // Resolved at playback rate 1: the voice rescales the length by the note's playback rate.
-      keytrackAmount: loopWindow.isPitchLoop ? 0 : this.#keytrackLoopAmount,
+      keytrackAmount: targetRegion.isPitchLoop ? 0 : this.#keytrackLoopAmount,
       idle: true,
       triggerId: this.triggerId,
     });
@@ -1165,7 +1169,7 @@ export class SamplePlayerVoice {
     const approachDirection =
       (this.playbackDirection === 'reverse') !== trimRange.inverted ? -1 : 1;
     const driftAmount = parameters.loopDurationDriftAmount[0];
-    let loopWindow;
+    let targetRegion;
     let previousPlaybackRate;
 
     const velocityGain = this.#velocityGain;
@@ -1219,7 +1223,7 @@ export class SamplePlayerVoice {
         this.#loopRate,
         this.loopEnabled,
         this.loopWrapped,
-        this.loopWindow,
+        this.loopRegion,
         this.buffer[0].length,
         this.#inLoop,
       );
@@ -1254,16 +1258,16 @@ export class SamplePlayerVoice {
         loopEndOffsetSamples !== this.#previousRequestedLoop.endOffset ||
         playbackRate !== previousPlaybackRate;
       const followsPointsPerSample =
-        loopWindow?.length < 2 * this.pitchCutoff ||
+        targetRegion?.length < 2 * this.pitchCutoff ||
         Math.abs(effectiveLoopEndSamples - positionParams.loopStartSamples) < 2 * this.pitchCutoff;
       const driftPending = driftAmount > 0 && this.loopEnabled && this.#driftPending;
       if (
-        !loopWindow ||
+        !targetRegion ||
         (rangeInputsChanged && followsPointsPerSample) ||
         this.#loopGlide.isGliding ||
         driftPending
       ) {
-        loopWindow = this.#calculateLoopWindow(
+        targetRegion = this.#calculateTargetRegion(
           positionParams,
           trimRange,
           driftAmount,
@@ -1278,8 +1282,8 @@ export class SamplePlayerVoice {
       if (this.#needsStartPosition) {
         this.#needsStartPosition = false;
         const fromLoop = this.startFromLoop && this.loopEnabled;
-        const first = fromLoop ? loopWindow.start : trimRange.startSamples;
-        const last = fromLoop ? Math.min(loopWindow.end - 1, lastPosition) : lastPosition;
+        const first = fromLoop ? targetRegion.start : trimRange.startSamples;
+        const last = fromLoop ? Math.min(targetRegion.end - 1, lastPosition) : lastPosition;
         current.position = approachDirection < 0 ? last : first;
         this.timestretch.reset();
         passes.startNote(trimRange.startSamples, trimRange.endSamples, current.position);
@@ -1289,27 +1293,26 @@ export class SamplePlayerVoice {
 
       const envelopeGain = envelopes.gain.active ? envelopes.gain.value : 1;
 
-      // Set per sample, not in #calculateLoopWindow: direction follows a-rate points
-      // even when a time window's bounds resolve once per block. Turns wait for an edge.
-      loopWindow.direction = positionParams.loopStartSamples > effectiveLoopEndSamples ? -1 : 1;
+      // Set per sample, not in #calculateTargetRegion: direction follows a-rate points
+      // even when a time loop's bounds resolve once per block. Turns wait for an edge.
+      targetRegion.direction = positionParams.loopStartSamples > effectiveLoopEndSamples ? -1 : 1;
 
       const canStretch = this.timestretch.canStretch;
       const playing = current.active;
       // The loop starts once the playhead, and the original-speed position if stretch
-      // is available, have reached the resolved window. From then on each pass plays
-      // the latched window.
+      // is available, have reached the target region.
       if (
         playing &&
         this.loopEnabled &&
-        !(canStretch && isApproaching(passes.position, approachDirection, loopWindow))
+        !(canStretch && isApproaching(passes.position, approachDirection, targetRegion))
       ) {
-        passes.enterLoop(current.position, approachDirection, loopWindow);
+        passes.enterLoop(current.position, approachDirection, targetRegion);
       }
       const inLoop = this.loopEnabled && passes.isLoopPass;
       this.#inLoop = inLoop;
-      // The rest of this sample plays the latched window, or the resolved one on the way in.
-      const playWindow = inLoop ? passes.pass : loopWindow;
-      this.loopWindow = playWindow;
+      // Use the target region until loop entry, then follow the active region.
+      const loopRegion = inLoop ? passes.activeRegion : targetRegion;
+      this.loopRegion = loopRegion;
 
       this.#smoothedPanDrift +=
         (this.#currentPanDrift - this.#smoothedPanDrift) * this.#panDriftCoefficient;
@@ -1319,7 +1322,7 @@ export class SamplePlayerVoice {
         Math.min(1, basePan + this.#smoothedPanDrift + envelopePan),
       );
 
-      const timestretchActive = !(inLoop && playWindow.isPitchLoop) && canStretch;
+      const timestretchActive = !(inLoop && loopRegion.isPitchLoop) && canStretch;
       // The transport's speed in source samples per output sample. Reads move at the
       // playback rate; stretch keeps the transport at the original speed.
       const speed = timestretchActive ? 1 : Math.abs(playbackRate);
@@ -1333,7 +1336,7 @@ export class SamplePlayerVoice {
         );
         this.#passEdge(
           approachDirection,
-          loopWindow,
+          targetRegion,
           trimRange,
           timestretchActive,
           speed,
@@ -1343,8 +1346,8 @@ export class SamplePlayerVoice {
       } else if (this.grains.isSilent) {
         return this.#halt();
       }
-      // After #passEdge so voice/range reports match a window latched at this edge.
-      this.isInPitchLoop = inLoop && playWindow.isPitchLoop;
+      // After #passEdge so voice/range reports match the region selected at this edge.
+      this.isInPitchLoop = inLoop && loopRegion.isPitchLoop;
       const direction = passes.direction(approachDirection);
       const playbackStep = direction * Math.abs(playbackRate);
       // Next sample's envelope timing uses the transport rate that produced its loop state.
@@ -1355,23 +1358,23 @@ export class SamplePlayerVoice {
         current.position,
         passes.position,
         playbackStep,
-        inLoop ? playWindow.start : trimRange.startSamples,
-        inLoop ? Math.min(trimRange.endSamples, playWindow.end) : trimRange.endSamples,
+        inLoop ? loopRegion.start : trimRange.startSamples,
+        inLoop ? Math.min(trimRange.endSamples, loopRegion.end) : trimRange.endSamples,
       );
 
       if (current.active && this.#grainMix > 0) {
-        const regionStart = inLoop ? playWindow.start : trimRange.startSamples;
+        const regionStart = inLoop ? loopRegion.start : trimRange.startSamples;
         const regionEnd = inLoop
-          ? Math.min(trimRange.endSamples, playWindow.end)
+          ? Math.min(trimRange.endSamples, loopRegion.end)
           : trimRange.endSamples;
         let loop = null;
         if (inLoop && this.#grainLoop) {
-          // A copy of the latched loop window, wrapping the way the playhead settles into.
-          const latched = passes.latched;
-          loop = this.#grainLoopWindow;
-          loop.start = latched.start;
-          loop.length = latched.length;
-          loop.direction = latched.direction < 0 ? -approachDirection : approachDirection;
+          // A copy of the initial region, wrapping the way the playhead settles into.
+          const initialRegion = passes.initialRegion;
+          loop = this.#grainLoopRegion;
+          loop.start = initialRegion.start;
+          loop.length = initialRegion.length;
+          loop.direction = initialRegion.direction < 0 ? -approachDirection : approachDirection;
           loop.pingPong = this.loopPingPong;
         }
         // Silent past the trim edge it travels toward. A looping grain can turn, so it
@@ -1383,7 +1386,7 @@ export class SamplePlayerVoice {
           regionStart,
           regionEnd,
           loop || direction > 0 ? -Infinity : trimRange.startSamples,
-          loop ? passes.pass.tailEnd : direction < 0 ? Infinity : trimRange.endSamples,
+          loop ? passes.activeRegion.tailEnd : direction < 0 ? Infinity : trimRange.endSamples,
           loop,
         );
       }
@@ -1396,7 +1399,7 @@ export class SamplePlayerVoice {
       this.#grainMixGain = glideTo(this.#grainMixGain, grainMixTarget, this.#grainMixCoefficient);
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
       this.#collectReadHeads(
-        audibleGain(current.position, -Infinity, passes.pass.tailEnd),
+        audibleGain(current.position, -Infinity, passes.activeRegion.tailEnd),
         this.#playheadMixGain,
         this.#grainMixGain,
       );
@@ -1436,15 +1439,15 @@ export class SamplePlayerVoice {
       this.#stretching = timestretchActive;
     }
 
-    // The window playing at the last audible sample (latched once in the loop), still
+    // Report the loop region at the last audible sample, still
     // throttled per voice. Loop mode is reported as requested.
-    const playedWindow = this.loopWindow;
-    this.#loopMessage.loopStart = playedWindow.start / sampleRate;
-    this.#loopMessage.loopEnd = playedWindow.end / sampleRate;
+    const playedRegion = this.loopRegion;
+    this.#loopMessage.loopStart = playedRegion.start / sampleRate;
+    this.#loopMessage.loopEnd = playedRegion.end / sampleRate;
     this.#loopMessage.isInPitchLoop = this.isInPitchLoop;
     this.#loopMessage.loopMode = this.loopPingPong
       ? 'pingPong'
-      : loopWindow.direction < 0
+      : targetRegion.direction < 0
         ? 'reverse'
         : 'forward';
     this.#postRange(this.#loopMessage, blockTime);

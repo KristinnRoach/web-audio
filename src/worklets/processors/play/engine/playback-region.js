@@ -1,8 +1,7 @@
-// One resolved window in source samples. Direction is the requested loop order;
-// the voice keeps its current travel direction until the next loop edge.
-// Instances per voice: the window the params resolve to now, the latched window the
-// current pass started from, and the part of it the pass still plays.
-export class LoopWindow {
+// Playback bounds in source samples. Direction records the requested loop order.
+// The voice computes the target region. The scheduler keeps two copies per pass:
+// the initial region stays fixed and the active region can shrink.
+export class PlaybackRegion {
   start = 0;
   length = 0;
   direction = 1;

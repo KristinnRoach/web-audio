@@ -58,8 +58,8 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
     processor.port.onmessage?.({ data } as MessageEvent);
 
   const windowOf = (processor: Awaited<ReturnType<typeof startProcessor>>) =>
-    (processor.voice as typeof processor.voice & { loopWindow: { start: number; length: number } })
-      .loopWindow;
+    (processor.voice as typeof processor.voice & { loopRegion: { start: number; length: number } })
+      .loopRegion;
 
   it('glides unquantized pitch loop length changes when loopLengthGlide > 0', async () => {
     const processor = await startProcessor(); // no loopQuantizePeriods
