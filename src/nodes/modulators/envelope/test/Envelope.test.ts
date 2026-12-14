@@ -1032,7 +1032,7 @@ describe('holds read the scheduled timeline', () => {
     expect(pinAt(param, 0.005)).toBeCloseTo(0.01, 6);
   });
 
-  test('a release mid sustain glide pins where the glide has got to', () => {
+  test('a release mid sustain ramp pins where the ramp has got to', () => {
     const param = createFakeParam();
     const clock = { currentTime: 0 };
     const env = new Envelope(clock, param, exponentialAttack);

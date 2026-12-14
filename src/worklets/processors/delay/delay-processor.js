@@ -2,20 +2,13 @@
 
 import { DelayBuffer } from './DelayBuffer';
 import { compressSingleSample } from '../../shared/utils/compress-utils';
+import { onePoleSmooth, onePoleSmoothingCoefficient } from '../../shared/dsp/smoothing.js';
+
+// Delay time smoothing time constant. Long, so delay time changes bend pitch gently.
+const DELAY_TIME_SMOOTHING_SECONDS = 0.2;
 
 const DEFAULT_DELAY_CONFIG = {
   CHARACTER: ['filtered'], // 'clean' | 'bitCrushed' | 'filtered' or combo
-
-  // Smoothing factor for delay time interpolation
-  SMOOTHING_FACTOR: {
-    slowest: 0.0001, // smoothest pitch changes
-    slow: 0.00025,
-    medium: 0.00035,
-    fast: 0.0005,
-    veryFast: 0.001,
-    superFast: 0.1,
-    none: 1.0, // no smoothing
-  },
 };
 
 const DEFAULT_CHARACTER_CONFIG = {
@@ -55,7 +48,10 @@ registerProcessor(
       super();
       this.buffers = [];
       this.smoothedDelaySamples = [];
-      this.smoothingFactor = DEFAULT_DELAY_CONFIG.SMOOTHING_FACTOR.slowest;
+      this.delayTimeSmoothingCoefficient = onePoleSmoothingCoefficient(
+        DELAY_TIME_SMOOTHING_SECONDS,
+        sampleRate,
+      );
 
       this.characterModes = [...DEFAULT_DELAY_CONFIG.CHARACTER];
 
@@ -210,7 +206,7 @@ registerProcessor(
       const channelCount = Math.min(input.length, output.length);
       const frameCount = output[0].length;
 
-      const smoothing = this.smoothingFactor;
+      const smoothing = this.delayTimeSmoothingCoefficient;
 
       for (let i = 0; i < frameCount; ++i) {
         for (let c = 0; c < channelCount; c++) {
@@ -221,9 +217,11 @@ registerProcessor(
             continue;
           }
 
-          // Smoothly interpolate delay samples
-          this.smoothedDelaySamples[c] +=
-            (targetDelaySamples - this.smoothedDelaySamples[c]) * smoothing;
+          this.smoothedDelaySamples[c] = onePoleSmooth(
+            this.smoothedDelaySamples[c],
+            targetDelaySamples,
+            smoothing,
+          );
           const smoothedDelay = this.smoothedDelaySamples[c];
 
           // Fractional delay: linear interpolation between two samples

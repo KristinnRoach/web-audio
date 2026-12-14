@@ -45,15 +45,15 @@ release length) live with that code.
 
 These describe current guarantees or accepted limits, not requests to change sound.
 
-- **Sustain glide.** `Envelope.setSustainValue` only responds after sustain is reached.
+- **Sustain ramp.** `Envelope.setSustainValue` only responds after sustain is reached.
   It changes the run's point immediately. Sustain-index and mid-attack
-  changes remain next-trigger edits. A release or edit during the glide holds the
-  glide's current value. Preserve the trigger snapshot for the release tail.
+  changes remain next-trigger edits. A release or edit during the ramp holds the
+  ramp's current value. Preserve the trigger snapshot for the release tail.
   Rescheduling the rest of the attack from the current position was tried for
   mid-attack edits and still stepped audibly.
 
 - **Validation.** Shape, time scale, base, depth, finite scheduling timestamps, integer loop
-  pickup indices, and sustain values/glides are checked before run mutation. Finite past
+  pickup indices, and sustain values/ramp times are checked before run mutation. Finite past
   times and out-of-range integer pickup indices retain their existing clamping.
 
 - **Accepted rounding guard.** Keep `Math.max(grid, cycleEnd)` in `Envelope.trigger`:

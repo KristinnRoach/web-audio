@@ -134,13 +134,13 @@ Linear ramps in cents are exponential in Hz, so the sweep already sounds even.
 
 - `env.shape = newShape` replaces the stored shape. It applies from the next trigger, and a
   run that is already playing keeps its old shape.
-- `env.setSustainValue(value, time?, glide = 0.02)` moves the sustain level while the note is
+- `env.setSustainValue(value, time?, rampTime = 0.02)` ramps the sustain level while the note is
   held. It only works in `sustain` mode after the sustain point is reached, and otherwise
   does nothing.
 
 The sampler also applies edits to running notes: existing loops retrigger at their next
 boundary, enabling loop on a non-looping run picks up from its last reached point, and
-held sustain levels can glide.
+held sustain levels are smoothed to edited values.
 These live-edit behaviors are retained but provisional; their limitations are tracked
 in [live edits](KNOWN-ISSUES.md#live-edits).
 
