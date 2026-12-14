@@ -74,7 +74,7 @@ test('stop preserves a release ramp until the stop time, then holds its value', 
   }
 });
 
-test('a sustain edit with a past timestamp starts its glide now', async () => {
+test('a sustain edit with a past timestamp starts its ramp now', async () => {
   const ctx = new OfflineAudioContext(1, SAMPLE_RATE * 0.5, SAMPLE_RATE);
   const source = new ConstantSourceNode(ctx, { offset: 0 });
   source.connect(ctx.destination);

@@ -37,10 +37,10 @@ it('a held sustain is smoothed to an edited sustain value', () => {
     ...shape,
     points: shape.points.map((p, i) => (i === 2 ? { ...p, value: 0.8 } : p)),
   };
-  const glide = run(env, 100);
-  expect(glide[1]).toBeGreaterThan(0.5);
-  expect(glide[1]).toBeLessThan(0.6); // no step
-  expect(glide[99]).toBeCloseTo(0.8, 3);
+  const smoothed = run(env, 100);
+  expect(smoothed[1]).toBeGreaterThan(0.5);
+  expect(smoothed[1]).toBeLessThan(0.6); // no step
+  expect(smoothed[99]).toBeCloseTo(0.8, 3);
 });
 
 it('a sustain edit mid-decay re-aims the decay without a step', () => {

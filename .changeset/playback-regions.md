@@ -2,4 +2,6 @@
 '@kidlib/web-audio': patch
 ---
 
-Clarify internal SamplePlayer names for playback regions, the playhead, the main grain and per-frame mix inputs. Move sample reading, interpolation, envelopes, keytracking, period stretch and smoothing into shared worklet DSP modules. Playback behavior and the public API are unchanged.
+Delay time changes now use a 200 ms smoothing time constant at every sample rate. Previously, smoothing took less time at higher sample rates.
+
+The SamplePlayer refactor shares DSP code across worklets and clarifies playback terminology. SamplePlayer playback and its public API are unchanged.

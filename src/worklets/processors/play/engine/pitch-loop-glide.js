@@ -50,8 +50,7 @@ export class PitchLoopGlide {
     this.positionGliding = false;
   }
 
-  // Time loops do not glide, but seed both states so crossing into a pitch loop
-  // glides smoothly from the preceding window instead of snapping.
+  // Start the next pitch loop glide from the time loop's position and length.
   seedTimeLoop(start, length) {
     this.lengthGliding = false;
     this.#logLength = length > 0 ? Math.log(length) : null;

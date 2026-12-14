@@ -1186,8 +1186,8 @@ export class SamplePlayer {
   getKeytrackLoopAmount = () => this.#keytrackLoopAmount;
 
   /**
-   * Playhead / spawned grain balance (0-1), an equal-power crossfade: 0 = playhead only
-   * (no grains spawn), 1 = grains only.
+   * Equal-power crossfade from normal playback (0) to spawned grains alone (1).
+   * At 0, no new grains spawn.
    */
   setGrainMix(mix: number): this {
     const { min, max, defaultValue } = samplerParams.grainMix;
@@ -1211,8 +1211,8 @@ export class SamplePlayer {
   getGrainSize = () => this.#grainSize;
 
   /**
-   * Random shift of each spawned grain's start in [0, 1]: 1 = up to ± half the region from
-   * the playhead (the loop window while looping, otherwise the trim range), wrapping inside it.
+   * Random offset from the playhead. At 0 there is no offset. At 1 the offset
+   * can reach half the loop or trim length in either direction. Starts wrap inside the region.
    */
   setGrainStartRandom(amount: number): this {
     const { defaultValue } = samplerParams.grainStartRandom;
@@ -1248,9 +1248,8 @@ export class SamplePlayer {
   getGrainShape = () => this.#grainShape;
 
   /**
-   * Grain loop: on, a spawned grain that starts while the voice loops wraps or turns
-   * inside that loop window (with a short fade at each edge); off, it reads straight
-   * through the sample.
+   * Let grains spawned during a loop wrap or turn within that region.
+   * When disabled, they read straight through the sample.
    */
   setGrainLoop(enabled: boolean): this {
     this.#grainLoop = Boolean(enabled);

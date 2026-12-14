@@ -49,7 +49,7 @@ describe('loop region coordinate transitions', () => {
     expect(render(0.5)).toBeCloseTo(0.5 / 2, 7);
   });
 
-  it('starts a reused voice at trim rather than the preceding window origin', async () => {
+  it('starts a reused voice at the trim start after a loop move', async () => {
     const { render, send } = await setup();
     send({ type: 'voice:start' });
     expect(render(0.5)).toBe(0); // first frame of the opening ramp

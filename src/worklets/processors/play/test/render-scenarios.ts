@@ -48,7 +48,7 @@ export async function createRenderScenario(scenario: RenderScenario, voice = 0) 
         for (let i = 0; i < QUANTUM; i++) {
           const frame = block * QUANTUM + i;
           parameters.loopStart[i] = (frame * 0.125) / TEST_SAMPLE_RATE;
-          // Cross a quantization boundary while the window keeps moving.
+          // Cross a quantization boundary while the loop keeps moving.
           parameters.loopEnd[i] =
             parameters.loopStart[i] + (block < 24 ? 180 : 110) / TEST_SAMPLE_RATE;
         }

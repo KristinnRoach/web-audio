@@ -194,7 +194,7 @@ describe('pitch loop moves', () => {
     expect(moved[0][1]).toBe(before[0][31]);
     expect(moved[1][1]).toBe(before[1][31]);
 
-    // From the next wrap on, each channel plays the new window
+    // Both channels switch to the new region at the next wrap.
     const settled = render(0.1, 2048);
     expect(settled[0][2047]).toBeCloseTo(-0.4, 4);
     expect(settled[1][2047]).toBeCloseTo(0.3, 4);

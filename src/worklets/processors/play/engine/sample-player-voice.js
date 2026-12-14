@@ -648,9 +648,7 @@ export class SamplePlayerVoice {
     this.#driftPending = true;
   }
 
-  // Grain spawner: starts grainDensity grains per second on average, with a random gap
-  // so they don't pulse in unison, keeping at most MAX_SPAWNED_GRAINS sounding alongside the
-  // playhead. Each grain gets a random start, detune and pan.
+  // Vary the gap between spawns so the grains don't pulse in unison.
   #maybeSpawnGrain(direction, rate, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
     if (this.#spawnCountdown > 0) this.#spawnCountdown--;
     if (this.grains.spawnedCount >= MAX_SPAWNED_GRAINS || this.#spawnCountdown > 0) return;

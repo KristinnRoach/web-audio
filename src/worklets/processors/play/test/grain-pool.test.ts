@@ -259,7 +259,7 @@ describe('spawned grains (grainMix)', () => {
     expect(processor.voice.grains.spawnedCount).toBe(0);
   });
 
-  it('glides back to the main grain alone when grainMix drops to 0', async () => {
+  it('smoothly returns to normal playback when grainMix drops to 0', async () => {
     const source = new Float32Array(48_000).fill(0.6);
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
@@ -276,7 +276,7 @@ describe('spawned grains (grainMix)', () => {
     };
     block(2400); // mid-window: the grain is at full gain
     send({ type: 'voice:setGrainMix', value: 0 });
-    block(9600); // the mix glides back to the main grain alone
+    block(9600);
     const steps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
     expect(Math.max(...steps)).toBeLessThan(0.002);
     expect(output.at(-1)).toBeCloseTo(0.6, 3);

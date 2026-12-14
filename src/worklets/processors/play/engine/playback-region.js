@@ -8,7 +8,7 @@ export class PlaybackRegion {
   isPitchLoop = false;
   // A pitch loop's glided length before loopEnd modulation; a time loop's length.
   baseLength = 0;
-  // Where a window runs into silence past the audio, or Infinity.
+  // Where the region reaches silence past the audio, or Infinity.
   tailEnd = Infinity;
 
   get end() {
