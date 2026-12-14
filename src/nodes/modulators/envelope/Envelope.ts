@@ -396,10 +396,10 @@ export class Envelope {
    * Moves the held sustain level of the live run toward `value`, around `time`.
    *
    * Best-effort and provisional. Only a sustained run that is live is guaranteed to
-   * respond; when the change lands, how it glides and whether an edit before the sustain
+   * respond; when the change lands, how it ramps and whether an edit before the sustain
    * point is honoured may all change. The stored `shape` is never touched.
    */
-  setSustainValue(value: number, time = this.clock.currentTime, glide = 0.02) {
+  setSustainValue(value: number, time = this.clock.currentTime, rampTime = 0.02) {
     // Current behaviour, not contract:
     //
     // The one envelope input that is still editable once the run is on the timeline: a
@@ -419,14 +419,14 @@ export class Envelope {
     //
     // The hold is what makes a fast drag safe: a second ramp ending before the first one
     // would otherwise re-target the old value on the way past. It reads the scheduled
-    // timeline, so an edit or release mid-glide starts from where the glide has got to.
+    // timeline, so an edit or release mid-ramp starts from where the ramp has got to.
     if (!this.#envShape) return;
     const { points, mode, sustainPoint } = this.#envShape;
     if (this.#state !== 'triggered' || mode.type !== 'sustain') return;
     assertFiniteTime(time);
     if (!Number.isFinite(value)) throw new RangeError('Envelope sustain value must be finite');
-    if (!Number.isFinite(glide) || glide < 0) {
-      throw new RangeError('Envelope sustain glide must be finite and nonnegative');
+    if (!Number.isFinite(rampTime) || rampTime < 0) {
+      throw new RangeError('Envelope sustain ramp time must be finite and nonnegative');
     }
     time = Math.max(this.clock.currentTime, time);
     if (points[sustainPoint].value === value) return;
@@ -443,7 +443,7 @@ export class Envelope {
     schedulePoint(
       this.param,
       valueOf(points, sustainPoint, 0, sustainPoint, this.#base, this.#depth),
-      time + glide,
+      time + rampTime,
       'linear',
     );
   }

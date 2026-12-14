@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { LoopGlide } from '../engine/loop-glide.js';
+import { PitchLoopGlide } from '../engine/pitch-loop-glide.js';
 import {
   makeParameters,
   setupProcessorGlobals,
@@ -9,9 +9,9 @@ import {
 
 setupProcessorGlobals();
 
-describe('LoopGlide', () => {
+describe('PitchLoopGlide', () => {
   it('glides pitch loop length in log space and settles within 1.5 s at default 0.125 s', () => {
-    const glide = new LoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
     expect(glide.glideLength(200, 48000, true)).toBe(200);
     expect(glide.lengthGliding).toBe(false);
 
@@ -30,7 +30,7 @@ describe('LoopGlide', () => {
   });
 
   it('clamps glide state to trimLength so narrow trim cannot hide an imaginary glide', () => {
-    const glide = new LoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
     glide.glideLength(800, 48000, true);
     // Trim shrinks to 200 samples while target is 400: clamped immediately to 200.
     expect(glide.glideLength(400, 200, true)).toBe(200);
@@ -43,7 +43,7 @@ describe('LoopGlide', () => {
   });
 
   it('skips gliding when looping is off', () => {
-    const glide = new LoopGlide(TEST_SAMPLE_RATE, 0.125, 0.05);
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0.05);
     glide.glideLength(200, 48000, false);
     expect(glide.glideLength(400, 48000, false)).toBe(400);
     expect(glide.lengthGliding).toBe(false);
@@ -58,8 +58,8 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
     processor.port.onmessage?.({ data } as MessageEvent);
 
   const windowOf = (processor: Awaited<ReturnType<typeof startProcessor>>) =>
-    (processor.voice as typeof processor.voice & { loopWindow: { start: number; length: number } })
-      .loopWindow;
+    (processor.voice as typeof processor.voice & { loopRegion: { start: number; length: number } })
+      .loopRegion;
 
   it('glides unquantized pitch loop length changes when loopLengthGlide > 0', async () => {
     const processor = await startProcessor(); // no loopQuantizePeriods
@@ -69,7 +69,7 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
       [[new Float32Array(1)]],
       makeParameters({ loopStart: 0, loopEnd: 0.004 }),
     );
-    // Past the 0.004 s wrap so the next pass latches mid-glide toward 0.008 s.
+    // Past the 0.004 s wrap so the playhead picks up the glide toward 0.008 s.
     processor.process(
       [],
       [[new Float32Array(256)]],
@@ -111,7 +111,7 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
     expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(0.05, 4);
 
     // Cross into a 10 ms pitch loop: glides down from 50 ms instead of snapping to 10 ms.
-    // The latched 50 ms pass plays out first; the next pass latches mid-glide.
+    // The 50 ms loop finishes first. The wrap picks up the glide in progress.
     processor.process(
       [],
       [[new Float32Array(128)]],
@@ -142,7 +142,7 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
       const processor = await startProcessor();
       send(processor, { type: 'voice:setLoopLengthGlide', value: 0.05 });
       processor.process([], [[new Float32Array(1)]], makeParameters({ loopEnd: LOOP }));
-      // Mid-pass, a shorter loop starts a downward glide.
+      // Before the wrap, a shorter loop starts a downward glide.
       processor.process(
         [],
         [[new Float32Array(400)]],
@@ -151,7 +151,7 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
       return processor;
     }
 
-    it('hears a downward glide from the next pass, not mid-pass', async () => {
+    it('applies a downward glide at the next wrap', async () => {
       const processor = await glidingDown();
       expect(windowOf(processor).length / TEST_SAMPLE_RATE).toBeCloseTo(LOOP, 6);
       processor.process([], [[new Float32Array(600)]], makeParameters({ loopEnd: 0.005 }));
@@ -160,13 +160,13 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
       expect(seconds).toBeLessThan(LOOP);
     });
 
-    it('still pulls a gliding pass in at once when trim narrows', async () => {
+    it('applies a shorter trim immediately during glide', async () => {
       const processor = await glidingDown({ trimEnd: 0.01 });
       const { start, length } = windowOf(processor);
       expect(start + length).toBeLessThanOrEqual(0.01 * TEST_SAMPLE_RATE);
     });
 
-    it('still pulls a gliding pass in at once for a negative loopEnd envelope', async () => {
+    it('applies a negative loopEnd envelope immediately during glide', async () => {
       const processor = await startProcessor();
       send(processor, { type: 'voice:setLoopLengthGlide', value: 0.5 });
       send(processor, {
@@ -230,7 +230,7 @@ describe('continuous pitch-loop glide across quantization and boundary', () => {
       );
       maxOutgoing = Math.max(maxOutgoing, processor.voice.grains.outgoingCount);
     }
-    // A normal wrap fade is <= passLength / 4, so at most 1 outgoing grain is active at once.
+    // A normal wrap fade is <= regionLength / 4, so at most 1 outgoing grain is active at once.
     expect(maxOutgoing).toBeLessThanOrEqual(1);
   });
 

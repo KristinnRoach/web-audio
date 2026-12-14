@@ -26,7 +26,7 @@ describe('buffer reload settings', () => {
       panDriftEnabled: false,
       isPlaying: false,
       playheadPosition: 0,
-      loopWindow: null,
+      loopRegion: null,
     });
 
     // The saved direction also applies to the newly loaded audio.

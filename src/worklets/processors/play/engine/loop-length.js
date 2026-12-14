@@ -1,16 +1,4 @@
-// Pure loop length stages: quantize, glide, keytrack and drift. No state and no
-// allocation; these run per sample. Lengths are in source samples.
-
-// One-pole coefficient per sample; 1 = stepped.
-export function glideCoefficient(seconds, sampleRate) {
-  return seconds > 0 ? -Math.expm1(-1 / sampleRate / seconds) : 1;
-}
-
-// One step toward the target, landing on it once within snapDistance.
-export function glideToward(current, target, coefficient, snapDistance) {
-  const next = current + (target - current) * coefficient;
-  return Math.abs(target - next) > snapDistance ? next : target;
-}
+// Loop length quantization and drift in source samples.
 
 // `periods` is ascending, or undefined when no loop quantize periods are set.
 export function isInQuantizationRange(length, periods) {

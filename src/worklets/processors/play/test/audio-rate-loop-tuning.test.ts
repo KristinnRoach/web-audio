@@ -35,7 +35,7 @@ async function measureLoopPeriod(
     loopDurationDriftAmount: driftAmount,
   });
   const direction = playbackDirection === 'forward' ? 1 : -1;
-  // Allow for the reverse approach through the buffer and drift-expanded passes.
+  // Allow for the reverse approach through the buffer and loops lengthened by drift.
   const maxFrames = Math.ceil(
     (TEST_SAMPLE_RATE + 2 * loopLengthSamples * WRAPS_TO_MEASURE) / playbackRate,
   );

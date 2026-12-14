@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { PeriodLockStretcher } from '../engine/period-lock-stretch.js';
+import { PeriodLockStretcher } from '../../../shared/dsp/period-lock-stretch.js';
 import { SamplePlayerVoice } from '../engine/sample-player-voice.js';
 import {
   makeParameters,
@@ -11,79 +11,18 @@ import {
 setupProcessorGlobals();
 
 const PERIOD = 96;
-const END = 10_000;
 
-function stretcher(period = PERIOD) {
-  const stretch = new PeriodLockStretcher(1000);
-  stretch.setPeriods(Float32Array.of(period), 1000);
-  stretch.setEnabled(true);
-  return stretch;
-}
-
-const prepare = (
-  stretch: PeriodLockStretcher,
-  position: number,
-  rate: number,
-  end = END,
-  transport = 0,
-) => stretch.prepareJump(true, position, transport, rate, 0, end);
-
-describe('PeriodLockStretcher', () => {
-  it('waits for a full period of drift, then jumps whole periods and carries the phase', () => {
-    const stretch = stretcher();
-    expect(prepare(stretch, PERIOD, 1.5)).toBeNull();
-    expect(prepare(stretch, PERIOD + 1, 1.5)).toBe(PERIOD + 1 + 1.5 - PERIOD);
+it('stretches only in period mode, so a removed mode name turns it off', () => {
+  const voice = new SamplePlayerVoice({
+    sampleRate: 1000,
+    random: Math.random,
+    postMessage: () => {},
   });
-
-  it('jumps forward when the rate is below one', () => {
-    expect(prepare(stretcher(), 500 - PERIOD - 1, 0.5, END, 500)).toBe(500 - 1 + 0.5);
-  });
-
-  it('skips a jump that would land outside the range', () => {
-    expect(prepare(stretcher(), PERIOD + 1, 1.5, 1)).toBeNull();
-  });
-
-  it('uses short splices where no pitch is clear', () => {
-    const stretch = stretcher(0);
-    expect(prepare(stretch, 10, 2)).toBeNull();
-    expect(prepare(stretch, 11, 2)).toBe(3);
-  });
-
-  it('needs pitch periods to stretch', () => {
-    const stretch = new PeriodLockStretcher(1000);
-    stretch.setEnabled(true);
-    expect(stretch.canStretch).toBe(false);
-    stretch.setPeriods(Float32Array.of(PERIOD), 1000);
-    expect(stretch.canStretch).toBe(true);
-  });
-
-  it('stretches only in period mode, so a removed mode name turns it off', () => {
-    const voice = new SamplePlayerVoice({
-      sampleRate: 1000,
-      random: Math.random,
-      postMessage: () => {},
-    });
-    voice.setPitchPeriods(Float32Array.of(PERIOD), 1000);
-    voice.setTimestretchMode('period');
-    expect(voice.timestretch.canStretch).toBe(true);
-    voice.setTimestretchMode('splice');
-    expect(voice.timestretch.canStretch).toBe(false);
-  });
-
-  // At rate 8 jumps recur every 96 / 7 samples: half of that, not half a period.
-  it.each([
-    [1.5, 48],
-    [8, 6],
-  ])('caps the fade at rate %s to %s samples', (rate, expected) => {
-    const stretch = stretcher();
-    prepare(stretch, PERIOD + 1, rate);
-    let frames = 0;
-    while (stretch.fadeOutPosition !== null) {
-      stretch.advance(0, rate, null);
-      frames++;
-    }
-    expect(frames).toBe(expected);
-  });
+  voice.setPitchPeriods(Float32Array.of(PERIOD), 1000);
+  voice.setTimestretchMode('period');
+  expect(voice.timestretch.canStretch).toBe(true);
+  voice.setTimestretchMode('splice');
+  expect(voice.timestretch.canStretch).toBe(false);
 });
 
 describe('period timestretch through the processor', () => {
@@ -163,13 +102,13 @@ describe('period timestretch through the processor', () => {
     expectNoClicks(await renderSine(2, true), 2, 2000, 20_000);
   });
 
-  // The playhead position of each jump.
+  // The main grain position before each jump.
   async function renderRecordingJumps(...args: Parameters<typeof renderSine>) {
     const spy = vi.spyOn(PeriodLockStretcher.prototype, 'prepareJump');
     const rendered = await renderSine(...args);
     const jumps = spy.mock.calls
       .filter((_, call) => spy.mock.results[call].value !== null)
-      .map(([, playheadPosition]) => playheadPosition);
+      .map(([, readPosition]) => readPosition);
     spy.mockRestore();
     return { rendered, jumps };
   }

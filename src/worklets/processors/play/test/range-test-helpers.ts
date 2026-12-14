@@ -20,13 +20,13 @@ export type TestProcessor = {
     playheadPosition: number;
     minRangeSamples: number;
     readonly grains: {
-      readonly current: { position: number; active: boolean };
+      readonly mainGrain: { position: number; active: boolean };
       readonly outgoingCount: number;
       readonly spawnedCount: number;
       readonly size: number;
       grain(i: number): { kind: number; position: number; pan: number; rateRatio: number };
     };
-    readonly loopWindow: { start: number };
+    readonly loopRegion: { start: number };
   };
   port: WorkletPort;
   process(inputs: Float32Array[][], outputs: Float32Array[][], parameters: Parameters): boolean;

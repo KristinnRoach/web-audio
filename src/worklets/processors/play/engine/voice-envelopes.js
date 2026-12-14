@@ -4,8 +4,8 @@
 // units: gain, cents for 'detune' and 'filter', -1..1 for 'pan', seconds for 'loopEnd'.
 // A slot without a config is inactive and the voice falls back to the matching AudioParam.
 
-import { BreakpointEnvelope } from './breakpoint-envelope.js';
-import { glideCoefficient } from './loop-length.js';
+import { BreakpointEnvelope } from '@/worklets/shared/dsp/breakpoint-envelope.js';
+import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/dsp/smoothing.js';
 
 export const ENVELOPE_TARGETS = ['gain', 'detune', 'pan', 'filter', 'loopEnd'];
 
@@ -33,7 +33,7 @@ export class VoiceEnvelopes {
   #smoothingCoefficient;
 
   constructor(sampleRate) {
-    this.#smoothingCoefficient = glideCoefficient(SMOOTHING_SECONDS, sampleRate);
+    this.#smoothingCoefficient = onePoleSmoothingCoefficient(SMOOTHING_SECONDS, sampleRate);
     this.gain = new EnvelopeSlot(sampleRate);
     this.detune = new EnvelopeSlot(sampleRate);
     this.pan = new EnvelopeSlot(sampleRate);
@@ -46,8 +46,8 @@ export class VoiceEnvelopes {
   }
 
   /**
-   * A new shape's values apply now: the running segment re-aims and a held sustain
-   * glides. Its times take effect at the next point; a running note keeps its trigger.
+   * A new shape's values apply now: the running segment re-aims and a held sustain is
+   * smoothed to it. Its times take effect at the next point; a running note keeps its trigger.
    */
   set(target, config) {
     if (!ENVELOPE_TARGETS.includes(target))
@@ -80,13 +80,13 @@ export class VoiceEnvelopes {
   }
 
   /**
-   * Steps every active envelope one sample. `loopWindow` is the last loop window
+   * Steps every active envelope one sample. `loopRegion` is the last loop region
    * (null before the note's first), `loopWrapped` true on the sample after a wrap.
-   * `loopRate` is the transport's source samples per output sample (1 under period stretch).
+   * `loopRate` is the playhead's source samples per output sample (1 under period stretch).
    * `inLoop` is the voice's previous-sample state: loop on and the playhead in or past the
    * loop. Only the loopEnd envelope waits for it.
    */
-  advance(frame, loopRate, loopEnabled, loopWrapped, loopWindow, bufferLength, inLoop) {
+  advance(frame, loopRate, loopEnabled, loopWrapped, loopRegion, bufferLength, inLoop) {
     const released = this.pendingReleaseFrame !== null && frame >= this.pendingReleaseFrame;
     if (released) this.pendingReleaseFrame = null;
 
@@ -106,33 +106,33 @@ export class VoiceEnvelopes {
       // `inLoop` is from the previous sample, so a loop turned off since then still waits.
       const awaitingLoopEntry =
         slot === this.loopEnd && slot.triggerPending && (!loopEnabled || !inLoop) && !released;
-      // Loop sync needs the loop window's length, known one sample after the note starts.
-      const awaitingLoopLength = restart && loopSync && !loopWindow;
+      // Loop sync needs the loop region's length, known one sample after the note starts.
+      const awaitingLoopLength = restart && loopSync && !loopRegion;
 
       if (awaitingLoopEntry || awaitingLoopLength) {
         // Hold the opening value meanwhile.
         slot.smoothed = config.shape.points[0].value;
       } else {
-        // Each new segment uses current timing. Loop sync follows the loop transport;
+        // Each new segment uses current timing. Loop sync follows the playhead;
         // playbackRateSync follows the note's own rate.
         // shortcut: fast rate changes within a segment are corrected at the next wrap;
         // fractional envelope progress would be needed for continuous tracking.
         envelope.timeScale =
           (config.timeScale ?? 1) *
-          (loopSync && loopWindow.length > 0
-            ? (bufferLength * Math.abs(loopRate)) / loopWindow.length
+          (loopSync && loopRegion.length > 0
+            ? (bufferLength * Math.abs(loopRate)) / loopRegion.length
             : config.playbackRateSync
               ? Math.abs(this.noteRate)
               : 1);
         if (restart) {
-          // A new note starts on the shape; only loop-sync restarts glide from the old value.
+          // A new note starts on the shape; only loop-sync smooths on from the old value.
           if (slot.triggerPending) slot.smoothed = config.shape.points[0].value;
           slot.triggerPending = false;
           envelope.trigger();
         }
         // A trigger clears release state, so an already-due note-off must follow it.
         if (released) envelope.release();
-        slot.smoothed += (envelope.next() - slot.smoothed) * this.#smoothingCoefficient;
+        slot.smoothed = onePoleSmooth(slot.smoothed, envelope.next(), this.#smoothingCoefficient);
       }
       slot.value = (config.base ?? 0) + (config.depth ?? 1) * slot.smoothed;
     }

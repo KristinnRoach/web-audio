@@ -266,9 +266,9 @@ export class VoiceEffects {
   }
 
   /**
-   * @param options.glideTime Ramp duration in seconds. For the filter cutoffs this is
-   * converted to a `setTargetAtTime` time constant (glideTime / 3), so the cutoff is
-   * ~95% settled at `glideTime`. When omitted, DEFAULT.CUTOFF_SMOOTHING_SEC is used as
+   * @param options.smoothingTime Settle time in seconds. For the filter cutoffs this is
+   * converted to a `setTargetAtTime` time constant (smoothingTime / 3), so the cutoff is
+   * ~95% settled at `smoothingTime`. When omitted, DEFAULT.CUTOFF_SMOOTHING_SEC is used as
    * the time constant itself, so the cutoff is ~95% settled after 3x that.
    * @param options.cancelPrevious Clear automation already scheduled on the param.
    * Defaults to true. Pass false to let a running envelope or LFO ramp survive.
@@ -276,10 +276,13 @@ export class VoiceEffects {
   setHpfCutoff(
     hz: number,
     atTime: number = this.context.currentTime,
-    options: { glideTime?: number; cancelPrevious?: boolean } = {},
+    options: { smoothingTime?: number; cancelPrevious?: boolean } = {},
   ) {
     if (this.#hpf) {
-      const timeConstant = durationToTimeConstant(options.glideTime, DEFAULT.CUTOFF_SMOOTHING_SEC);
+      const timeConstant = durationToTimeConstant(
+        options.smoothingTime,
+        DEFAULT.CUTOFF_SMOOTHING_SEC,
+      );
       if (options.cancelPrevious ?? true) this.#hpf.frequency.cancelScheduledValues(atTime);
       this.#hpf.frequency.setTargetAtTime(
         clampHz(hz, this.context.sampleRate),
@@ -294,10 +297,13 @@ export class VoiceEffects {
   setLpfCutoff(
     hz: number,
     atTime: number = this.context.currentTime,
-    options: { glideTime?: number; cancelPrevious?: boolean } = {},
+    options: { smoothingTime?: number; cancelPrevious?: boolean } = {},
   ) {
     if (this.#lpf) {
-      const timeConstant = durationToTimeConstant(options.glideTime, DEFAULT.CUTOFF_SMOOTHING_SEC);
+      const timeConstant = durationToTimeConstant(
+        options.smoothingTime,
+        DEFAULT.CUTOFF_SMOOTHING_SEC,
+      );
       if (options.cancelPrevious ?? true) this.#lpf.frequency.cancelScheduledValues(atTime);
       this.#lpf.frequency.setTargetAtTime(
         clampHz(hz, this.context.sampleRate),

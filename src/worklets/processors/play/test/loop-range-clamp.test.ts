@@ -25,7 +25,7 @@ describe('loop range clamping', () => {
     vi.stubGlobal('currentTime', 0.2);
     render(processor, parameters, TEST_SAMPLE_RATE / 5);
     expect(reports().at(-1).isInPitchLoop).toBe(true);
-    // The pitch loop plays out its pass, then the time loop takes over at the wrap.
+    // The time loop takes over from the pitch loop at the wrap.
     vi.stubGlobal('currentTime', 0.4);
     render(processor, makeParameters({ loopStart: 0.1, loopEnd: 0.5 }), 128);
     vi.stubGlobal('currentTime', 0.5);
@@ -125,7 +125,7 @@ describe('loop range clamping', () => {
       positions.push(processor.voice.playheadPosition);
     }
 
-    // Jumps from the loop start back up to the loop end, one per reverse pass
+    // Jumps from the loop start back up to the loop end, once per reverse loop
     const jumps = positions.flatMap((p, i) => (i > 0 && p - positions[i - 1] > 1 ? [i] : []));
     expect(jumps.length).toBeGreaterThanOrEqual(2);
     expect(jumps[1] - jumps[0]).toBeCloseTo(TEST_SAMPLE_RATE / 4, -1);
@@ -219,9 +219,9 @@ describe('loop range clamping', () => {
         const parameters = at(Math.max(0, k - 300) * perBlock);
         for (let i = 0; i < block; i++) {
           processor.process([], [output], parameters);
-          const { playheadPosition, loopWindow } = processor.voice;
+          const { playheadPosition, loopRegion } = processor.voice;
           // Measure wraps relative to the moving loop start.
-          phases.push(playheadPosition - loopWindow.start);
+          phases.push(playheadPosition - loopRegion.start);
         }
       }
 
@@ -526,7 +526,7 @@ describe('loop range clamping', () => {
     expect(messages(processor, 'voice:ended')).toHaveLength(1);
   });
 
-  it('keeps a latched keytracked silent tail muted when the requested loop moves mid-pass', async () => {
+  it('keeps a latched keytracked silent tail muted when the requested loop moves before the wrap', async () => {
     const processor = await startProcessor();
     Object.assign(processor.voice, { enableEdgeFades: true });
     send(processor, {
@@ -548,7 +548,7 @@ describe('loop range clamping', () => {
     });
     render(processor, initial, 7000); // playhead at 26000, inside silent tail
 
-    // Move requested loop earlier with the same resolved length (24000) so the old pass continues.
+    // Move requested loop earlier with the same resolved length (24000) so the active region stays put.
     const moved = makeParameters({
       trimStart: 0,
       trimEnd: 0.5,

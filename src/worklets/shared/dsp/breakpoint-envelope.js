@@ -1,8 +1,10 @@
 // Audio-thread breakpoint envelope: walks an EnvelopeShape (see
 // nodes/modulators/envelope/envelope-shape.ts) one sample at a time, as unitless
-// values. Routing and units belong to voice-envelopes.js.
+// values. The caller chooses the units and where to apply the values.
 // ponytail: no loop restart bridge yet; a loop restart that cuts a pass mid-shape
 // steps to point 0.
+
+import { onePoleSmooth, onePoleSmoothingCoefficient } from './smoothing.js';
 
 // Exponential segments can't start or end at zero, so they suit positive shapes only.
 const MIN_EXP_VALUE = 1e-4;
@@ -14,8 +16,8 @@ export class BreakpointEnvelope {
   #target = 0;
   // A held sustain follows its point's value in the current shape, so edits apply live.
   #holding = false;
-  // ponytail: fixed ~10 ms glide, so sustain edits don't click
-  #holdGlide;
+  // ponytail: fixed ~10 ms smoothing, so sustain edits don't click
+  #holdSmoothingCoefficient;
 
   constructor(sampleRate) {
     this.#sampleRate = sampleRate;
@@ -28,7 +30,7 @@ export class BreakpointEnvelope {
     this.done = false;
     this.index = 0;
     this.remaining = 0;
-    this.#holdGlide = 1 - Math.exp(-1 / (0.01 * sampleRate));
+    this.#holdSmoothingCoefficient = onePoleSmoothingCoefficient(0.01, sampleRate);
   }
 
   trigger() {
@@ -64,7 +66,7 @@ export class BreakpointEnvelope {
   next() {
     const value = this.value;
     const held = this.#holding && this.shape?.points[this.index];
-    if (held) this.value += (held.value - this.value) * this.#holdGlide;
+    if (held) this.value = onePoleSmooth(this.value, held.value, this.#holdSmoothingCoefficient);
     if (this.remaining > 0) {
       if (this.#curve === 'exponential') this.value *= this.#step;
       else if (this.#curve === 'linear') this.value += this.#step;

@@ -881,7 +881,7 @@ describe('re-triggering one player', () => {
     player.stop();
   });
 
-  it('glides a held sustain to a new value and releases from it', () => {
+  it('ramps a held sustain to a new value and releases from it', () => {
     const clock = { currentTime: 0 };
     const param = createFakeParam();
     const player = new Envelope(clock, param, {
@@ -897,8 +897,7 @@ describe('re-triggering one player', () => {
     player.setSustainValue(0.25);
     expect(param.ramps().at(-1)).toEqual({ type: 'linear', value: 0.25, time: 1.02 });
 
-    // Once the glide lands, the tail hands off from the edited value, not the one
-    // captured at trigger.
+    // After the ramp, release starts from the edited sustain value.
     clock.currentTime = 1.1;
     player.release();
     const pins = param.ramps().filter((event) => event.type === 'set' && event.time === 1.1);
@@ -1032,7 +1031,7 @@ describe('holds read the scheduled timeline', () => {
     expect(pinAt(param, 0.005)).toBeCloseTo(0.01, 6);
   });
 
-  test('a release mid sustain glide pins where the glide has got to', () => {
+  test('a release mid sustain ramp pins where the ramp has got to', () => {
     const param = createFakeParam();
     const clock = { currentTime: 0 };
     const env = new Envelope(clock, param, exponentialAttack);
@@ -1041,7 +1040,7 @@ describe('holds read the scheduled timeline', () => {
     env.setSustainValue(0.5, 0.05, 0.02);
     env.release(0.06);
 
-    // Halfway through a linear glide 1 -> 0.5.
+    // Halfway through a linear ramp 1 -> 0.5.
     expect(pinAt(param, 0.06)).toBeCloseTo(0.75, 6);
   });
 

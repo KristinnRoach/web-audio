@@ -1,16 +1,16 @@
-// Grains are reads of the source. The current grain is the playhead; every other grain
+// Grains are reads of the source. The voice moves the main grain. Every other grain
 // is one record in one ordered list (oldest first), of one of two kinds:
 //
-// - An outgoing grain is how the playhead hands off at an edge (wrap, turn, trim end): it
-//   reads on from where the playhead was, in the direction it was going, and fades out,
-//   while the playhead relocates, or stops at the note's last edge. Outgoing grains nest:
+// - An outgoing grain is how the main grain hands off at an edge (wrap, turn, trim end): it
+//   reads on from where the main grain was, in the direction it was going, and fades out,
+//   while the main grain relocates, or stops at the note's last edge. Outgoing grains nest:
 //   a newer one fades from what was audible when it started, older ones included, so
 //   overlapping edges stay continuous (unity gain). Fade length and progress are in source
 //   samples, so a fade covers the same stretch of audio at any playback rate.
 // - A spawned grain is a finite windowed read (Hann fade-in, sustain, Hann fade-out) with
-//   its own rate ratio and stereo pan, summed on top of the playhead. Its window runs in
+//   its own rate ratio and stereo pan, summed on top of the main grain. Its window runs in
 //   output frames. A looping spawned grain (grain loop on) reads as a phase in its own
-//   copy of the loop window latched when it spawned, and wraps or turns inside it per
+//   copy of the loop region latched when it spawned, and wraps or turns inside it per
 //   the loop mode, with a short fade at each edge through its own tail read.
 
 export const MAX_OUTGOING_GRAINS = 4; // reasonable: 2-16
@@ -32,10 +32,10 @@ export function windowGain(age, length, fadeLength) {
 
 export class GrainPool {
   /**
-   * The playhead. `active` is false once the note's last edge has faded it out;
-   * it still moves, unheard, so the rest of the voice can keep its timing.
+   * The main grain follows the playhead. At the final boundary it becomes inactive
+   * but still moves silently so the rest of the voice can keep its timing.
    */
-  current = { position: 0, active: true };
+  mainGrain = { position: 0, active: true };
   // Oldest first. Preallocated and reused: this runs on the audio thread.
   #grains = Array.from({ length: MAX_OUTGOING_GRAINS + MAX_SPAWNED_GRAINS }, () => ({
     kind: OUTGOING_GRAIN,
@@ -57,7 +57,7 @@ export class GrainPool {
     mix: 0,
     /** Spawned grains: the window gain. */
     gain: 0,
-    /** Looping spawned grains: reads as `loopStart + phase` inside its loop window. */
+    /** Looping spawned grains: reads as `loopStart + phase` inside its loop region. */
     loops: false,
     loopStart: 0,
     loopLength: 0,
@@ -94,9 +94,9 @@ export class GrainPool {
     return this.#spawnedCount;
   }
 
-  /** Nothing left to hear: the playhead has stopped and every grain has finished. */
+  /** Nothing left to hear: the main grain has stopped and every grain has finished. */
   get isSilent() {
-    return !this.current.active && this.#size === 0;
+    return !this.mainGrain.active && this.#size === 0;
   }
 
   /** Grain `i`, oldest first. */
@@ -105,8 +105,8 @@ export class GrainPool {
   }
 
   /**
-   * Starts an outgoing grain where the playhead is now. The caller then relocates
-   * the playhead, or stops it with `endCurrent()`.
+   * Starts an outgoing grain where the main grain is now. The caller then relocates
+   * the main grain, or stops it with `endMainGrain()`.
    * @param {1 | -1} direction The playhead's direction before the edge (differs
    *   from its next direction only for a turn).
    * @param {number} length Fade length in source samples.
@@ -117,7 +117,7 @@ export class GrainPool {
     if (length < 1) return;
     // ponytail: drops the oldest grain at the cap, a small step if it was still fading
     if (this.#outgoingCount === MAX_OUTGOING_GRAINS) this.#remove(this.#oldest(OUTGOING_GRAIN));
-    const grain = this.#add(OUTGOING_GRAIN, this.current.position, direction, length);
+    const grain = this.#add(OUTGOING_GRAIN, this.mainGrain.position, direction, length);
     grain.audibleEnd = audibleEnd;
     grain.mix = 0;
   }
@@ -133,7 +133,7 @@ export class GrainPool {
    * @param {number} [audibleStart=-Infinity] Below this the grain is silent.
    * @param {number} [audibleEnd=Infinity] From this on the grain is silent.
    * @param {{ start: number, length: number, direction: 1 | -1, pingPong: boolean,
-   *   edgeFadeLength: number } | null} [loop=null] The loop window to wrap or turn in, read
+   *   edgeFadeLength: number } | null} [loop=null] The loop region to wrap or turn in, read
    *   once: `direction` is the one it wraps in, `edgeFadeLength` in source samples.
    */
   spawn(
@@ -167,12 +167,12 @@ export class GrainPool {
     return true;
   }
 
-  /** Stops the playhead at the note's last edge; remaining grains finish fading. */
-  endCurrent() {
-    this.current.active = false;
+  /** Stops the main grain at the note's last edge; remaining grains finish fading. */
+  endMainGrain() {
+    this.mainGrain.active = false;
   }
 
-  /** Advances every grain by one output frame at the voice's `speed`. */
+  /** Advances outgoing and spawned grains by one output frame at the voice's `speed`. */
   advance(speed) {
     for (let i = this.#size - 1; i >= 0; i--) {
       const grain = this.#grains[i];
@@ -195,10 +195,10 @@ export class GrainPool {
     this.#size = 0;
     this.#outgoingCount = 0;
     this.#spawnedCount = 0;
-    this.current.active = true;
+    this.mainGrain.active = true;
   }
 
-  // One step of a looping spawned grain, by the same edge rule as the playhead's loop passes.
+  // One step of a looping spawned grain, by the same edge rule as the playhead.
   #advanceLooping(grain, step) {
     if (grain.tailLength > 0) {
       grain.tailPosition += grain.tailDirection * step;

@@ -78,8 +78,8 @@ function render(processor: TestProcessor, parameters: Parameters, frames: number
   }
 }
 
-// A loop point can move behind the playhead mid-pass. A shorter loop ends the pass at
-// once (shrink only), and the wrap lands inside the new loop, however far it moved.
+// A loop point can move behind the playhead. A shorter loop makes it wrap at
+// once inside the new loop, however far it moved.
 describe('loop points moving behind the playhead', () => {
   beforeAll(() => {
     vi.stubGlobal('AudioWorkletProcessor', MockAudioWorkletProcessor);

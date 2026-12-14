@@ -46,7 +46,7 @@ it('applies a loop-end step within a real render quantum', async () => {
   node.connect(context.destination);
   const audio = await context.startRendering();
   const samples = audio.getChannelData(0);
-  // The step lands mid-pass and shortens it (shrink only): the pass wraps at 95.5
+  // The step shortens the active region. The playhead wraps at 95.5
   // instead of 192, carrying the half-sample overshoot. Both checks are past the
   // wrap crossfade (at most a quarter loop).
   expect(samples[150]).toBeCloseTo(54.5 / 100_000, 6);

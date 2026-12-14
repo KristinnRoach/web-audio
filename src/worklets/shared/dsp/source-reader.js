@@ -16,7 +16,7 @@ export class ClampedSourceReader {
     this.samples = samples;
   }
 
-  // The voice reuses this reader across channels, without allocating.
+  // Reuse the reader across channels by changing samples.
   readTap(index) {
     const samples = this.samples;
     if (!samples?.length) return 0;

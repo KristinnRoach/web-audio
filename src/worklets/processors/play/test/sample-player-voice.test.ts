@@ -46,11 +46,11 @@ it.each([null, [new Float32Array(256)]])(
     voice.setBuffer([samples]);
     voice.start(1, 0);
     voice.render([new Float32Array(16)], makeParameters(), 0, 0);
-    expect(voice.readHeads[0].source.samples).toBe(samples);
-    // Include inactive heads that will not necessarily be reused by the next sample.
-    for (const head of voice.readHeads) head.source.samples = samples;
+    expect(voice.mixInputs[0].source.samples).toBe(samples);
+    // Include inactive mix inputs that will not necessarily be reused by the next sample.
+    for (const input of voice.mixInputs) input.source.samples = samples;
     voice.setBuffer(replacement);
-    expect(voice.readHeads.every((head) => head.source.samples === null)).toBe(true);
+    expect(voice.mixInputs.every((input) => input.source.samples === null)).toBe(true);
   },
 );
 

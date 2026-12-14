@@ -30,11 +30,11 @@ async function setup() {
     return output[0];
   };
   render(0.125, 0.004, 32);
-  render(0.25); // a move mid-pass: the playhead stays in the latched window
+  render(0.25); // the playhead stays in the initial region until the wrap
   return { render, send };
 }
 
-describe('loop window coordinate transitions', () => {
+describe('loop region coordinate transitions', () => {
   it('continues from the audible source position when looping is disabled', async () => {
     const { render, send } = await setup();
     send({ type: 'voice:setLoopEnabled', value: false });
@@ -42,14 +42,14 @@ describe('loop window coordinate transitions', () => {
     expect(render(0.75)).toBeCloseTo((0.125 + 34 / TEST_SAMPLE_RATE) / 2, 7);
   });
 
-  it('plays out the latched pass, then lands on the moved loop at the wrap', async () => {
+  it('finishes the active region, then lands on the moved loop at the wrap', async () => {
     const { render } = await setup();
     expect(render(0.25, 0.1)).toBeCloseTo((0.125 + 33 / TEST_SAMPLE_RATE) / 2, 7);
-    render(0.5, 0.004, 158); // to the end of the 0.004 s pass
+    render(0.5, 0.004, 158); // to the end of the 0.004 s region
     expect(render(0.5)).toBeCloseTo(0.5 / 2, 7);
   });
 
-  it('starts a reused voice at trim rather than the preceding window origin', async () => {
+  it('starts a reused voice at the trim start after a loop move', async () => {
     const { render, send } = await setup();
     send({ type: 'voice:start' });
     expect(render(0.5)).toBe(0); // first frame of the opening ramp

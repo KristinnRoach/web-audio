@@ -4,7 +4,7 @@ type ScheduledEvent = { type: 'set' | 'linear' | 'exponential'; value: number; t
 
 /**
  * Forwards automation to a param and keeps a copy of what was scheduled, so `valueAt`
- * reads the timeline the param actually plays: floors, curve substitutions and glides
+ * reads the timeline the param actually plays: floors, curve substitutions and sustain ramps
  * included, because they all arrive here as ordinary automation calls.
  *
  * Values follow the Web Audio spec's automation formulas:

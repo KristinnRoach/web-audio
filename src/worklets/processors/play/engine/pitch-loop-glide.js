@@ -1,13 +1,13 @@
 // Pitch-loop length and position glides. Preallocated state, no allocation while
 // rendering; lives outside loop target resolution so idle reporting stays pure.
 
-import { glideCoefficient, glideToward } from './loop-length.js';
+import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/dsp/smoothing.js';
 
 // ~0.17 cents in log-length space: inaudible error, ~3x shorter tail than 1e-12.
 const LOG_LENGTH_SNAP_DISTANCE = 1e-4;
 const POSITION_SNAP_DISTANCE = 1e-6;
 
-export class LoopGlide {
+export class PitchLoopGlide {
   #sampleRate;
   #lengthCoefficient;
   #positionCoefficient;
@@ -18,8 +18,8 @@ export class LoopGlide {
 
   constructor(sampleRate, lengthSeconds = 0.125, positionSeconds = 0) {
     this.#sampleRate = sampleRate;
-    this.#lengthCoefficient = glideCoefficient(lengthSeconds, sampleRate);
-    this.#positionCoefficient = glideCoefficient(positionSeconds, sampleRate);
+    this.#lengthCoefficient = onePoleSmoothingCoefficient(lengthSeconds, sampleRate);
+    this.#positionCoefficient = onePoleSmoothingCoefficient(positionSeconds, sampleRate);
   }
 
   get isGliding() {
@@ -36,11 +36,11 @@ export class LoopGlide {
   }
 
   setLengthGlide(seconds) {
-    this.#lengthCoefficient = glideCoefficient(seconds, this.#sampleRate);
+    this.#lengthCoefficient = onePoleSmoothingCoefficient(seconds, this.#sampleRate);
   }
 
   setPositionGlide(seconds) {
-    this.#positionCoefficient = glideCoefficient(seconds, this.#sampleRate);
+    this.#positionCoefficient = onePoleSmoothingCoefficient(seconds, this.#sampleRate);
   }
 
   reset() {
@@ -50,8 +50,7 @@ export class LoopGlide {
     this.positionGliding = false;
   }
 
-  // Time loops do not glide, but seed both states so crossing into a pitch loop
-  // glides smoothly from the preceding window instead of snapping.
+  // Start the next pitch loop glide from the time loop's position and length.
   seedTimeLoop(start, length) {
     this.lengthGliding = false;
     this.#logLength = length > 0 ? Math.log(length) : null;
@@ -81,7 +80,7 @@ export class LoopGlide {
       return fittedTarget;
     }
 
-    this.#logLength = glideToward(
+    this.#logLength = onePoleSmooth(
       this.#logLength,
       logTarget,
       this.#lengthCoefficient,
@@ -91,7 +90,7 @@ export class LoopGlide {
     return this.lengthGliding ? Math.min(Math.exp(this.#logLength), trimLength) : fittedTarget;
   }
 
-  // Move the pitch loop window gradually; each pass latches where the glide has got to.
+  // Move the pitch loop region gradually; apply progress at each wrap or turn.
   glidePosition(targetStart, trimStart, maxStart, loopEnabled, lengthUnchanged) {
     if (this.#start !== null) {
       // Trim pushes the glide along with it.
@@ -108,7 +107,7 @@ export class LoopGlide {
       return targetStart;
     }
 
-    this.#start = glideToward(
+    this.#start = onePoleSmooth(
       this.#start,
       targetStart,
       this.#positionCoefficient,
