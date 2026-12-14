@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   driftLoopEnd,
   driftRollInterval,
-  glideToward,
   isInQuantizationRange,
   loopDriftSamples,
   quantizeLoopLength,
@@ -16,12 +15,6 @@ describe('loop length stages', () => {
     expect(quantizeLoopLength(401, periods)).toBe(401);
     expect(quantizeLoopLength(140, undefined)).toBe(140);
     expect(isInQuantizationRange(0.5, periods)).toBe(false);
-  });
-
-  it('glides and lands exactly on the target', () => {
-    expect(glideToward(0, 10, 0.5, 1e-6)).toBe(5);
-    expect(glideToward(10 - 1e-7, 10, 0.5, 1e-6)).toBe(10);
-    expect(glideToward(0, 10, 1, 1e-6)).toBe(10);
   });
 
   it('rolls audio-rate drift less often', () => {

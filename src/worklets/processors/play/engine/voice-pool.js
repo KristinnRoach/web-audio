@@ -195,7 +195,7 @@ export class VoicePool {
   #retune(slot, { midiNote, timestamp }, glideTime, fallback) {
     slot.midiNote = midiNote;
     if (fallback) this.#glideOrigin = midiNote;
-    // With pitch off a legato note keeps its glide, so it does not cut the ramp to rate 1 short.
+    // With pitch off a legato note keeps its glide time, so it does not cut the glide to rate 1 short.
     const glides = this.#pitchEnabled || !fallback;
     slot.voice.setNoteRate(timestamp, this.rate(midiNote), glides ? glideTime : 0);
     slot.postMessage({

@@ -1,7 +1,7 @@
 // Pitch-loop length and position glides. Preallocated state, no allocation while
 // rendering; lives outside loop target resolution so idle reporting stays pure.
 
-import { glideCoefficient, glideToward } from './loop-length.js';
+import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/dsp/smoothing.js';
 
 // ~0.17 cents in log-length space: inaudible error, ~3x shorter tail than 1e-12.
 const LOG_LENGTH_SNAP_DISTANCE = 1e-4;
@@ -18,8 +18,8 @@ export class LoopGlide {
 
   constructor(sampleRate, lengthSeconds = 0.125, positionSeconds = 0) {
     this.#sampleRate = sampleRate;
-    this.#lengthCoefficient = glideCoefficient(lengthSeconds, sampleRate);
-    this.#positionCoefficient = glideCoefficient(positionSeconds, sampleRate);
+    this.#lengthCoefficient = onePoleSmoothingCoefficient(lengthSeconds, sampleRate);
+    this.#positionCoefficient = onePoleSmoothingCoefficient(positionSeconds, sampleRate);
   }
 
   get isGliding() {
@@ -36,11 +36,11 @@ export class LoopGlide {
   }
 
   setLengthGlide(seconds) {
-    this.#lengthCoefficient = glideCoefficient(seconds, this.#sampleRate);
+    this.#lengthCoefficient = onePoleSmoothingCoefficient(seconds, this.#sampleRate);
   }
 
   setPositionGlide(seconds) {
-    this.#positionCoefficient = glideCoefficient(seconds, this.#sampleRate);
+    this.#positionCoefficient = onePoleSmoothingCoefficient(seconds, this.#sampleRate);
   }
 
   reset() {
@@ -81,7 +81,7 @@ export class LoopGlide {
       return fittedTarget;
     }
 
-    this.#logLength = glideToward(
+    this.#logLength = onePoleSmooth(
       this.#logLength,
       logTarget,
       this.#lengthCoefficient,
@@ -108,7 +108,7 @@ export class LoopGlide {
       return targetStart;
     }
 
-    this.#start = glideToward(
+    this.#start = onePoleSmooth(
       this.#start,
       targetStart,
       this.#positionCoefficient,

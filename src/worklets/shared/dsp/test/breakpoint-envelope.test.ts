@@ -26,7 +26,7 @@ it('attacks, decays to sustain, holds, then releases to done', () => {
   expect(env.done).toBe(true);
 });
 
-it('a held sustain glides to an edited sustain value', () => {
+it('a held sustain is smoothed to an edited sustain value', () => {
   const env = new BreakpointEnvelope(SR);
   env.shape = adsr('sustain');
   env.trigger();

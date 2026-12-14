@@ -18,7 +18,7 @@ export class WorkletNode<
   }
 
   /**
-   * Glides to `value` with `setTargetAtTime` to avoid clicks.
+   * Smooths toward `value` with `setTargetAtTime` to avoid clicks.
    * Pass `timeConstant = 0` for discrete params to set the value instantly.
    */
   setParam<K extends keyof TConfig['params']>(

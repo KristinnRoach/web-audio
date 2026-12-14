@@ -3,6 +3,7 @@
 // `postMessage`, synchronously, in the order they occur.
 
 import { findNearestZeroCrossing } from '@/worklets/shared/utils/findNearestZeroCrossing.js';
+import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/dsp/smoothing.js';
 import { PeriodLockStretcher } from '@/worklets/shared/dsp/period-lock-stretch.js';
 import {
   GrainPool,
@@ -21,7 +22,6 @@ import { readSource, SincKernel } from '@/worklets/shared/dsp/interpolation-kern
 import {
   driftLoopEnd,
   driftRollInterval,
-  glideCoefficient,
   loopDriftSamples,
   quantizeLoopLength,
 } from './loop-length.js';
@@ -50,7 +50,7 @@ const TAIL_FADE_SAMPLES = 64;
 const STOP_FADE_FRAMES = 64;
 // Tiny opening ramp in output frames (~0.33 ms at 48 kHz).
 const START_FADE_FRAMES = 16;
-// Pan drift glide, so a new roll doesn't step the channel gains and click. Tune by ear.
+// Pan drift smoothing, so a new roll doesn't step the channel gains and click. Tune by ear.
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Finite spawned grains (grainMix > 0): defaults for size, start random, density and shape.
 // Start random 1 shifts a grain's start up to ± half the region (loop region or trim range).
@@ -64,12 +64,12 @@ const SPAWNED_GRAIN_MAX_PITCH_SEMITONES = 24;
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
-// Glide for the main and spawned grain mix gains when grainMix or the expected overlap changes.
-const SPAWNED_GRAIN_MIX_GLIDE_SECONDS = 0.02;
+// Smoothing for the main and spawned grain mix gains when grainMix or the expected overlap changes.
+const GRAIN_MIX_SMOOTHING_SECONDS = 0.02;
 
-// One-pole glide step toward `target`, snapping once within 1e-6.
-function glideTo(value, target, coefficient) {
-  const next = value + (target - value) * coefficient;
+// Grain gains snap only when the remaining distance is strictly below 1e-6.
+function smoothMixGain(value, target, coefficient) {
+  const next = onePoleSmooth(value, target, coefficient);
   return Math.abs(target - next) < 1e-6 ? target : next;
 }
 
@@ -204,7 +204,10 @@ export class SamplePlayerVoice {
     // Note-on starts at the loop instead of trim while looping is on.
     this.startFromLoop = false;
     this.#panDriftEnabled = true;
-    this.#panDriftCoefficient = glideCoefficient(PAN_DRIFT_SMOOTHING_SECONDS, sampleRate);
+    this.#panDriftCoefficient = onePoleSmoothingCoefficient(
+      PAN_DRIFT_SMOOTHING_SECONDS,
+      sampleRate,
+    );
 
     this.reportPlayheadPosition = false;
 
@@ -234,7 +237,10 @@ export class SamplePlayerVoice {
     this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
     this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
-    this.#grainMixCoefficient = glideCoefficient(SPAWNED_GRAIN_MIX_GLIDE_SECONDS, sampleRate);
+    this.#grainMixCoefficient = onePoleSmoothingCoefficient(
+      GRAIN_MIX_SMOOTHING_SECONDS,
+      sampleRate,
+    );
     // Reused per spawn: the loop region a looping spawned grain copies.
     this.#grainLoopRegion = {
       start: 0,
@@ -362,7 +368,7 @@ export class SamplePlayerVoice {
     const { noteRate = 1, velocity = 127, glideFrom, glideSeconds = 0 } = note;
     this.#noteRateTarget = noteRate;
     this.noteRate = glideSeconds > 0 && glideFrom !== undefined ? glideFrom : noteRate;
-    this.#noteRateCoefficient = glideCoefficient(glideSeconds, this.sampleRate);
+    this.#noteRateCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
     this.#pendingRates.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
@@ -391,7 +397,7 @@ export class SamplePlayerVoice {
     this.#pendingRates.push({
       frame: timestamp ? Math.round(timestamp * this.sampleRate) : 0,
       rate: noteRate,
-      coefficient: glideCoefficient(glideSeconds, this.sampleRate),
+      coefficient: onePoleSmoothingCoefficient(glideSeconds, this.sampleRate),
     });
     this.#pendingRates.sort((a, b) => a.frame - b.frame);
   }
@@ -551,7 +557,7 @@ export class SamplePlayerVoice {
     this.#stretching = false;
     this.grains.reset();
     this.#spawnCountdown = 0;
-    // Each note starts at its mix; mid-note changes glide.
+    // Each note starts at its mix; mid-note changes are smoothed.
     this.#mainGrainMixGain = this.#mainGrainMixTarget();
     this.#grainMixGain = this.#grainMixTarget();
     this.#loopGlide.reset(); // new notes start on the target range
@@ -1208,7 +1214,7 @@ export class SamplePlayerVoice {
         this.envelopes.noteRate = retune.rate;
         this.#noteRateCoefficient = retune.coefficient;
       }
-      this.noteRate += (this.#noteRateTarget - this.noteRate) * this.#noteRateCoefficient;
+      this.noteRate = onePoleSmooth(this.noteRate, this.#noteRateTarget, this.#noteRateCoefficient);
       const basePlaybackRate =
         this.noteRate *
         this.#getSafeParam(parameters.playbackRate, sample, isConstant.playbackRate);
@@ -1312,8 +1318,11 @@ export class SamplePlayerVoice {
       const loopRegion = inLoop ? playhead.activeRegion : targetRegion;
       this.loopRegion = loopRegion;
 
-      this.#smoothedPanDrift +=
-        (this.#currentPanDrift - this.#smoothedPanDrift) * this.#panDriftCoefficient;
+      this.#smoothedPanDrift = onePoleSmooth(
+        this.#smoothedPanDrift,
+        this.#currentPanDrift,
+        this.#panDriftCoefficient,
+      );
       const envelopePan = envelopes.pan.active ? envelopes.pan.value : 0;
       const effectivePan = Math.max(
         -1,
@@ -1389,12 +1398,16 @@ export class SamplePlayerVoice {
         );
       }
 
-      this.#mainGrainMixGain = glideTo(
+      this.#mainGrainMixGain = smoothMixGain(
         this.#mainGrainMixGain,
         mainGrainMixTarget,
         this.#grainMixCoefficient,
       );
-      this.#grainMixGain = glideTo(this.#grainMixGain, grainMixTarget, this.#grainMixCoefficient);
+      this.#grainMixGain = smoothMixGain(
+        this.#grainMixGain,
+        grainMixTarget,
+        this.#grainMixCoefficient,
+      );
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
       this.#collectMixInputs(
         audibleGain(mainGrain.position, -Infinity, playhead.activeRegion.tailEnd),

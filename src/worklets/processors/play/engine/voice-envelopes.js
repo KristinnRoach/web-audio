@@ -5,7 +5,7 @@
 // A slot without a config is inactive and the voice falls back to the matching AudioParam.
 
 import { BreakpointEnvelope } from '@/worklets/shared/dsp/breakpoint-envelope.js';
-import { glideCoefficient } from './loop-length.js';
+import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/dsp/smoothing.js';
 
 export const ENVELOPE_TARGETS = ['gain', 'detune', 'pan', 'filter', 'loopEnd'];
 
@@ -33,7 +33,7 @@ export class VoiceEnvelopes {
   #smoothingCoefficient;
 
   constructor(sampleRate) {
-    this.#smoothingCoefficient = glideCoefficient(SMOOTHING_SECONDS, sampleRate);
+    this.#smoothingCoefficient = onePoleSmoothingCoefficient(SMOOTHING_SECONDS, sampleRate);
     this.gain = new EnvelopeSlot(sampleRate);
     this.detune = new EnvelopeSlot(sampleRate);
     this.pan = new EnvelopeSlot(sampleRate);
@@ -46,8 +46,8 @@ export class VoiceEnvelopes {
   }
 
   /**
-   * A new shape's values apply now: the running segment re-aims and a held sustain
-   * glides. Its times take effect at the next point; a running note keeps its trigger.
+   * A new shape's values apply now: the running segment re-aims and a held sustain is
+   * smoothed to it. Its times take effect at the next point; a running note keeps its trigger.
    */
   set(target, config) {
     if (!ENVELOPE_TARGETS.includes(target))
@@ -125,14 +125,14 @@ export class VoiceEnvelopes {
               ? Math.abs(this.noteRate)
               : 1);
         if (restart) {
-          // A new note starts on the shape; only loop-sync restarts glide from the old value.
+          // A new note starts on the shape; only loop-sync smooths on from the old value.
           if (slot.triggerPending) slot.smoothed = config.shape.points[0].value;
           slot.triggerPending = false;
           envelope.trigger();
         }
         // A trigger clears release state, so an already-due note-off must follow it.
         if (released) envelope.release();
-        slot.smoothed += (envelope.next() - slot.smoothed) * this.#smoothingCoefficient;
+        slot.smoothed = onePoleSmooth(slot.smoothed, envelope.next(), this.#smoothingCoefficient);
       }
       slot.value = (config.base ?? 0) + (config.depth ?? 1) * slot.smoothed;
     }

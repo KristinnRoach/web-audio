@@ -63,3 +63,14 @@ How a voice reads the source (`engine/grain-pool.js`, `engine/playhead.js`).
 - **Timestretch**: Changes playback duration without changing pitch (`timestretch` in the voice, `setTimestretchMode`). The implementation is swappable per mode; say "timestretch" unless a mode matters. Its **fade head** is the read that fades out after a jump.
   - **Period stretch**: The `'period'` mode (`PeriodLockStretcher`): repeats or skips whole pitch periods.
   - _Avoid_: bare "stretcher", and "stretch" for anything that isn't timestretch.
+
+## Smoothing and glide
+
+How values move to a new target over time (`shared/dsp/smoothing.js`).
+
+- **Parameter smoothing**: Easing a control value toward a target so changes don't click. Name state and settings by the result (`smoothed`, `SMOOTHING_SECONDS`); name helpers by the method (`onePoleSmooth`), so new methods sit alongside instead of forcing a rename.
+  - **One-pole smoothing**: Moves a fixed fraction of the remaining distance each sample, so it approaches the target and never quite arrives. Set by a time constant in seconds: about 63% of the way after one, about 95% after three. An optional snap distance lands it exactly.
+  - _Not to confuse with_: **ramp**, a move over a fixed duration that ends exactly on its target (Web Audio `linearRampToValueAtTime`, `exponentialRampToValueAtTime`). A ramp is one way to smooth, not the general term.
+  - _Avoid_: "interpolation" (reading between samples or points), "slew" (strictly a fixed-rate limit), "lag", "de-zipper".
+- **Glide**: An audible, user-set move to a new pitch: note glide (`glideTime`) and loop length glide, because a pitch loop's length sets its pitch. A glide can be implemented with smoothing; internal declicking is smoothing, not glide.
+  - _Exception_: **loop position glide** moves the loop start, which changes timbre, not pitch. It keeps the name to pair with loop length glide in the public API.
