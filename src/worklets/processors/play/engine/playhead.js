@@ -1,20 +1,17 @@
-// Plays a note as a sequence of passes. The first runs from the note start toward the
-// trim end. Once the transport reaches the loop, each pass plays the active region.
-// A pass ends at its edge in the direction of travel. There the transport lands on the
-// next pass (wrap or turn), plays on to the trim end (loop turned off), or stops (the
-// note's last edge). The voice hands the playhead off to a fading grain at every edge
-// that moves or stops it; see GrainPool.
+// The playhead tracks position and direction within the active region. At a
+// boundary it wraps, turns, continues to the trim end or stops. The voice
+// handles the corresponding grain fades.
 //
-// Position is initialRegion.start + phase, in source samples. On loop entry and
-// at each wrap or turn, copy the target region into both regions. A shorter loop
-// can pull the active edge in immediately. Moves and extensions wait for the
-// next pass. Before loop entry, edits apply live.
+// Loop edits apply live until loop entry. On entry and at every wrap or turn,
+// copy the target region into the initial and active regions. Shortening the
+// loop can pull the active boundary in immediately. Moves and extensions wait
+// until the next wrap or turn.
 
 import { PlaybackRegion } from './playback-region.js';
 
 /** No edge this sample. */
 export const EDGE_NONE = 0;
-/** A loop pass starts; the transport has landed on it. */
+/** The playhead wrapped or turned at a loop boundary. */
 export const EDGE_LOOP = 1;
 /** Loop turned off while travelling against the approach: turn back toward the trim end. */
 export const EDGE_TURN_BACK = 2;
@@ -25,44 +22,45 @@ export function isApproaching(position, approachDirection, targetRegion) {
   return approachDirection > 0 ? position < targetRegion.start : position >= targetRegion.end;
 }
 
-export class PassScheduler {
-  /** Bounds at the start of this pass. Phase is relative to their start. */
+export class Playhead {
+  /** Bounds at note start, loop entry or the most recent wrap or turn. */
   initialRegion = new PlaybackRegion();
-  /** Bounds for this pass after any edits that pull its end in. */
+  /** Bounds after any edits that pull the end in. */
   activeRegion = new PlaybackRegion();
-  /** The transport's offset from `initialRegion.start`, in source samples. */
+  /** The playhead's offset from `initialRegion.start`, in source samples. */
   phase = 0;
-  isLoopPass = false;
+  /** Stays true until the loop boundary even if looping is switched off. */
+  inLoop = false;
   /**
    * True while travelling against the approach direction (reverse loops, or the
    * return half of a ping-pong). Direction = approach, negated when turned.
    */
   turned = false;
-  /** After an edge: whether the transport turned there. */
+  /** After an edge: whether the playhead turned there. */
   turnedAtEdge = false;
-  /** After EDGE_LOOP: whether the new pass starts somewhere else (a loop move). */
+  /** After EDGE_LOOP: whether the loop moved. */
   moved = false;
-  /** After an edge: the ended pass's length when it started, before any shrink. Sizes the fade. */
-  endedLength = 0;
+  /** After an edge: original length of the previous region, used to size the fade. */
+  previousRegionLength = 0;
 
-  /** The transport position in source samples. */
+  /** The playhead position in source samples. */
   get position() {
     return this.initialRegion.start + this.phase;
   }
 
-  /** Moves the transport to `position` without changing the pass. */
+  /** Moves the playhead to `position` within the same region. */
   moveTo(position) {
     this.phase = position - this.initialRegion.start;
   }
 
-  /** Advances the transport by `step` source samples, signed by direction of travel. */
+  /** Advances the playhead by `step` source samples, signed by direction of travel. */
   advance(step) {
     this.phase += step;
   }
 
-  /** The note's first pass: the trim range, with the transport at `position`. */
+  /** Use the trim range and place the playhead at `position`. */
   startNote(trimStart, trimEnd, position) {
-    this.isLoopPass = false;
+    this.inLoop = false;
     this.turned = false;
     this.initialRegion.reset();
     this.initialRegion.start = trimStart;
@@ -77,14 +75,13 @@ export class PassScheduler {
   }
 
   /**
-   * Pulls the current pass's end in, never out. A first pass ends at the trim edge.
-   * A loop pass keeps where it started and takes on a shorter `shrinkLength`, so a
-   * shorter loop is heard now while a move waits for the next pass.
+   * Trim can shorten the active region outside a loop. Inside a loop, only
+   * a shorter loop can pull the boundary in before the next wrap or turn.
    */
   pullEndIn(direction, loopEnabled, trimRange, shrinkLength) {
     const activeRegion = this.activeRegion;
     const end = activeRegion.end;
-    if (this.isLoopPass) {
+    if (this.inLoop) {
       if (!loopEnabled || shrinkLength >= activeRegion.length) return;
       if (direction < 0) activeRegion.start = end - shrinkLength;
       activeRegion.length = shrinkLength;
@@ -98,11 +95,11 @@ export class PassScheduler {
   }
 
   /**
-   * Starts the first loop pass when the playhead reaches the target region.
-   * The transport keeps its position relative to the source.
+   * Enter the loop once the main grain reaches the target region.
+   * The playhead keeps its position relative to the source.
    */
-  enterLoop(playheadPosition, approachDirection, targetRegion) {
-    if (this.isLoopPass || isApproaching(playheadPosition, approachDirection, targetRegion)) {
+  enterLoop(readPosition, approachDirection, targetRegion) {
+    if (this.inLoop || isApproaching(readPosition, approachDirection, targetRegion)) {
       return false;
     }
     const position = this.position;
@@ -112,11 +109,11 @@ export class PassScheduler {
   }
 
   /**
-   * Checks the current pass's edge once per sample, at the transport position.
-   * `step` is the transport's speed.
+   * Checks the active region boundary at the playhead position once per frame.
+   * `step` is the playhead's speed.
    * @returns {number} One of the EDGE_* values.
    */
-  passEdge(approachDirection, step, loopEnabled, loopPingPong, targetRegion, trimRange) {
+  handleBoundary(approachDirection, step, loopEnabled, loopPingPong, targetRegion, trimRange) {
     const activeRegion = this.activeRegion;
     const position = this.position;
     const direction = this.direction(approachDirection);
@@ -125,15 +122,15 @@ export class PassScheduler {
     this.turnedAtEdge = false;
     this.moved = false;
     if (!reached) return EDGE_NONE;
-    this.endedLength = this.initialRegion.length;
-    // More than a step past the edge means an edit pulled it in behind the transport:
-    // carry no more than a step, so the transport leaves from the edge.
+    this.previousRegionLength = this.initialRegion.length;
+    // More than a step past the edge means an edit pulled it in behind the playhead:
+    // carry no more than a step, so the playhead leaves from the edge.
     const carried = Math.min(overshoot, step);
 
-    if (!this.isLoopPass) return EDGE_END;
+    if (!this.inLoop) return EDGE_END;
 
     if (loopEnabled) {
-      // A stationary reverse transport has not left through the start edge.
+      // A stationary reverse playhead has not left through the start edge.
       if (direction < 0 && carried <= 0) return EDGE_NONE;
       const turns = loopPingPong || this.turned !== targetRegion.direction < 0;
       // The same overshoot past the same edge of the target region, as a phase in
@@ -154,8 +151,8 @@ export class PassScheduler {
       return EDGE_LOOP;
     }
 
-    // Loop turned off: the next pass plays on to the trim end, or ends now if
-    // the transport is already past it.
+    // Loop turned off: continue to the trim end, or stop now if
+    // the playhead is already past it.
     const turnsBack = this.turned;
     let landing = position;
     if (turnsBack) {
@@ -172,7 +169,7 @@ export class PassScheduler {
   }
 
   reset() {
-    this.isLoopPass = false;
+    this.inLoop = false;
     this.turned = false;
     this.turnedAtEdge = false;
     this.moved = false;
@@ -182,7 +179,7 @@ export class PassScheduler {
   }
 
   #latch(targetRegion) {
-    this.isLoopPass = true;
+    this.inLoop = true;
     this.initialRegion.copy(targetRegion);
     this.activeRegion.copy(targetRegion);
   }

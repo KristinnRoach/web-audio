@@ -30,7 +30,7 @@ async function setup() {
     return output[0];
   };
   render(0.125, 0.004, 32);
-  render(0.25); // a move mid-pass: the playhead stays in the initial region
+  render(0.25); // the playhead stays in the initial region until the wrap
   return { render, send };
 }
 
@@ -42,10 +42,10 @@ describe('loop region coordinate transitions', () => {
     expect(render(0.75)).toBeCloseTo((0.125 + 34 / TEST_SAMPLE_RATE) / 2, 7);
   });
 
-  it('plays out the latched pass, then lands on the moved loop at the wrap', async () => {
+  it('finishes the active region, then lands on the moved loop at the wrap', async () => {
     const { render } = await setup();
     expect(render(0.25, 0.1)).toBeCloseTo((0.125 + 33 / TEST_SAMPLE_RATE) / 2, 7);
-    render(0.5, 0.004, 158); // to the end of the 0.004 s pass
+    render(0.5, 0.004, 158); // to the end of the 0.004 s region
     expect(render(0.5)).toBeCloseTo(0.5 / 2, 7);
   });
 

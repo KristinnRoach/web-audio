@@ -1,6 +1,6 @@
 // Playback bounds in source samples. Direction records the requested loop order.
-// The voice computes the target region. The scheduler keeps two copies per pass:
-// the initial region stays fixed and the active region can shrink.
+// The voice computes the target region. The playhead keeps two copies.
+// The initial region stays fixed and the active region can shrink.
 export class PlaybackRegion {
   start = 0;
   length = 0;

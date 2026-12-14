@@ -1,5 +1,5 @@
 // Reconstruction math only: source.readTap(index) supplies every integer tap,
-// including taps beyond the source boundaries. No transport or loop state.
+// including taps beyond the source boundaries. No playhead or loop state.
 
 // Windowed-sinc kernel: half-width in zero crossings at rate <= 1, and the
 // passband edge as a fraction of the (possibly lowered) Nyquist frequency.
@@ -42,7 +42,7 @@ export function readHermite(source, position) {
   return ((c3 * t + c2) * t + c1) * t + x0;
 }
 
-// Each mix input caches only its weights, never source samples or output. The first
+// Each kernel caches only its weights, never source samples or output. The first
 // channel computes weights while reading; later channels reuse them.
 export class SincKernel {
   // Float64 preserves the original JS weight precision. Size for the rate cap.
@@ -104,7 +104,7 @@ export class SincKernel {
  * @param {import('./source-reader.js').SourceReader} source
  * @param {number} position Fractional position in source samples.
  * @param {number} rate Nonnegative source samples per output sample.
- * @param {SincKernel} sincKernel The mix input’s reusable weight cache.
+ * @param {SincKernel} sincKernel Reusable weight cache.
  */
 export function readSource(mode, source, position, rate, sincKernel) {
   if (mode === 'sinc') return sincKernel.read(source, position, rate);

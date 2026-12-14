@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { ClampedSourceReader, type SourceReader } from '../engine/source-reader.js';
-import { readHermite, readLinear, SincKernel } from '../engine/interpolation-kernels.js';
+import { ClampedSourceReader, type SourceReader } from '../source-reader.js';
+import { readHermite, readLinear, SincKernel } from '../interpolation-kernels.js';
 
-// Reuse one kernel in the numerical tests, just as a mix input does.
+// Reuse one kernel across reads.
 const sincKernel = new SincKernel();
 function readSinc(source: SourceReader, position: number, rate: number) {
   return sincKernel.read(source, position, rate);

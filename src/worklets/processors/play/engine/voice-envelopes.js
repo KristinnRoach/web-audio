@@ -4,7 +4,7 @@
 // units: gain, cents for 'detune' and 'filter', -1..1 for 'pan', seconds for 'loopEnd'.
 // A slot without a config is inactive and the voice falls back to the matching AudioParam.
 
-import { BreakpointEnvelope } from './breakpoint-envelope.js';
+import { BreakpointEnvelope } from '@/worklets/shared/dsp/breakpoint-envelope.js';
 import { glideCoefficient } from './loop-length.js';
 
 export const ENVELOPE_TARGETS = ['gain', 'detune', 'pan', 'filter', 'loopEnd'];
@@ -82,7 +82,7 @@ export class VoiceEnvelopes {
   /**
    * Steps every active envelope one sample. `loopRegion` is the last loop region
    * (null before the note's first), `loopWrapped` true on the sample after a wrap.
-   * `loopRate` is the transport's source samples per output sample (1 under period stretch).
+   * `loopRate` is the playhead's source samples per output sample (1 under period stretch).
    * `inLoop` is the voice's previous-sample state: loop on and the playhead in or past the
    * loop. Only the loopEnd envelope waits for it.
    */
@@ -113,7 +113,7 @@ export class VoiceEnvelopes {
         // Hold the opening value meanwhile.
         slot.smoothed = config.shape.points[0].value;
       } else {
-        // Each new segment uses current timing. Loop sync follows the loop transport;
+        // Each new segment uses current timing. Loop sync follows the playhead;
         // playbackRateSync follows the note's own rate.
         // shortcut: fast rate changes within a segment are corrected at the next wrap;
         // fractional envelope progress would be needed for continuous tracking.

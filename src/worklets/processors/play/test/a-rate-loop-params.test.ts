@@ -182,7 +182,7 @@ describe('a-rate loop points and duration glide', () => {
     }
   });
 
-  it('rolls fresh drift on the first pass of every note', async () => {
+  it('rolls fresh drift at the start of every note', async () => {
     const processor = await makeProcessor();
     const params = makeParameters({ loopDurationDriftAmount: 0.01 });
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.75);
@@ -205,7 +205,7 @@ describe('a-rate loop points and duration glide', () => {
         data: { type: 'voice:setLoopLengthGlide', value: lengthGlideSeconds },
       } as MessageEvent);
       processor.process([], [[new Float32Array(1)]], makeParameters({ loopEnd: 0.002 }));
-      // Past the 0.002 s loop's edge, so the pass after it is latched
+      // Past the 0.002 s loop's edge, so the next region is already set
       processor.process([], [[new Float32Array(100)]], makeParameters({ loopEnd: 0.0075 }));
       const { length } = (
         processor.voice as typeof processor.voice & { loopRegion: { length: number } }

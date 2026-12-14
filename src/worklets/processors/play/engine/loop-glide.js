@@ -91,7 +91,7 @@ export class LoopGlide {
     return this.lengthGliding ? Math.min(Math.exp(this.#logLength), trimLength) : fittedTarget;
   }
 
-  // Move the pitch loop region gradually; each pass latches where the glide has got to.
+  // Move the pitch loop region gradually; apply progress at each wrap or turn.
   glidePosition(targetStart, trimStart, maxStart, loopEnabled, lengthUnchanged) {
     if (this.#start !== null) {
       // Trim pushes the glide along with it.

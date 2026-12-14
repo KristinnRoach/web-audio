@@ -76,7 +76,7 @@ describe('pitch loop moves', () => {
     expect(output.slice(1).every((sample, i) => Math.abs(sample - output[i]) < 0.02)).toBe(true);
   });
 
-  it('follows a dragged pitch loop, a pass behind at most', async () => {
+  it('follows a dragged pitch loop, at most one loop behind', async () => {
     const period = 192;
     const processor = await startProcessor([], [period / TEST_SAMPLE_RATE]);
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
@@ -189,7 +189,7 @@ describe('pitch loop moves', () => {
     };
 
     const before = render(0, 32);
-    // Mid-pass, the move waits for the edge
+    // Before the wrap, the move waits for the edge
     const moved = render(0.1, 2);
     expect(moved[0][1]).toBe(before[0][31]);
     expect(moved[1][1]).toBe(before[1][31]);

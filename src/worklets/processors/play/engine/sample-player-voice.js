@@ -3,7 +3,7 @@
 // `postMessage`, synchronously, in the order they occur.
 
 import { findNearestZeroCrossing } from '@/worklets/shared/utils/findNearestZeroCrossing.js';
-import { PeriodLockStretcher } from './period-lock-stretch.js';
+import { PeriodLockStretcher } from '@/worklets/shared/dsp/period-lock-stretch.js';
 import {
   GrainPool,
   MAX_OUTGOING_GRAINS,
@@ -12,12 +12,12 @@ import {
   SPAWNED_GRAIN,
   windowGain,
 } from './grain-pool.js';
-import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, PassScheduler } from './pass-scheduler.js';
+import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, Playhead } from './playhead.js';
 import { PlaybackRegion } from './playback-region.js';
-import { getKeytrackedValue } from './keytrack.js';
-import { ClampedSourceReader } from './source-reader.js';
+import { getKeytrackedValue } from '@/worklets/shared/dsp/keytrack.js';
+import { ClampedSourceReader } from '@/worklets/shared/dsp/source-reader.js';
 import { VoiceEnvelopes } from './voice-envelopes.js';
-import { readSource, SincKernel } from './interpolation-kernels.js';
+import { readSource, SincKernel } from '@/worklets/shared/dsp/interpolation-kernels.js';
 import {
   driftLoopEnd,
   driftRollInterval,
@@ -64,7 +64,7 @@ const SPAWNED_GRAIN_MAX_PITCH_SEMITONES = 24;
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
-// Glide for the playhead and grain mix gains when grainMix or the expected overlap changes.
+// Glide for the main and spawned grain mix gains when grainMix or the expected overlap changes.
 const SPAWNED_GRAIN_MIX_GLIDE_SECONDS = 0.02;
 
 // One-pole glide step toward `target`, snapping once within 1e-6.
@@ -129,7 +129,7 @@ function hasSameValues(fields, other) {
 }
 
 export class SamplePlayerVoice {
-  #loopDriftPassCount = 0;
+  #loopDriftEdgeCount = 0;
   #driftPending = true;
   #random;
   #postMessage;
@@ -140,7 +140,7 @@ export class SamplePlayerVoice {
   #velocityGain;
   #pendingRates;
   #targetRegion;
-  #passes;
+  #playhead;
   #keytrackLoopAmount;
   #loopKeytrackOptions;
   #loopGlide;
@@ -179,7 +179,7 @@ export class SamplePlayerVoice {
   #grainSpread;
   #spawnedGrainPower;
   #grainLoopRegion;
-  #playheadMixGain;
+  #mainGrainMixGain;
   #grainMixGain;
   #grainMixCoefficient;
   #loopShrinkLength;
@@ -218,10 +218,10 @@ export class SamplePlayerVoice {
 
     // Gain is unity unless its slot is active; detune adds to the param (see voice-envelopes.js).
     this.envelopes = new VoiceEnvelopes(sampleRate);
-    /** @type {import('./interpolation-kernels.js').InterpolationMode} */
+    /** @type {import('@/worklets/shared/dsp/interpolation-kernels.js').InterpolationMode} */
     this.interpolation = 'hermite';
     this.enableEdgeFades = true; // Fade a grain out at every edge
-    // The playhead, outgoing crossfade grains, and finite spawned grains.
+    // The main grain, outgoing crossfade grains, and finite spawned grains.
     this.grains = new GrainPool();
     this.#grainMix = 0;
     this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
@@ -245,9 +245,9 @@ export class SamplePlayerVoice {
     };
     // Recompute the target region in place as the controls change.
     this.#targetRegion = new PlaybackRegion();
-    // The scheduler copies the target region at loop entry. Later changes are
+    // The playhead copies the target region at loop entry. Later changes are
     // heard at the next wrap or turn, or sooner when they pull its end in.
-    this.#passes = new PassScheduler();
+    this.#playhead = new Playhead();
     // Ping-pong turns around at both loop edges and overrides loop edge order.
     this.loopPingPong = false;
     // Keytrack loop. Resampling: 0 = loop length fixed in samples (loop time shortens as you
@@ -275,7 +275,7 @@ export class SamplePlayerVoice {
     this.#trimMessage = { type: 'trim:range', trimStart: 0, trimEnd: 0, inverted: false };
     this.#loopMessage = { type: 'loop:range', loopStart: 0, loopEnd: 0, loopMode: 'forward' };
     this.#positionMessage = { type: 'voice:position', position: 0 };
-    // Everything sounding this sample: the playhead, the timestretch fade-out head,
+    // Everything sounding this sample: the main grain, the timestretch fade-out head,
     // outgoing grains, and spawned grains with their edge fade tails.
     this.mixInputs = Array.from(
       { length: MAX_OUTGOING_GRAINS + 2 * MAX_SPAWNED_GRAINS + 2 },
@@ -297,18 +297,17 @@ export class SamplePlayerVoice {
   }
 
   /**
-   * The playhead's read position in source samples, for display and tests. Derived each
-   * sample from the transport (the pass scheduler's phase in the initial region), or from
-   * timestretch while it is stretching.
+   * Display and tests follow the main grain. During timestretch its read
+   * position can differ from the playhead position.
    */
   get playheadPosition() {
-    return this.grains.current.position;
+    return this.grains.mainGrain.position;
   }
 
-  // Moves the transport and the playhead together.
+  // Moves the playhead and the main grain together.
   #moveTo(position) {
-    this.#passes.moveTo(position);
-    this.grains.current.position = position;
+    this.#playhead.moveTo(position);
+    this.grains.mainGrain.position = position;
   }
 
   // C5's wavelength, lowered to the shortest loop quantize period so periods above C5 keep their pitch.
@@ -436,19 +435,19 @@ export class SamplePlayerVoice {
 
   setTimestretchMode(mode) {
     this.timestretch.setEnabled(mode === 'period');
-    // The transport restarts from what is audible.
-    this.#passes.moveTo(this.grains.current.position);
+    // The playhead restarts from what is audible.
+    this.#playhead.moveTo(this.grains.mainGrain.position);
   }
 
-  /** Playhead / spawned grain balance in [0, 1]: 0 = playhead only (no spawning), 1 = grains only. */
+  /** Main / spawned grain balance in [0, 1]: 0 = main grain only, 1 = spawned grains only. */
   setGrainMix(mix) {
     this.#grainMix = Number.isFinite(mix) ? Math.max(0, Math.min(1, mix)) : 0;
   }
 
-  // Equal-power crossfade between the playhead and spawned grains. Grains are scaled by
+  // Equal-power crossfade between the main grain and spawned grains. Grains are scaled by
   // the overlap the settings imply, not a live count, so the level doesn't pump, and by
-  // the power their fades and pan take away, so grains alone match the playhead's level.
-  #playheadMixTarget() {
+  // the power their fades and pan take away, so grains alone match the main grain's level.
+  #mainGrainMixTarget() {
     return Math.cos(this.#grainMix * Math.PI * 0.5);
   }
 
@@ -491,7 +490,7 @@ export class SamplePlayerVoice {
   }
 
   /**
-   * Grain loop: a spawned grain that starts during a loop pass wraps or turns inside
+   * Grain loop: a spawned grain that starts inside a loop wraps or turns inside
    * the initial region copied when it spawned. Off: it reads straight through.
    */
   setGrainLoop(enabled) {
@@ -542,7 +541,7 @@ export class SamplePlayerVoice {
 
   // Loop state each note starts from.
   #resetNoteLoop() {
-    this.#passes.reset();
+    this.#playhead.reset();
     this.loopWrapped = false;
     this.#inLoop = false; // as of the previous sample
     this.isInPitchLoop = false;
@@ -553,14 +552,14 @@ export class SamplePlayerVoice {
     this.grains.reset();
     this.#spawnCountdown = 0;
     // Each note starts at its mix; mid-note changes glide.
-    this.#playheadMixGain = this.#playheadMixTarget();
+    this.#mainGrainMixGain = this.#mainGrainMixTarget();
     this.#grainMixGain = this.#grainMixTarget();
     this.#loopGlide.reset(); // new notes start on the target range
     this.#previousRequestedLoop.start = null;
     this.#previousRequestedLoop.end = null;
     this.#previousRequestedLoop.endOffset = 0;
 
-    this.#loopDriftPassCount = 0;
+    this.#loopDriftEdgeCount = 0;
     this.#driftPending = true;
     this.#currentLoopDrift = 0;
     this.#currentPanDrift = 0;
@@ -600,25 +599,24 @@ export class SamplePlayerVoice {
     this.#needsStartPosition = false;
   }
 
-  // Capped to a fraction of the pass, so short loops get short fades. A loop moving
+  // Capped to a fraction of the initial region length, so short loops get short fades. A loop moving
   // to a new start gets its own, longer fade.
-  #crossfadeLength(passLength, moves, speed) {
+  #crossfadeLength(regionLength, moves, speed) {
     // Source samples per output second: matches the rate that advances outgoing grains.
     if (moves) return LOOP_MOVE_CROSSFADE_SECONDS * this.sampleRate * speed;
-    return Math.min(LOOP_CROSSFADE_SAMPLES, passLength / 4);
+    return Math.min(LOOP_CROSSFADE_SAMPLES, regionLength / 4);
   }
 
   /**
-   * Ends the current pass once the playhead reaches its edge, through the pass
-   * scheduler. Every edge that moves or stops the playhead fades a grain out from
-   * where it was: a wrap, a turn, or the note's last edge. `speed` moves the
-   * transport; `rate` moves the reads, so it sets fade lengths.
+   * Let the playhead handle the boundary, then fade the old read and move
+   * or stop the main grain. `speed` advances the playhead. The grains move
+   * at `rate`, which determines the fade length.
    */
-  #passEdge(approachDirection, targetRegion, trimRange, timestretchActive, speed, rate) {
-    const passes = this.#passes;
-    const direction = passes.direction(approachDirection);
-    const tailEnd = passes.activeRegion.tailEnd;
-    const edge = passes.passEdge(
+  #handleBoundary(approachDirection, targetRegion, trimRange, timestretchActive, speed, rate) {
+    const playhead = this.#playhead;
+    const direction = playhead.direction(approachDirection);
+    const tailEnd = playhead.activeRegion.tailEnd;
+    const edge = playhead.handleBoundary(
       approachDirection,
       speed,
       this.loopEnabled,
@@ -628,19 +626,19 @@ export class SamplePlayerVoice {
     );
     if (edge === EDGE_NONE) return;
 
-    if (this.enableEdgeFades && (!passes.turnedAtEdge || LOOP_TURN_CROSSFADE)) {
+    if (this.enableEdgeFades && (!playhead.turnedAtEdge || LOOP_TURN_CROSSFADE)) {
       // The outgoing grain carries on past the edge in the pre-turn direction.
-      const length = this.#crossfadeLength(passes.endedLength, passes.moved, rate);
+      const length = this.#crossfadeLength(playhead.previousRegionLength, playhead.moved, rate);
       this.grains.fadeOut(direction, length, tailEnd);
     }
-    if (edge === EDGE_END) return this.grains.endCurrent();
+    if (edge === EDGE_END) return this.grains.endMainGrain();
 
-    this.grains.current.position = passes.position;
+    this.grains.mainGrain.position = playhead.position;
     if (timestretchActive) this.timestretch.reset();
     if (edge !== EDGE_LOOP) return;
     this.loopWrapped = true;
     // Wraps and turns both advance the drift cadence.
-    this.#loopDriftPassCount++;
+    this.#loopDriftEdgeCount++;
     this.#driftPending = true;
   }
 
@@ -658,7 +656,7 @@ export class SamplePlayerVoice {
     const offset = (this.#random() * 2 - 1) * startRandomRange;
     // Wrap starts past a region edge back inside, so they spread evenly instead of
     // piling up at the edges.
-    const fromStart = this.#passes.position + offset - regionStart;
+    const fromStart = this.#playhead.position + offset - regionStart;
     const position =
       regionLength > 0
         ? regionStart + (((fromStart % regionLength) + regionLength) % regionLength)
@@ -701,14 +699,14 @@ export class SamplePlayerVoice {
     input.pan = pan;
   }
 
-  // Collects the mix inputs for one frame. The playhead, timestretch
+  // Collects the mix inputs for one frame. The main grain, timestretch
   // fade head and outgoing grains resolve their nested crossfade into plain weights
   // (outermost to innermost, summing to 1); spawned grains add on top with their own
   // envelope gain, rate ratio and pan.
-  #collectMixInputs(tailGain, playheadMixGain, grainMixGain) {
+  #collectMixInputs(tailGain, mainGrainMixGain, grainMixGain) {
     this.#mixInputCount = 0;
     const grains = this.grains;
-    let remaining = playheadMixGain;
+    let remaining = mainGrainMixGain;
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
       if (grain.kind !== OUTGOING_GRAIN) continue;
@@ -724,9 +722,9 @@ export class SamplePlayerVoice {
       this.#addMixInput(this.timestretch.fadeOutPosition, tailGain * remaining * (1 - mix));
       remaining *= mix;
     }
-    // Once the playhead stops, outgoing grains fade out to silence.
-    if (grains.current.active) {
-      this.#addMixInput(grains.current.position, tailGain * remaining);
+    // Once the main grain stops, outgoing grains fade out to silence.
+    if (grains.mainGrain.active) {
+      this.#addMixInput(grains.mainGrain.position, tailGain * remaining);
     }
     for (let i = 0; i < grains.size; i++) {
       const grain = grains.grain(i);
@@ -872,8 +870,8 @@ export class SamplePlayerVoice {
     // changes it: not trim, quantize, keytrack, snap or drift.
     const isPitchLoop = calcLoopEnd - calcLoopStart <= this.pitchCutoff;
     let pitchBaseLength = 0;
-    // How much longer than the resolved length a loop pass may stay: glide progress is
-    // heard from the next pass, so the shrink bound keeps the initial base length.
+    // Glide can reduce the target length before the active region shrinks.
+    // Keep the initial base length until the next wrap or turn.
     let shrinkExtra = 0;
 
     if (isPitchLoop) {
@@ -893,7 +891,7 @@ export class SamplePlayerVoice {
         trimLength,
       );
       pitchBaseLength = glidedBase;
-      const initialRegion = this.#passes.initialRegion;
+      const initialRegion = this.#playhead.initialRegion;
       if (applyGlide && this.#loopGlide.glidesLength && initialRegion.baseLength > glidedBase) {
         shrinkExtra =
           Math.min(
@@ -989,12 +987,12 @@ export class SamplePlayerVoice {
       calcLoopEnd = this.#snapEnd(calcLoopStart, calcLoopEnd);
     }
 
-    // Reused instead of a new object per sample; the scheduler keeps its own copies.
+    // Reused instead of a new object per sample; the playhead keeps its own copies.
     const targetRegion = this.#targetRegion;
     targetRegion.start = calcLoopStart;
     targetRegion.length = calcLoopEnd - calcLoopStart;
     targetRegion.isPitchLoop = isPitchLoop;
-    // The base length a pass latches: a pitch loop's glided length before loopEnd
+    // Base length at loop entry, wrap or turn: a pitch loop's glided length before loopEnd
     // modulation; for a time loop, the length a pitch loop glide would start from.
     targetRegion.baseLength = isPitchLoop
       ? pitchBaseLength
@@ -1046,18 +1044,18 @@ export class SamplePlayerVoice {
     return driftLoopEnd(loopStart, loopEnd, baseDuration, this.#currentLoopDrift, playbackEnd);
   }
 
-  /** Checks once per loop pass whether drift is due for a new roll. */
+  /** Checks whether to roll drift at note start and each loop boundary. */
   #updateLoopDrift(driftAmount, baseDuration, isPitchLoop) {
     const updateInterval = driftRollInterval(baseDuration, this.pitchCutoff);
 
-    if (this.#loopDriftPassCount % updateInterval === 0) {
+    if (this.#loopDriftEdgeCount % updateInterval === 0) {
       this.#currentLoopDrift = loopDriftSamples(this.#random(), driftAmount, baseDuration);
       // Pitch loop drift is scaled down and rounded to whole samples, often to nothing,
       // so pan rolls its own value there.
       const panDrift = isPitchLoop
         ? (this.#random() - 0.5) * 2 * driftAmount
         : this.#currentLoopDrift / baseDuration;
-      this.#currentPanDrift = this.#panDriftEnabled && this.#loopDriftPassCount > 0 ? panDrift : 0;
+      this.#currentPanDrift = this.#panDriftEnabled && this.#loopDriftEdgeCount > 0 ? panDrift : 0;
     }
 
     this.#driftPending = false;
@@ -1164,7 +1162,7 @@ export class SamplePlayerVoice {
     const trimRange = this.#calculateTrimRange(positionParams);
 
     // Direction the voice travels outside a loop: 1 forward, -1 reverse. The
-    // playhead reads the same source position in either direction, so a
+    // main grain reads the same source position in either direction, so a
     // direction change needs no position correction.
     const approachDirection =
       (this.playbackDirection === 'reverse') !== trimRange.inverted ? -1 : 1;
@@ -1181,8 +1179,8 @@ export class SamplePlayerVoice {
 
     // Where reverse playback starts.
     const lastPosition = trimRange.endSamples - 1;
-    const passes = this.#passes;
-    const current = this.grains.current;
+    const playhead = this.#playhead;
+    const mainGrain = this.grains.mainGrain;
 
     this.#trimMessage.trimStart = trimRange.startSamples / sampleRate;
     this.#trimMessage.trimEnd = trimRange.endSamples / sampleRate;
@@ -1191,7 +1189,7 @@ export class SamplePlayerVoice {
 
     // ===== AUDIO PROCESSING =====
 
-    const playheadMixTarget = this.#playheadMixTarget();
+    const mainGrainMixTarget = this.#mainGrainMixTarget();
     const grainMixTarget = this.#grainMixTarget();
 
     for (let sample = startOffset; sample < outputChannels[0].length; sample++) {
@@ -1284,9 +1282,9 @@ export class SamplePlayerVoice {
         const fromLoop = this.startFromLoop && this.loopEnabled;
         const first = fromLoop ? targetRegion.start : trimRange.startSamples;
         const last = fromLoop ? Math.min(targetRegion.end - 1, lastPosition) : lastPosition;
-        current.position = approachDirection < 0 ? last : first;
+        mainGrain.position = approachDirection < 0 ? last : first;
         this.timestretch.reset();
-        passes.startNote(trimRange.startSamples, trimRange.endSamples, current.position);
+        playhead.startNote(trimRange.startSamples, trimRange.endSamples, mainGrain.position);
       }
 
       this.loopWrapped = false;
@@ -1298,20 +1296,20 @@ export class SamplePlayerVoice {
       targetRegion.direction = positionParams.loopStartSamples > effectiveLoopEndSamples ? -1 : 1;
 
       const canStretch = this.timestretch.canStretch;
-      const playing = current.active;
-      // The loop starts once the playhead, and the original-speed position if stretch
-      // is available, have reached the target region.
+      const playing = mainGrain.active;
+      // Wait for the main grain to reach the loop. When stretch is available,
+      // the playhead must also have reached it.
       if (
         playing &&
         this.loopEnabled &&
-        !(canStretch && isApproaching(passes.position, approachDirection, targetRegion))
+        !(canStretch && isApproaching(playhead.position, approachDirection, targetRegion))
       ) {
-        passes.enterLoop(current.position, approachDirection, targetRegion);
+        playhead.enterLoop(mainGrain.position, approachDirection, targetRegion);
       }
-      const inLoop = this.loopEnabled && passes.isLoopPass;
+      const inLoop = this.loopEnabled && playhead.inLoop;
       this.#inLoop = inLoop;
       // Use the target region until loop entry, then follow the active region.
-      const loopRegion = inLoop ? passes.activeRegion : targetRegion;
+      const loopRegion = inLoop ? playhead.activeRegion : targetRegion;
       this.loopRegion = loopRegion;
 
       this.#smoothedPanDrift +=
@@ -1323,18 +1321,18 @@ export class SamplePlayerVoice {
       );
 
       const timestretchActive = !(inLoop && loopRegion.isPitchLoop) && canStretch;
-      // The transport's speed in source samples per output sample. Reads move at the
-      // playback rate; stretch keeps the transport at the original speed.
+      // The playhead's speed in source samples per output sample. Reads move at the
+      // playback rate; stretch keeps the playhead at the original speed.
       const speed = timestretchActive ? 1 : Math.abs(playbackRate);
 
       if (playing) {
-        passes.pullEndIn(
-          passes.direction(approachDirection),
+        playhead.pullEndIn(
+          playhead.direction(approachDirection),
           this.loopEnabled,
           trimRange,
           this.#loopShrinkLength,
         );
-        this.#passEdge(
+        this.#handleBoundary(
           approachDirection,
           targetRegion,
           trimRange,
@@ -1346,23 +1344,23 @@ export class SamplePlayerVoice {
       } else if (this.grains.isSilent) {
         return this.#halt();
       }
-      // After #passEdge so voice/range reports match the region selected at this edge.
+      // After #handleBoundary so voice/range reports match the region selected at this edge.
       this.isInPitchLoop = inLoop && loopRegion.isPitchLoop;
-      const direction = passes.direction(approachDirection);
+      const direction = playhead.direction(approachDirection);
       const playbackStep = direction * Math.abs(playbackRate);
-      // Next sample's envelope timing uses the transport rate that produced its loop state.
+      // Next sample's envelope timing uses the playhead rate that produced its loop state.
       this.#loopRate = speed;
 
       const timestretchJumpTarget = this.timestretch.prepareJump(
         timestretchActive,
-        current.position,
-        passes.position,
+        mainGrain.position,
+        playhead.position,
         playbackStep,
         inLoop ? loopRegion.start : trimRange.startSamples,
         inLoop ? Math.min(trimRange.endSamples, loopRegion.end) : trimRange.endSamples,
       );
 
-      if (current.active && this.#grainMix > 0) {
+      if (mainGrain.active && this.#grainMix > 0) {
         const regionStart = inLoop ? loopRegion.start : trimRange.startSamples;
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, loopRegion.end)
@@ -1370,7 +1368,7 @@ export class SamplePlayerVoice {
         let loop = null;
         if (inLoop && this.#grainLoop) {
           // A copy of the initial region, wrapping the way the playhead settles into.
-          const initialRegion = passes.initialRegion;
+          const initialRegion = playhead.initialRegion;
           loop = this.#grainLoopRegion;
           loop.start = initialRegion.start;
           loop.length = initialRegion.length;
@@ -1386,21 +1384,21 @@ export class SamplePlayerVoice {
           regionStart,
           regionEnd,
           loop || direction > 0 ? -Infinity : trimRange.startSamples,
-          loop ? passes.activeRegion.tailEnd : direction < 0 ? Infinity : trimRange.endSamples,
+          loop ? playhead.activeRegion.tailEnd : direction < 0 ? Infinity : trimRange.endSamples,
           loop,
         );
       }
 
-      this.#playheadMixGain = glideTo(
-        this.#playheadMixGain,
-        playheadMixTarget,
+      this.#mainGrainMixGain = glideTo(
+        this.#mainGrainMixGain,
+        mainGrainMixTarget,
         this.#grainMixCoefficient,
       );
       this.#grainMixGain = glideTo(this.#grainMixGain, grainMixTarget, this.#grainMixCoefficient);
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
       this.#collectMixInputs(
-        audibleGain(current.position, -Infinity, passes.activeRegion.tailEnd),
-        this.#playheadMixGain,
+        audibleGain(mainGrain.position, -Infinity, playhead.activeRegion.tailEnd),
+        this.#mainGrainMixGain,
         this.#grainMixGain,
       );
       // Generate output for each channel
@@ -1421,16 +1419,16 @@ export class SamplePlayerVoice {
 
       if (!timestretchActive) {
         this.timestretch.reset();
-        // The one place a read moves the transport: after stretching, it jumps to what is
-        // audible: at most one period, more where a keytracked loop runs past trim (jumps
-        // stop at trim). A crossfade handoff instead thumps (reads out of phase).
-        if (this.#stretching) passes.moveTo(current.position);
+        // When stretching ends, align the playhead with the main grain to avoid a thump.
+        // The gap can exceed one period when a keytracked loop extends beyond trim,
+        // because period jumps stop at trim.
+        if (this.#stretching) playhead.moveTo(mainGrain.position);
       }
-      passes.advance(direction * speed);
-      // While stretching, the playhead follows the transport in period jumps.
-      current.position = timestretchActive
-        ? this.timestretch.advance(current.position, playbackStep, timestretchJumpTarget)
-        : passes.position;
+      playhead.advance(direction * speed);
+      // While stretching, the main grain follows the playhead in period jumps.
+      mainGrain.position = timestretchActive
+        ? this.timestretch.advance(mainGrain.position, playbackStep, timestretchJumpTarget)
+        : playhead.position;
       this.#stretching = timestretchActive;
     }
 

@@ -34,7 +34,7 @@ describe('loop position glide timing', () => {
     const runs = await Promise.all(
       [0, 0.125].map(async (lengthGlideSeconds) => {
         const { process } = await setup(0.02, lengthGlideSeconds);
-        // Past the first 0.004 s pass, so the next one is latched mid-glide
+        // Past the first 0.004 s region, so the next one is latched mid-glide
         return process(0.1, 0.104, 256);
       }),
     );

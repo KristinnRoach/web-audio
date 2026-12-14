@@ -1,6 +1,6 @@
 // Audio-thread breakpoint envelope: walks an EnvelopeShape (see
 // nodes/modulators/envelope/envelope-shape.ts) one sample at a time, as unitless
-// values. Routing and units belong to voice-envelopes.js.
+// values. The caller chooses the units and where to apply the values.
 // ponytail: no loop restart bridge yet; a loop restart that cuts a pass mid-shape
 // steps to point 0.
 

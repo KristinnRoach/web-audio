@@ -17,7 +17,7 @@ const spawned = (pool: GrainPool, i: number) => ofKind(pool, SPAWNED_GRAIN)[i];
 describe('GrainPool', () => {
   it('fades each grain over its length in source samples at any rate', () => {
     const fade = new GrainPool();
-    fade.current.position = 100;
+    fade.mainGrain.position = 100;
     fade.fadeOut(-1, 8);
     expect(outgoing(fade, 0).mix).toBe(0);
     fade.advance(2);
@@ -29,10 +29,10 @@ describe('GrainPool', () => {
 
   it('keeps overlapping grains oldest first and drops finished ones', () => {
     const fade = new GrainPool();
-    fade.current.position = 100;
+    fade.mainGrain.position = 100;
     fade.fadeOut(1, 4);
     fade.advance(1);
-    fade.current.position = 200;
+    fade.mainGrain.position = 200;
     fade.fadeOut(1, 8, 1000);
     expect(fade.outgoingCount).toBe(2);
     expect(outgoing(fade, 1).position).toBe(200);
@@ -43,7 +43,7 @@ describe('GrainPool', () => {
 
   it('ignores fades shorter than a sample', () => {
     const fade = new GrainPool();
-    fade.current.position = 100;
+    fade.mainGrain.position = 100;
     fade.fadeOut(1, 0.5);
     expect(fade.outgoingCount).toBe(0);
   });
@@ -80,7 +80,7 @@ describe('GrainPool', () => {
     expect(pool.spawn(999, 1, 1, 0, 4, 1)).toBe(false);
     expect(pool.spawnedCount).toBe(MAX_SPAWNED_GRAINS);
 
-    pool.endCurrent();
+    pool.endMainGrain();
     expect(pool.isSilent).toBe(false);
     for (let i = 0; i < 4; i++) pool.advance(1);
     expect(pool.isSilent).toBe(true);
@@ -259,7 +259,7 @@ describe('spawned grains (grainMix)', () => {
     expect(processor.voice.grains.spawnedCount).toBe(0);
   });
 
-  it('glides back to the playhead alone when grainMix drops to 0', async () => {
+  it('glides back to the main grain alone when grainMix drops to 0', async () => {
     const source = new Float32Array(48_000).fill(0.6);
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
@@ -276,7 +276,7 @@ describe('spawned grains (grainMix)', () => {
     };
     block(2400); // mid-window: the grain is at full gain
     send({ type: 'voice:setGrainMix', value: 0 });
-    block(9600); // the mix glides back to the playhead alone
+    block(9600); // the mix glides back to the main grain alone
     const steps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
     expect(Math.max(...steps)).toBeLessThan(0.002);
     expect(output.at(-1)).toBeCloseTo(0.6, 3);
@@ -323,10 +323,10 @@ describe('spawned grains (grainMix)', () => {
         .filter((msg) => msg.type === 'voice:ended')
         .map((msg) => msg.triggerId);
 
-    // Short 10 ms one-shot: playhead reaches trimEnd while the 100 ms spawned grain is still active.
+    // Short 10 ms one-shot: main grain reaches trimEnd while the 100 ms spawned grain is still active.
     const params = makeParameters({ trimStart: 0, trimEnd: 0.01 });
     processor.process([], [[new Float32Array(1000), new Float32Array(1000)]], params);
-    expect(processor.voice.grains.current.active).toBe(false);
+    expect(processor.voice.grains.mainGrain.active).toBe(false);
     expect(processor.voice.grains.spawnedCount).toBe(1);
     expect(endedIds()).toEqual([]);
 
@@ -355,7 +355,7 @@ describe('spawned grains (grainMix)', () => {
       makeParameters({ trimStart: 0.5, trimEnd: 0.52, loopDurationDriftAmount: 0 }),
     );
 
-    // After the 20 ms trim (960 frames) + the playhead's short edge fade (<= 240 frames),
+    // After the 20 ms trim (960 frames) + the main grain's short edge fade (<= 240 frames),
     // spawned grains continue backward past trimStart for ~75 ms and must remain muted.
     let tailPeak = 0;
     for (let i = 1500; i < left.length; i++) {
@@ -364,7 +364,7 @@ describe('spawned grains (grainMix)', () => {
     expect(tailPeak).toBe(0);
   });
 
-  it('crossfades playhead and spawned grains with grainMix (0 = playhead, 1 = grains only)', async () => {
+  it('crossfades main grain and spawned grains with grainMix (0 = main grain, 1 = spawned grains only)', async () => {
     const source = new Float32Array(48_000).fill(0.6);
     const run = async (mix: number) => {
       const processor = await startProcessor();
@@ -390,7 +390,7 @@ describe('spawned grains (grainMix)', () => {
     expect(dry.left[2400]).toBeCloseTo(0.6, 4);
 
     // At grainMix = 1: single 4800-frame box grain sounds at 0.6, then silence once it ends
-    // while the playhead is still active (next spawn is at least 0.5 s away).
+    // while the main grain is still active (next spawn is at least 0.5 s away).
     const wet = await run(1);
     expect(wet.left[2400]).toBeCloseTo(0.6, 4);
     expect(wet.left[5500]).toBeCloseTo(0, 6);
@@ -454,7 +454,7 @@ describe('spawned grains (grainMix)', () => {
     expect(hann[1200] / hann[2400]).toBeCloseTo(0.5, 3);
   });
 
-  it('matches the playhead level at grainMix = 1 with default fades and spread', async () => {
+  it('matches the main grain level at grainMix = 1 with default fades and spread', async () => {
     // Seeded noise, so grains at different starts and rates don't correlate. Low-passed
     // (~2 kHz), since interpolating between samples dulls white noise.
     let seed = 1;
@@ -525,7 +525,7 @@ describe('spawned grains (grainMix)', () => {
       }
     };
 
-    // In a loop pass [0.2, 0.4], offset is -0.25 * 0.2 = -0.05 -> wraps from 0.2 to 0.35.
+    // Inside the loop [0.2, 0.4], offset is -0.25 * 0.2 = -0.05 -> wraps from 0.2 to 0.35.
     expect(await spawnStart(true)).toBeCloseTo(0.35, 3);
     // Without loop, trim range [0.1, 0.5]: offset is -0.25 * 0.4 = -0.1 -> wraps from 0.1 to 0.4.
     expect(await spawnStart(false)).toBeCloseTo(0.4, 3);
@@ -601,7 +601,7 @@ describe('loop jump crossfade', () => {
     expect(Math.min(...output.subarray(16))).toBeCloseTo(1, 4);
   });
 
-  it('sizes a stretched loop-move fade from the grain rate, not the stretch transport rate', async () => {
+  it('sizes a stretched loop-move fade from the grain rate, not the playhead speed', async () => {
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({

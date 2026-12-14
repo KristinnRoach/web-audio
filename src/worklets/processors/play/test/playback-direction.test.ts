@@ -179,7 +179,7 @@ describe('loop types', () => {
     expect(cycle[1] - cycle[0]).toBe(1);
   });
 
-  it('switching off a reverse loop finishes the pass, turns back and plays out the tail', async () => {
+  it('reaches the boundary, turns back and plays out the tail after a reverse loop is disabled', async () => {
     const { processor, send } = await startRamp('forward', true);
     const before = trace(processor, reverseLoop, 900);
     expect(before.slice(-2)).toEqual([602, 601]);
@@ -192,7 +192,7 @@ describe('loop types', () => {
     expect(processor.voice.isPlaying).toBe(false);
   });
 
-  it('shortening the loop after turning looping off does not cut the finishing pass short', async () => {
+  it('shortening the loop after turning looping off keeps the active boundary', async () => {
     const { processor, send } = await startRamp('forward', true);
     trace(processor, reverseLoop, 900); // descending inside [375, 750), at 600
 
@@ -208,7 +208,7 @@ describe('loop types', () => {
     expect(processor.voice.isPlaying).toBe(false);
   });
 
-  it('toggling looping within a pass keeps the ping-pong turn', async () => {
+  it('toggling looping before reaching the boundary keeps the ping-pong turn', async () => {
     const { processor, send } = await startRamp('reverse', true, true);
     trace(processor, forwardLoop, 850); // turned at 375, now moving forward
 

@@ -20,7 +20,7 @@ export type TestProcessor = {
     playheadPosition: number;
     minRangeSamples: number;
     readonly grains: {
-      readonly current: { position: number; active: boolean };
+      readonly mainGrain: { position: number; active: boolean };
       readonly outgoingCount: number;
       readonly spawnedCount: number;
       readonly size: number;

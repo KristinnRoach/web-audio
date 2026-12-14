@@ -30,10 +30,10 @@ Internal to the worklet (`src/worklets/processors/play/`). The public API is `Sa
 
 How `SamplePlayerVoice` turns `loopStart`/`loopEnd` into what it plays (`engine/loop-*.js`, `sample-player-voice.js`).
 
-- **Region** (`PlaybackRegion`): A section of the source described by its start and length in samples, plus loop settings. A **pass** is one trip through a region.
+- **Region** (`PlaybackRegion`): A section of the source described by its start and length in samples, plus loop settings.
   - **Target region** (`#targetRegion`): What the requested loop (`loopStart` and `loopEnd` in seconds) becomes after trim, quantize, glide, keytrack and drift.
-  - **Initial region** (`initialRegion`): The bounds at the start of a pass. The first pass uses trim. Each loop pass takes a copy of the target region.
-  - **Active region** (`activeRegion`): Starts as a copy of the initial region and can shrink during the pass. The `loop:range` report follows the target region before loop entry and the active region in the loop.
+  - **Initial region** (`initialRegion`): A snapshot of the trim bounds at note start or the target region at loop entry and each wrap or turn.
+  - **Active region** (`activeRegion`): Starts as a copy of the initial region and can shrink as the playhead moves. The `loop:range` report follows the target region before loop entry and the active region in the loop.
 - **Pitch loop vs time loop**: Decided once from the requested loop's length. A **pitch loop** is at or below the pitch cutoff, so it repeats fast enough to sound as a tone; it can be quantized and glided. A **time loop** is longer and repeats a passage; it can be keytracked.
   - _Avoid_: "audio-rate loop" or "short loop" for a pitch loop.
 - **Pitch cutoff**: The longest loop that counts as a pitch loop: the longest loop quantize period, else about 31 ms (one cycle of C1). In code: `pitchCutoff`.
@@ -42,25 +42,24 @@ How `SamplePlayerVoice` turns `loopStart`/`loopEnd` into what it plays (`engine/
   - _Avoid_: "scale" for this list.
 - **Loop length glide vs loop position glide**: How quickly a pitch loop moves to a new length (`setLoopLengthGlide`) or a new start (`setLoopPositionGlide`). Both are time constants in seconds; 0 steps at once.
 - **Keytrack loop**: Controls how a time loop's length follows the played note (`keytrackLoopAmount`, 0–1). With resampling, 0 keeps the length fixed in samples and 1 keeps the duration fixed in seconds across notes. With period stretching active, 0 keeps the duration fixed in seconds and 1 makes the duration shorter at higher notes and longer at lower notes.
-- **Loop drift**: Small random changes to the loop end, rolled again every few passes so repeats sound less mechanical (`loopDurationDriftAmount`).
+- **Loop drift**: Small random changes to the loop end, rolled again every few wraps or turns so repeats sound less mechanical (`loopDurationDriftAmount`).
   - _Not to confuse with_: **pan drift**, the same idea applied to stereo position.
 - **Loop mode**: How the playhead passes a loop edge. **Forward** jumps to the other edge (**wrap**). **Reverse** (loop start after loop end) turns around once, then wraps. **Ping-pong** turns around at every edge (**turn**). Reported as `loopMode`; set by loop point order and `voice:setLoopPingPong`.
   - _Not to confuse with_: **playback direction**, which sets which way the playhead approaches the loop. Both can be `'reverse'` and they combine, so say "reverse loop" or "reverse playback", never bare "reverse".
   - _Avoid_: "backward" for the loop mode.
-- **Loop crossfade**: The grain fade at a wrap or turn. Lasts a fraction of the pass, or `LOOP_MOVE_CROSSFADE_SECONDS` of output time when the loop moves to a new start.
+- **Loop crossfade**: The grain fade at a wrap or turn. Lasts up to a quarter of the initial region length, or `LOOP_MOVE_CROSSFADE_SECONDS` of output time when the loop moves to a new start.
 
 ## Playback
 
-How a voice reads the source (`engine/grain-pool.js`, `engine/pass-scheduler.js`).
+How a voice reads the source (`engine/grain-pool.js`, `engine/playhead.js`).
 
-- **Grain**: One read of the source: a position, a direction and a fade. The **playhead** is the current grain; at an edge it hands off to an **outgoing grain** that reads on past the edge and fades out. A **spawned grain** is a finite windowed read (Hann taper, random start, detune and pan) layered alongside the playhead. With **grain loop** on, a spawned grain that starts in a loop pass wraps or turns inside its own copy of the initial region, fading a **tail** read at each edge. Public `grain*` controls and `voice:grains` refer to spawned grains.
+- **Playhead** (`Playhead`): Tracks a voice’s position and direction. Its position is `initialRegion.start + phase` in source samples. At a boundary it wraps, turns, continues to the trim end or stops.
+- **Main grain** (`grains.mainGrain`): Reads the recording at the playhead position. During period stretch it jumps by whole periods to stay near the playhead. The displayed position (`voice.playheadPosition`) follows the main grain.
+- **Grain**: One read of the source. An **outgoing grain** continues from the main grain’s old position and fades out. A **spawned grain** is a finite windowed read layered alongside the main grain, with its own start, detune and pan. With **grain loop** on, a grain spawned inside the loop wraps or turns in its own copy of the initial region, fading a **tail** read at each edge. Public `grain*` controls and `voice:grains` refer to spawned grains.
   - _Avoid_: "read window" or "`Window`" for a grain.
 - **Mix input**: One contribution to a single output frame. The voice collects a source position, gain, rate ratio and pan for each contribution, then sums the inputs for each channel. A grain and its fading tail can contribute two inputs.
-- **Grain pool**: `GrainPool`. The playhead and one ordered list of grains: up to `MAX_OUTGOING_GRAINS` outgoing grains (mixed newest inside oldest, faded over source samples) and up to `MAX_SPAWNED_GRAINS` spawned grains (summed additively, windowed over output frames). Each grain is heard only inside its audible range.
-- **Pass**: One run of playback that ends at an edge in its direction of travel. A note's first pass runs from the note start toward the trim end; each **loop pass** plays the active region.
-- **Transport**: Where the note is in its passes: a **phase** in source samples from the initial region's start (`initialRegion.start + phase`). The playhead reads at the transport, or near it in period jumps while timestretch is stretching (the original-speed position). `playheadPosition` is derived from it.
-- **Pass scheduler**: `PassScheduler`. Owns the transport and decides what happens at each pass's edge: wrap or turn into the next loop pass, play on to the trim end (loop turned off), or stop at the note's last edge. Every edge that moves or stops the playhead uses the same grain fade.
-- **Shrink only**: An edit can pull the current pass's end in, never push it out. Trim pulls a first pass's end in; a shorter target region shortens a loop pass. If the transport is already past the new end, the pass ends now. A gliding loop length is heard from the next pass; trim, the `loopEnd` envelope and a length step (`loopLengthGlide` 0) shrink the pass at once.
+- **Grain pool**: `GrainPool`. The main grain and one ordered list of grains: up to `MAX_OUTGOING_GRAINS` outgoing grains (mixed newest inside oldest, faded over source samples) and up to `MAX_SPAWNED_GRAINS` spawned grains (summed additively, windowed over output frames). Each grain is heard only inside its audible range.
+- **Shrink only**: Edits can pull the active boundary inward. If the playhead is already past it, the boundary takes effect immediately. Loop moves, extensions and length glide take effect at the next wrap or turn. Trim, the `loopEnd` envelope and a length step (`loopLengthGlide` 0) can shorten the active region immediately.
 - **Timestretch**: Changes playback duration without changing pitch (`timestretch` in the voice, `setTimestretchMode`). The implementation is swappable per mode; say "timestretch" unless a mode matters. Its **fade head** is the read that fades out after a jump.
   - **Period stretch**: The `'period'` mode (`PeriodLockStretcher`): repeats or skips whole pitch periods.
   - _Avoid_: bare "stretcher", and "stretch" for anything that isn't timestretch.

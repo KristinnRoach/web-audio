@@ -1,89 +1,11 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { BreakpointEnvelope } from '../engine/breakpoint-envelope.js';
+import { adsr } from '../../../shared/dsp/test/adsr';
 import { SamplePlayerVoice } from '../engine/sample-player-voice.js';
 import { VoiceEnvelopes } from '../engine/voice-envelopes.js';
 import { makeParameters } from './range-test-helpers';
 import type { EnvelopeShape } from '../../../../nodes/modulators/envelope';
 
 const SR = 1000;
-
-const adsr = (mode: EnvelopeShape['mode']['type']): EnvelopeShape => ({
-  points: [
-    { time: 0, value: 0 },
-    { time: 0.01, value: 1, curve: 'exponential' },
-    { time: 0.02, value: 0.5 },
-    { time: 0.03, value: 0 },
-  ],
-  mode: { type: mode },
-  sustainPoint: 2,
-  releasePoint: 2,
-});
-
-const run = (env: BreakpointEnvelope, frames: number) =>
-  Array.from({ length: frames }, () => env.next());
-
-it('attacks, decays to sustain, holds, then releases to done', () => {
-  const env = new BreakpointEnvelope(SR);
-  env.shape = adsr('sustain');
-  env.trigger();
-  const held = run(env, 100);
-  expect(held[0]).toBe(0);
-  expect(held[10]).toBe(1);
-  expect(held[20]).toBe(0.5);
-  expect(held[99]).toBe(0.5);
-  expect(env.done).toBe(false);
-
-  env.release();
-  const tail = run(env, 10);
-  expect(tail[0]).toBe(0.5);
-  expect(tail[5]).toBeCloseTo(0.25);
-  expect(env.next()).toBe(0);
-  expect(env.done).toBe(true);
-});
-
-it('a held sustain glides to an edited sustain value', () => {
-  const env = new BreakpointEnvelope(SR);
-  env.shape = adsr('sustain');
-  env.trigger();
-  run(env, 30); // holding at 0.5
-
-  const shape = adsr('sustain');
-  env.shape = {
-    ...shape,
-    points: shape.points.map((p, i) => (i === 2 ? { ...p, value: 0.8 } : p)),
-  };
-  const glide = run(env, 100);
-  expect(glide[1]).toBeGreaterThan(0.5);
-  expect(glide[1]).toBeLessThan(0.6); // no step
-  expect(glide[99]).toBeCloseTo(0.8, 3);
-});
-
-it('a sustain edit mid-decay re-aims the decay without a step', () => {
-  const env = new BreakpointEnvelope(SR);
-  env.shape = adsr('sustain');
-  env.trigger();
-  const before = run(env, 15).at(-1)!; // halfway down the decay to 0.5
-
-  const shape = adsr('sustain');
-  env.shape = {
-    ...shape,
-    points: shape.points.map((p, i) => (i === 2 ? { ...p, value: 0.2 } : p)),
-  };
-  env.retarget();
-  const after = run(env, 10);
-  expect(Math.abs(after[0] - before)).toBeLessThan(0.1);
-  expect(after[6]).toBeCloseTo(0.2); // decay ends on the new value
-});
-
-it('loops the whole shape until release', () => {
-  const env = new BreakpointEnvelope(SR);
-  env.shape = adsr('loop');
-  env.trigger();
-  const out = run(env, 70);
-  expect(out[10]).toBe(1);
-  expect(out[40]).toBe(1); // second cycle's attack peak
-  expect(env.done).toBe(false);
-});
 
 it('drives the voice output and ends the note when the release tail does', () => {
   const posts: object[] = [];
@@ -310,7 +232,7 @@ it('updates timing with playback sync and gives loop sync precedence', () => {
 });
 
 it.each(['plain', 'detune param', 'detune envelope', 'period stretch'] as const)(
-  'fits loop sync to the loop transport with %s',
+  'fits loop sync to the playhead with %s',
   (source) => {
     const voice = new SamplePlayerVoice({
       sampleRate: SR,
