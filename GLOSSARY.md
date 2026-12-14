@@ -66,11 +66,7 @@ How a voice reads the source (`engine/grain-pool.js`, `engine/playhead.js`).
 
 ## Smoothing and glide
 
-How values move to a new target over time (`shared/dsp/smoothing.js`).
-
-- **Parameter smoothing**: Easing a control value toward a target so changes don't click. Name state and settings by the result (`smoothed`, `SMOOTHING_SECONDS`); name helpers by the method (`onePoleSmooth`), so new methods sit alongside instead of forcing a rename.
-  - **One-pole smoothing**: Moves a fixed fraction of the remaining distance each sample, so it approaches the target and never quite arrives. Set by a time constant in seconds: about 63% of the way after one, about 95% after three. An optional snap distance lands it exactly.
-  - _Not to confuse with_: **ramp**, a move over a fixed duration that ends exactly on its target (Web Audio `linearRampToValueAtTime`, `exponentialRampToValueAtTime`). A ramp is one way to smooth, not the general term.
-  - _Avoid_: "interpolation" (reading between samples or points), "slew" (strictly a fixed-rate limit), "lag", "de-zipper".
-- **Glide**: An audible, user-set move to a new pitch: note glide (`glideTime`) and loop length glide, because a pitch loop's length sets its pitch. A glide can be implemented with smoothing; internal declicking is smoothing, not glide.
-  - _Exception_: **loop position glide** moves the loop start, which changes timbre, not pitch. It keeps the name to pair with loop length glide in the public API.
+- **Smoothing**: Moving a value toward a target over time so changes don't click (`shared/dsp/smoothing.js`). Name helpers by method (`onePoleSmooth`), state by result (`smoothed`).
+  - _Avoid_: "interpolation", which means reading between samples or points.
+- **Ramp**: A move from A to B over a fixed duration.
+- **Glide**: Smoothing or a ramp between values heard as musical pitches, such as note glide and loop length and position glide.
