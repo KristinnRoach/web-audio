@@ -35,7 +35,7 @@ Per-voice source signals (before route conversion):
 
 ## Routes
 
-A target owns its value, mapping, limits and rounding. A route owns its source, target and depth. Routes from `midiNote` or `soundingMidiNote` also specify `rootNote`.
+A target owns its value, mapping, limits and rounding. A route owns its source, target and depth. Routes from `midiNote` or `soundingMidiNote` also specify `rootMidiNote`.
 
 ```js
 const targets = {
@@ -44,8 +44,8 @@ const targets = {
 };
 
 const routes = [
-  { source: 'midiNote', target: 'cutoff', rootNote: 60, depth: 1 },
-  { source: 'midiNote', target: 'pan', rootNote: 60, depth: 0.025 },
+  { source: 'midiNote', target: 'cutoff', rootMidiNote: 60, depth: 1 },
+  { source: 'midiNote', target: 'pan', rootMidiNote: 60, depth: 0.025 },
   { source: 'velocity', target: 'cutoff', depth: 2 },
 ];
 ```
@@ -58,10 +58,10 @@ A voice holds a fixed, preallocated list of routes. The main thread sends target
 
 ## Keytracking
 
-Keytracking routes the played note (`midiNote`) or sounding pitch (`soundingMidiNote`) to a target. Both use MIDI notes, including fractional notes for glide and pitch modulation. The route supplies root note and depth; the target supplies mapping. For exponential keytracking, the route offset is `(midiNote - rootNote) / 12`; for linear keytracking it is `midiNote - rootNote`. Raw MIDI-note numbers are never added directly as modulation offsets.
+Keytracking routes the played note (`midiNote`) or sounding pitch (`soundingMidiNote`) to a target. Both use MIDI notes, including fractional notes for glide and pitch modulation. The route supplies root note and depth; the target supplies mapping. For exponential keytracking, the route offset is `(midiNote - rootMidiNote) / 12`; for linear keytracking it is `midiNote - rootMidiNote`. Raw MIDI-note numbers are never added directly as modulation offsets.
 
-- **Exponential:** `value * 2 ** ((midiNote - rootNote) / 12 * depth)`. Depth 1 doubles the value per 12 semitones, 0 leaves it fixed, and -1 inverts tracking.
-- **Linear:** `value + (midiNote - rootNote) * depth`. Depth is target units per semitone, with 0 leaving the value fixed.
+- **Exponential:** `value * 2 ** ((midiNote - rootMidiNote) / 12 * depth)`. Depth 1 doubles the value per 12 semitones, 0 leaves it fixed, and -1 inverts tracking.
+- **Linear:** `value + (midiNote - rootMidiNote) * depth`. Depth is target units per semitone, with 0 leaving the value fixed.
 
 The two mappings scale the note differently so that depth 1 is full tracking on both kinds of pitch-like target: an octave per octave on frequency, a semitone per semitone on MIDI pitch.
 

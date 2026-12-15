@@ -13,7 +13,7 @@ import {
   PreProcessResults,
 } from '@/nodes/preprocessor/Preprocessor';
 
-import { isValidAudioBuffer, isMidiValue } from '@/utils';
+import { isValidAudioBuffer, isMidiValue, midiNoteToFrequency, transposeMidiNote } from '@/utils';
 import { GainStages, type AudioInput } from '@/nodes/LibNode';
 
 import {
@@ -128,7 +128,7 @@ export class SamplePlayer {
   #gainLFO: LFO | null = null;
   #pitchLFO: LFO | null = null;
 
-  #transposeSemitones = 0;
+  #coarseTransposeSemitones = 0;
   #fineTuneCents = 0;
 
   #glideTime: number = samplerParams.glide.defaultValue;
@@ -151,8 +151,8 @@ export class SamplePlayer {
 
   #syncGainLFOToMidiNote = false;
   #syncPitchLFOToMidiNote = false;
-  /** Last played note, so synced LFOs follow a transpose/fineTune too. */
-  #lastPlayedNote: number | null = null;
+  /** Last played MIDI note, so synced LFOs follow a transpose/fineTune too. */
+  #lastPlayedMidiNote: number | null = null;
 
   #useZeroCrossings = true;
   #interpolationMode: InterpolationMode | null = null;
@@ -228,9 +228,11 @@ export class SamplePlayer {
         worklet.port.onmessage = ({ data }) => this.#receive(data);
 
         this.#post({ type: 'pool:setLegato', value: this.#legato });
-        this.#post({ type: 'pool:setPitchOffset', value: this.#pitchOffset });
-        this.#voices.forEach((voice) => voice.effects.setPitchOffset(this.#pitchOffset, null));
-        this.#outBus.setPitchOffset(this.#pitchOffset, null);
+        this.#post({ type: 'pool:setTransposeSemitones', value: this.#transposeSemitones });
+        this.#voices.forEach((voice) =>
+          voice.effects.setTransposeSemitones(this.#transposeSemitones, null),
+        );
+        this.#outBus.setTransposeSemitones(this.#transposeSemitones, null);
         this.#post({ type: 'pool:setPitchEnabled', value: this.#pitchEnabled });
         if (this.#interpolationMode !== null) {
           this.#post({ type: 'voice:setInterpolation', value: this.#interpolationMode });
@@ -418,7 +420,7 @@ export class SamplePlayer {
       case 'voice:started': {
         // Stolen: the note it held ends without a report of its own.
         if (voice.midiNote !== null) this.#voiceStopped(voice);
-        const { midiNote, velocity, timestamp, glideTime, glideFromNote, triggerId } = report;
+        const { midiNote, velocity, timestamp, glideTime, glideFromMidiNote, triggerId } = report;
         Object.assign(voice, { midiNote, triggerId });
         this.#followNote(report, false);
         this.#emitFrom(voice, type, {
@@ -426,10 +428,10 @@ export class SamplePlayer {
           midiNote,
           velocity,
           timestamp,
-          glideFromNote,
+          glideFromMidiNote,
           glideTime,
         });
-        voice.effects.followNote(midiNote, { timestamp, glideTime, glideFromNote });
+        voice.effects.followNote(midiNote, { timestamp, glideTime, glideFromMidiNote });
         return;
       }
 
@@ -772,48 +774,52 @@ export class SamplePlayer {
     return this;
   }
 
-  /** Semitones added to every played note: transpose plus fine tune. */
-  get #pitchOffset() {
-    return this.#transposeSemitones + this.#fineTuneCents / 100;
+  /** Semitones added to every played MIDI note: transpose plus fine tune. */
+  get #transposeSemitones() {
+    return this.#coarseTransposeSemitones + this.#fineTuneCents / 100;
   }
 
   /** The bus and note-tracking LFOs follow each note the processor reports. */
   #followNote(report: any, retuned: boolean) {
     const { midiNote, timestamp, glideTime } = report;
-    this.#lastPlayedNote = midiNote;
-    this.#syncLFOsToNote(midiNote + this.#pitchOffset, Math.max(this.now, timestamp));
+    this.#lastPlayedMidiNote = midiNote;
+    this.#syncLFOsToMidiNote(
+      transposeMidiNote(midiNote, this.#transposeSemitones),
+      Math.max(this.now, timestamp),
+    );
     this.#outBus.followNote(midiNote, { timestamp, glideTime, retuned });
   }
 
-  #syncLFOsToNote(soundingNote: number, timestamp = this.now) {
+  #syncLFOsToMidiNote(transposedMidiNote: number, timestamp = this.now) {
     if (this.#syncGainLFOToMidiNote)
-      this.#gainLFO?.setMusicalNote(soundingNote, { divisor: 4, timestamp });
+      this.#gainLFO?.setMusicalNote(transposedMidiNote, { divisor: 4, timestamp });
     if (this.#syncPitchLFOToMidiNote) {
-      this.#pitchLFO?.setMusicalNote(soundingNote, { divisor: 4, timestamp });
+      this.#pitchLFO?.setMusicalNote(transposedMidiNote, { divisor: 4, timestamp });
     }
   }
 
-  #applyPitchOffset(): this {
-    const offset = this.#pitchOffset;
-    this.#post({ type: 'pool:setPitchOffset', value: offset });
-    this.#voices.forEach((voice) => voice.effects.setPitchOffset(offset, voice.midiNote));
-    if (this.#lastPlayedNote !== null) this.#syncLFOsToNote(this.#lastPlayedNote + offset);
-    this.#outBus?.setPitchOffset(offset, this.#lastPlayedNote);
+  #applyTranspose(): this {
+    const semitones = this.#transposeSemitones;
+    this.#post({ type: 'pool:setTransposeSemitones', value: semitones });
+    this.#voices.forEach((voice) => voice.effects.setTransposeSemitones(semitones, voice.midiNote));
+    const lastMidiNote = this.#lastPlayedMidiNote;
+    if (lastMidiNote !== null) this.#syncLFOsToMidiNote(transposeMidiNote(lastMidiNote, semitones));
+    this.#outBus?.setTransposeSemitones(semitones, lastMidiNote);
     return this;
   }
 
   /** Musical transposition. Sums with fineTune() into one offset that retunes held voices too. */
   transpose(semitones: number): this {
     if (!Number.isFinite(semitones)) return this;
-    this.#transposeSemitones = semitones;
-    return this.#applyPitchOffset();
+    this.#coarseTransposeSemitones = semitones;
+    return this.#applyTranspose();
   }
 
   /** Tuning correction in cents. Sums with transpose(). */
   fineTune(cents: number): this {
     if (!Number.isFinite(cents)) return this;
     this.#fineTuneCents = cents;
-    return this.#applyPitchOffset();
+    return this.#applyTranspose();
   }
 
   /**
@@ -825,9 +831,9 @@ export class SamplePlayer {
    */
   async commitPitch(): Promise<AudioBuffer | null> {
     this.#assertNotDisposed();
-    const transpose = this.#transposeSemitones;
+    const transpose = this.#coarseTransposeSemitones;
     const fineTune = this.#fineTuneCents;
-    const semitones = this.#pitchOffset;
+    const semitones = this.#transposeSemitones;
     if (!this.#buffer || semitones === 0) return null;
     const pitched = resampleForPitch(this.context, this.#buffer, semitones);
     const loaded = await this.#loadAudio(pitched, { skipPreProcessing: true }, true);
@@ -835,15 +841,15 @@ export class SamplePlayer {
     if (!loaded) return null;
     // Subtract what was baked rather than zeroing, so a transpose() or
     // fineTune() made during the reload is kept.
-    this.#transposeSemitones -= transpose;
+    this.#coarseTransposeSemitones -= transpose;
     this.#fineTuneCents -= fineTune;
-    this.#applyPitchOffset();
+    this.#applyTranspose();
     this.#sendUpstreamMessage('pitch:committed', { semitones });
     return loaded;
   }
 
   get transposedBySemitones() {
-    return this.#transposeSemitones;
+    return this.#coarseTransposeSemitones;
   }
 
   get fineTuneCents() {
@@ -855,8 +861,8 @@ export class SamplePlayer {
     const periods: number[] = [];
     for (let octave = lowestOctave; octave <= highestOctave; octave++) {
       for (const interval of scale) {
-        const midi = (octave + 1) * 12 + interval;
-        periods.push(1 / (440 * 2 ** ((midi - 69) / 12)));
+        const midiNote = (octave + 1) * 12 + interval;
+        periods.push(1 / midiNoteToFrequency(midiNote));
       }
     }
     return periods.sort((a, b) => a - b);

@@ -11,7 +11,7 @@ function setup(voiceCount = 2) {
       start: vi.fn(),
       stop: vi.fn(),
       release: vi.fn(),
-      setNoteRate: vi.fn(),
+      setTuningMultiplier: vi.fn(),
     };
     const post = vi.fn();
     const slot = pool.addVoice(voice, { postMessage: post });
@@ -95,17 +95,16 @@ describe('VoicePool', () => {
     expect(slots[1].voice.start).not.toHaveBeenCalled();
   });
 
-  it('works out note rates from the pitch settings and glides from the last note applied', () => {
+  it('works out tuning multipliers from the pitch settings and glides from the last note applied', () => {
     const { pool, slots, noteOn } = setup(1);
     const [{ slot, voice }] = slots;
-    pool.setPitchOffset(12, 0);
+    pool.setTransposeSemitones(12, 0);
     noteOn(60, 0, 0.1);
     pool.advance(1);
     // The first note glides from middle C, as the player's first note always has.
     expect(voice.start).toHaveBeenLastCalledWith(60, 0, {
-      midiNote: 60,
       velocity: undefined,
-      noteRate: 2,
+      tuningMultiplier: 2,
       glideFrom: 2,
       glideSeconds: 0.1,
     });
@@ -115,13 +114,12 @@ describe('VoicePool', () => {
     noteOn(72, 1, 0.1);
     pool.advance(2);
     expect(voice.start.mock.lastCall?.[2]).toEqual({
-      midiNote: 72,
       velocity: undefined,
-      noteRate: 1,
+      tuningMultiplier: 1,
     });
     // The node still hears where the note glides from, for its effects.
     expect(slots[0].post).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: 'voice:started', glideFromNote: 60 }),
+      expect.objectContaining({ type: 'voice:started', glideFromMidiNote: 60 }),
     );
   });
 
@@ -134,7 +132,7 @@ describe('VoicePool', () => {
     noteOn(72, 3, 0.2);
     pool.advance(10);
 
-    expect(slots[0].voice.setNoteRate.mock.calls).toEqual([
+    expect(slots[0].voice.setTuningMultiplier.mock.calls).toEqual([
       [1, 2 ** (4 / 12), 0.2],
       [2, 1, 0.2],
     ]);
@@ -155,7 +153,7 @@ describe('VoicePool', () => {
     pool.schedule({ type: 'pool:noteOff', midiNote: 64, timestamp: 3 });
     pool.advance(10);
 
-    expect(slots[0].voice.setNoteRate.mock.calls.slice(1)).toEqual([
+    expect(slots[0].voice.setTuningMultiplier.mock.calls.slice(1)).toEqual([
       [2, 1, 0.2],
       [3, 1, 0],
     ]);
@@ -165,12 +163,12 @@ describe('VoicePool', () => {
     const { pool, slots, noteOn } = setup();
     noteOn(60, 0);
     pool.advance(1);
-    const [held, idle] = slots.map(({ voice }) => voice.setNoteRate);
+    const [held, idle] = slots.map(({ voice }) => voice.setTuningMultiplier);
 
-    pool.setPitchOffset(12, 1);
-    pool.setPitchOffset(12, 1);
+    pool.setTransposeSemitones(12, 1);
+    pool.setTransposeSemitones(12, 1);
     pool.setPitchEnabled(false, 2);
-    pool.setPitchOffset(-12, 3);
+    pool.setTransposeSemitones(-12, 3);
     pool.setPitchEnabled(true, 4);
 
     expect(held.mock.calls).toEqual([
@@ -205,11 +203,11 @@ describe('sample-player processor voices', () => {
     const { SamplePlayerProcessor } = await import('../sample-player-processor.js');
     const processor = new (SamplePlayerProcessor as any)();
     const start = vi.spyOn(processor.voice, 'start');
-    processor.port.onmessage({ data: { type: 'pool:setPitchOffset', value: 12 } });
+    processor.port.onmessage({ data: { type: 'pool:setTransposeSemitones', value: 12 } });
     processor.port.onmessage({
       data: { type: 'voice:start', voice: 0, triggerId: 1, timestamp: 0, midiNote: 60 },
     });
-    expect(start.mock.lastCall?.[2]).toMatchObject({ noteRate: 2 });
+    expect(start.mock.lastCall?.[2]).toMatchObject({ tuningMultiplier: 2 });
   });
 
   it('reports completion when a buffer swap clears playback with a scheduled stop', async () => {

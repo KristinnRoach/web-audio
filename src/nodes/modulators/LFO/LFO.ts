@@ -5,6 +5,7 @@ import {
   isCustomLibWaveform,
 } from '@/utils/audiodata/generate/generateWaveform';
 import { maxSafeHz } from '@/nodes/params/audioparam-utils';
+import { midiNoteToFrequency } from '@/utils/music-theory/utils/core-utils';
 
 const NOISE_WAVEFORMS: ReadonlySet<string> = new Set([
   'white-noise',
@@ -162,7 +163,7 @@ export class LFO {
     // Noise only (#rateDivisor is 1 for other waveforms): undo the noise slowdown so the
     // noise pattern repeats at the note rate, which is what makes it sound pitched.
     const toRate = (h: number) => Math.min(h / divisor, ceiling) * this.#rateDivisor;
-    const scaledHz = toRate(440 * Math.pow(2, (midiNote - 69) / 12));
+    const scaledHz = toRate(midiNoteToFrequency(midiNote));
 
     if (glideTime <= 0.001) {
       this.setFrequency(scaledHz, timestamp);
@@ -170,7 +171,7 @@ export class LFO {
     }
 
     if (options.glideFromMidiNote) {
-      const fromScaledHz = toRate(440 * Math.pow(2, (options.glideFromMidiNote - 69) / 12));
+      const fromScaledHz = toRate(midiNoteToFrequency(options.glideFromMidiNote));
       this.setFrequency(fromScaledHz, timestamp);
     }
     // todo: test diff ramp methods

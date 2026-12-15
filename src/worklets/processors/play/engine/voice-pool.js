@@ -1,4 +1,8 @@
-import { midiToPlaybackRate } from '@/utils/music-theory/utils/core-utils.ts';
+import {
+  DEFAULT_ROOT_MIDI_NOTE,
+  midiNoteToRateMultiplier,
+  transposeMidiNote,
+} from '@/utils/music-theory/utils/core-utils.ts';
 import { VoiceAllocator } from './voice-allocator.js';
 
 /**
@@ -21,11 +25,11 @@ class VoiceSlot {
     return this.state === 'PLAYING' && this.voice.loopEnabled && this.voice.isInPitchLoop;
   }
 
-  start(triggerId, timestamp, note = {}) {
+  start(triggerId, timestamp, midiNote, options = {}) {
     this.state = 'PLAYING';
-    this.midiNote = note.midiNote ?? null;
+    this.midiNote = midiNote ?? null;
     this.triggerTimestamp = timestamp ?? 0;
-    this.voice.start(triggerId, timestamp, note);
+    this.voice.start(triggerId, timestamp, options);
   }
 
   release(timestamp) {
@@ -50,17 +54,17 @@ class VoiceSlot {
  * note sounds, not when it was scheduled. Each slot reports what happened to
  * its node (`voice:started`, `voice:retuned`, `voice:releasing`).
  *
- * It also holds the pitch settings and works out every note's playback rate.
+ * It also holds the pitch settings and works out every note's tuning multiplier.
  */
 export class VoicePool {
   allocator = new VoiceAllocator();
-  /** Semitones added to every played note. */
-  #pitchOffset = 0;
+  /** Semitones added to every played MIDI note. */
+  #transposeSemitones = 0;
   /** Off plays every note at rate 1. */
   #pitchEnabled = true;
   #queue = [];
-  // The played note a new note glides from, updated as events are applied.
-  #glideOrigin = 60;
+  // The played MIDI note a new note glides from, updated as events are applied.
+  #glideOriginMidiNote = DEFAULT_ROOT_MIDI_NOTE;
 
   addVoice(voice, { postMessage }) {
     const slot = new VoiceSlot(voice, postMessage);
@@ -94,27 +98,31 @@ export class VoicePool {
     this.#queue[low] = event;
   }
 
-  /** A played note's rate under the current pitch settings. */
-  rate(midiNote) {
-    return this.#pitchEnabled ? midiToPlaybackRate(midiNote + this.#pitchOffset) : 1;
+  /** A played MIDI note's tuning multiplier under the current pitch settings; 1 with pitch off. */
+  #tuningMultiplier(midiNote) {
+    if (!this.#pitchEnabled) return 1;
+    const transposedMidiNote = transposeMidiNote(midiNote, this.#transposeSemitones);
+    return midiNoteToRateMultiplier(transposedMidiNote, DEFAULT_ROOT_MIDI_NOTE);
   }
 
-  /** What a voice starts a note with. `glideFromNote` is a played note, or null. */
-  note({ midiNote, velocity, glideTime, glideFromNote }) {
-    const glides = this.#pitchEnabled && glideTime > 0 && glideFromNote != null;
+  /** `voice.start` options for a played MIDI note. `glideFromMidiNote` is a played MIDI note, or null. */
+  startOptions({ midiNote, velocity, glideTime, glideFromMidiNote }) {
+    const glides = this.#pitchEnabled && glideTime > 0 && glideFromMidiNote != null;
     return {
-      midiNote,
       velocity,
-      // A start without a note (voice tests) plays the sample at its own pitch.
-      noteRate: this.rate(midiNote ?? 60),
-      ...(glides && { glideFrom: this.rate(glideFromNote), glideSeconds: glideTime }),
+      // A start without a MIDI note (voice tests) plays the sample at its own pitch.
+      tuningMultiplier: this.#tuningMultiplier(midiNote ?? DEFAULT_ROOT_MIDI_NOTE),
+      ...(glides && {
+        glideFrom: this.#tuningMultiplier(glideFromMidiNote),
+        glideSeconds: glideTime,
+      }),
     };
   }
 
   /** Retunes every slot that has a note, at `time`. */
-  setPitchOffset(semitones, time) {
-    if (this.#pitchOffset === semitones) return;
-    this.#pitchOffset = semitones;
+  setTransposeSemitones(semitones, time) {
+    if (this.#transposeSemitones === semitones) return;
+    this.#transposeSemitones = semitones;
     this.#retuneAll(time, this.#pitchEnabled ? 0.01 : 0);
   }
 
@@ -122,13 +130,15 @@ export class VoicePool {
     this.#pitchEnabled = enabled;
     // Time constants: about 95% there after 0.1 s (off) or 0.01 s (on).
     if (enabled) this.#retuneAll(time, 0.01 / 3);
-    else for (const slot of this.allocator.voiceSlots) slot.voice.setNoteRate(time, 1, 0.1 / 3);
+    else
+      for (const slot of this.allocator.voiceSlots)
+        slot.voice.setTuningMultiplier(time, 1, 0.1 / 3);
   }
 
   #retuneAll(time, glideSeconds) {
     for (const slot of this.allocator.voiceSlots) {
       if (slot.midiNote !== null) {
-        slot.voice.setNoteRate(time, this.rate(slot.midiNote), glideSeconds);
+        slot.voice.setTuningMultiplier(time, this.#tuningMultiplier(slot.midiNote), glideSeconds);
       }
     }
   }
@@ -155,8 +165,8 @@ export class VoicePool {
       return;
     }
 
-    const glideFromNote = this.#glideOrigin;
-    this.#glideOrigin = midiNote;
+    const glideFromMidiNote = this.#glideOriginMidiNote;
+    this.#glideOriginMidiNote = midiNote;
     const decision = this.allocator.noteOn(midiNote, event.glideTime);
     if (!decision) return;
     const { glideTime } = decision;
@@ -169,15 +179,15 @@ export class VoicePool {
       else if (type === 'release') this.#release(slot, timestamp);
       else {
         if (type === 'retune') this.#retune(slot, event, glideTime, false);
-        else this.#start(slot, event, glideTime, glideFromNote);
+        else this.#start(slot, event, glideTime, glideFromMidiNote);
         decision.commit();
       }
     }
   }
 
-  #start(slot, event, glideTime, glideFromNote) {
+  #start(slot, event, glideTime, glideFromMidiNote) {
     const { triggerId, timestamp, midiNote, velocity } = event;
-    if (glideTime <= 0) glideFromNote = null;
+    if (glideTime <= 0) glideFromMidiNote = null;
     // Posted before the voice starts, so the node knows the note before its first report.
     slot.postMessage({
       type: 'voice:started',
@@ -186,18 +196,20 @@ export class VoicePool {
       velocity,
       timestamp,
       glideTime,
-      glideFromNote,
+      glideFromMidiNote,
     });
-    slot.start(triggerId, timestamp, this.note({ midiNote, velocity, glideTime, glideFromNote }));
+    const options = this.startOptions({ midiNote, velocity, glideTime, glideFromMidiNote });
+    slot.start(triggerId, timestamp, midiNote, options);
   }
 
   /** `fallback`: a note-off returned the slot to an earlier held note. */
   #retune(slot, { midiNote, timestamp }, glideTime, fallback) {
     slot.midiNote = midiNote;
-    if (fallback) this.#glideOrigin = midiNote;
-    // With pitch off a legato note keeps its glide time, so it does not cut the glide to rate 1 short.
+    if (fallback) this.#glideOriginMidiNote = midiNote;
+    // With pitch off a legato note keeps its glide time, so it does not cut the glide to 1 short.
     const glides = this.#pitchEnabled || !fallback;
-    slot.voice.setNoteRate(timestamp, this.rate(midiNote), glides ? glideTime : 0);
+    const tuningMultiplier = this.#tuningMultiplier(midiNote);
+    slot.voice.setTuningMultiplier(timestamp, tuningMultiplier, glides ? glideTime : 0);
     slot.postMessage({
       type: 'voice:retuned',
       midiNote,

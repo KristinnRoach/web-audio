@@ -105,7 +105,7 @@ export async function initTestPlayer(
     input: Object.assign(new FakeNode(), { gain: { setValueAtTime: vi.fn() } }),
     connect() {},
     followNote() {},
-    setPitchOffset() {},
+    setTransposeSemitones() {},
     dispose() {},
     ...bus,
   } as unknown as InstrumentBus);

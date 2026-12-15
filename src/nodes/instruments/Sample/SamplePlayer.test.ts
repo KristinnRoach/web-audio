@@ -51,7 +51,7 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
     [60, 48, 36, 24, 12].map((i) => expect.closeTo(NOTE_PERIODS[i], 6)),
   );
   const { VoiceEffects } = await import('./VoiceEffects');
-  const setPitchOffset = vi.spyOn(VoiceEffects.prototype, 'setPitchOffset');
+  const setTransposeSemitones = vi.spyOn(VoiceEffects.prototype, 'setTransposeSemitones');
   player.setLoopPitchQuantization({ scale: [2], lowestOctave: 0, highestOctave: 5 });
 
   const { report, ofType } = await initTestPlayer(player);
@@ -84,15 +84,18 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
     // The transpose carries quantized loops; rebuilding the periods too would shift them twice.
     player.transpose(2);
     expect(periodsPosted()).toHaveLength(2);
-    expect(setPitchOffset).toHaveBeenLastCalledWith(2, null);
-    expect(ofType('pool:setPitchOffset').at(-1)).toEqual({ type: 'pool:setPitchOffset', value: 2 });
+    expect(setTransposeSemitones).toHaveBeenLastCalledWith(2, null);
+    expect(ofType('pool:setTransposeSemitones').at(-1)).toEqual({
+      type: 'pool:setTransposeSemitones',
+      value: 2,
+    });
     expect(player.transposedBySemitones).toBe(2);
 
     // Fine tune sums with transpose instead of replacing it.
     player.fineTune(-50);
-    expect(setPitchOffset).toHaveBeenLastCalledWith(1.5, null);
+    expect(setTransposeSemitones).toHaveBeenLastCalledWith(1.5, null);
     player.transpose(-1);
-    expect(setPitchOffset).toHaveBeenLastCalledWith(-1.5, null);
+    expect(setTransposeSemitones).toHaveBeenLastCalledWith(-1.5, null);
 
     // Synced LFOs follow voices reported by the processor;
     // play() without a sounding voice (e.g. no sample loaded or future-scheduled) does not move them.
@@ -154,7 +157,7 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
   } finally {
     player.dispose();
     expect(() => player.setLoopEnabled(false)).not.toThrow();
-    setPitchOffset.mockRestore();
+    setTransposeSemitones.mockRestore();
     vi.unstubAllGlobals();
   }
 });
@@ -172,7 +175,7 @@ it('replays settings made before init to the processor and voices', async () => 
   );
   const { SamplePlayer } = await import('./SamplePlayer');
   const { VoiceEffects } = await import('./VoiceEffects');
-  const setPitchOffset = vi.spyOn(VoiceEffects.prototype, 'setPitchOffset');
+  const setTransposeSemitones = vi.spyOn(VoiceEffects.prototype, 'setTransposeSemitones');
   const context = Object.assign(new EventTarget(), { currentTime: 0 });
   const player = new SamplePlayer({ context: context as unknown as AudioContext, polyphony: 2 });
 
@@ -191,14 +194,16 @@ it('replays settings made before init to the processor and voices', async () => 
     expect(ofType('voice:setTimestretchMode')).toEqual([
       { type: 'voice:setTimestretchMode', value: 'period' },
     ]);
-    expect(setPitchOffset.mock.calls).toEqual([
+    expect(setTransposeSemitones.mock.calls).toEqual([
       [1.5, null],
       [1.5, null],
     ]);
-    expect(ofType('pool:setPitchOffset')).toEqual([{ type: 'pool:setPitchOffset', value: 1.5 }]);
+    expect(ofType('pool:setTransposeSemitones')).toEqual([
+      { type: 'pool:setTransposeSemitones', value: 1.5 },
+    ]);
   } finally {
     player.dispose();
-    setPitchOffset.mockRestore();
+    setTransposeSemitones.mockRestore();
     vi.unstubAllGlobals();
   }
 });
@@ -768,24 +773,24 @@ it('mirrors voice reports and passes on only those about the note each voice pla
     velocity: 100,
     timestamp: 0,
     glideTime: 0,
-    glideFromNote: null,
+    glideFromMidiNote: null,
   };
   const range = { type: 'loop:range', loopStart: 0, loopEnd: 1 };
 
   try {
-    report({ ...started, voice: 0, triggerId: 1, midiNote: 60, glideFromNote: null });
+    report({ ...started, voice: 0, triggerId: 1, midiNote: 60, glideFromMidiNote: null });
     report({ ...range, voice: 0, triggerId: 0 }); // an earlier note's
     report({ ...range, voice: 0, triggerId: 1, idle: true }); // the next note's
     report({ ...range, voice: 0, triggerId: 1 });
     report({ ...range, voice: 1, triggerId: 1 }); // a free voice
     report({ type: 'voice:retuned', voice: 0, midiNote: 64, timestamp: 0, glideTime: 0 });
     // Stolen for a new note: the old one stops without a report of its own.
-    report({ ...started, voice: 0, triggerId: 2, midiNote: 67, glideFromNote: null });
+    report({ ...started, voice: 0, triggerId: 2, midiNote: 67, glideFromMidiNote: null });
     report({ type: 'voice:ended', voice: 0, triggerId: 1 });
     report({ type: 'voice:releasing', voice: 0 });
     report({ type: 'voice:ended', voice: 0, triggerId: 2 });
     report({ type: 'voice:releasing', voice: 0 });
-    report({ ...started, voice: 1, triggerId: 3, midiNote: 72, glideFromNote: null });
+    report({ ...started, voice: 1, triggerId: 3, midiNote: 72, glideFromMidiNote: null });
     player.dispose(); // stops what still sounds
 
     const voiceId = upstream[0].voiceId;
@@ -855,7 +860,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
         start() {},
         stop() {},
         release() {},
-        setNoteRate() {},
+        setTuningMultiplier() {},
       };
       return pool.addVoice(voice, {
         postMessage: (message: object) => test.report({ ...message, voice: index }),
@@ -866,7 +871,8 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     const test = await initTestPlayer(player, {
       onPost: (message) => {
         if (message.type === 'pool:setLegato') pool.allocator.legato = message.value;
-        else if (message.type === 'pool:setPitchOffset') pool.setPitchOffset(message.value, 0);
+        else if (message.type === 'pool:setTransposeSemitones')
+          pool.setTransposeSemitones(message.value, 0);
         else if (message.type === 'pool:setPitchEnabled') pool.setPitchEnabled(message.value, 0);
         else if (message.type.startsWith('pool:')) {
           pool.schedule(message);
@@ -978,7 +984,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
 
   it('applies a transpose set before init to the processor and the voice effects', async () => {
     const { player, ofType } = await setup((player) => player.transpose(12));
-    expect(ofType('pool:setPitchOffset')[0].value).toBe(12);
+    expect(ofType('pool:setTransposeSemitones')[0].value).toBe(12);
     player.play(60);
     // The AM LFO sits an octave above the sounding note by default.
     const amNotes = getTestLFOs().flatMap((lfo) => lfo.setMusicalNote.mock.calls.map(([n]) => n));

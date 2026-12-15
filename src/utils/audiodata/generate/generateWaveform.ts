@@ -1,4 +1,5 @@
 // utils/audiodata/generateWaveform.ts
+import { centsToMultiplier } from '@/utils/music-theory/utils/core-utils';
 
 /**
  * Utility functions for generating custom PeriodicWaves for Web Audio API oscillators.
@@ -259,7 +260,7 @@ export function createSupersaw(
         ? 0
         : (voice % 2 === 1 ? 1 : -1) * Math.ceil(voice / 2) * (detune / Math.ceil(voices / 2));
 
-    const detuneRatio = Math.pow(2, voiceDetune / 1200);
+    const detuneRatio = centsToMultiplier(voiceDetune);
 
     for (let n = 1; n <= harmonics; n++) {
       const harmonicFreq = n * detuneRatio;

@@ -6,6 +6,7 @@ import {
   SCALE_PATTERNS,
 } from '../constants';
 import type { Scale } from '../types';
+import { midiNoteToFrequency, semitonesToMultiplier } from './core-utils';
 
 /**
  * Returns a musical scale with frequencies, periods, and note names
@@ -39,7 +40,7 @@ export function createScale(
       const absoluteIndex = octave * 12 + ((rootIdx + interval) % 12);
 
       if (absoluteIndex < 0) {
-        const freq = 440 * 2 ** ((absoluteIndex - 57) / 12);
+        const freq = midiNoteToFrequency(absoluteIndex + 12); // index 0 is C0
         frequencies.push(freq);
         periodsInSec.push(1 / freq);
         noteNames.push(`${absoluteIndex}`);
@@ -61,7 +62,7 @@ export function createScale(
 }
 
 export function offsetPeriodsBySemitones(periodsInSec: number[], semitones: number): number[] {
-  const frequencyMultiplier = Math.pow(2, semitones / 12);
+  const frequencyMultiplier = semitonesToMultiplier(semitones);
   return periodsInSec.map((period) => period / frequencyMultiplier);
 }
 

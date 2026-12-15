@@ -75,11 +75,11 @@ it('wires its two processor outputs and follows notes with the pitch offset', as
   ]);
 
   // No held note: only the offset is kept.
-  voice.setPitchOffset(2, null);
+  voice.setTransposeSemitones(2, null);
   expect(effects.setPitch).not.toHaveBeenCalled();
 
   // The AM LFO sits an octave above the sounding note by default.
-  voice.followNote(60, { timestamp: 1, glideTime: 0.2, glideFromNote: 55 });
+  voice.followNote(60, { timestamp: 1, glideTime: 0.2, glideFromMidiNote: 55 });
   expect(effects.trigger).toHaveBeenLastCalledWith(62, {
     secondsFromNow: 1,
     glideTime: 0.2,
@@ -98,7 +98,7 @@ it('wires its two processor outputs and follows notes with the pitch offset', as
   expect(effects.setPitch).toHaveBeenLastCalledWith(66, 0, 2, 0.1);
   expect(effects.setMusicalNote).toHaveBeenLastCalledWith(78, { timestamp: 2, glideTime: 0.1 });
 
-  voice.setPitchOffset(-3, 64);
+  voice.setTransposeSemitones(-3, 64);
   expect(effects.setPitch).toHaveBeenLastCalledWith(61, 0, 0, 0.01);
   expect(effects.setMusicalNote).toHaveBeenLastCalledWith(73, { timestamp: 0, glideTime: 0.01 });
 });

@@ -3,7 +3,7 @@ import { getKeytrackedValue } from '../keytrack.js';
 
 describe('keytrack', () => {
   it('tracks filter cutoff exponentially above and below the root', () => {
-    const options = { rootNote: 60, depth: 1, mapping: 'exponential' as const };
+    const options = { rootMidiNote: 60, depth: 1, mapping: 'exponential' as const };
     expect(getKeytrackedValue(1000, 60, options)).toBe(1000);
     expect(getKeytrackedValue(1000, 72, options)).toBe(2000);
     expect(getKeytrackedValue(1000, 48, options)).toBe(500);
@@ -16,8 +16,8 @@ describe('keytrack', () => {
   });
 
   it('supports custom roots and fractional MIDI notes', () => {
-    expect(getKeytrackedValue(440, 69, { rootNote: 69 })).toBe(440);
-    expect(getKeytrackedValue(440, 69.5, { rootNote: 69 })).toBeCloseTo(440 * 2 ** (0.5 / 12));
+    expect(getKeytrackedValue(440, 69, { rootMidiNote: 69 })).toBe(440);
+    expect(getKeytrackedValue(440, 69.5, { rootMidiNote: 69 })).toBeCloseTo(440 * 2 ** (0.5 / 12));
   });
 
   it('defaults to full exponential tracking relative to MIDI note 60', () => {
@@ -25,7 +25,7 @@ describe('keytrack', () => {
   });
 
   it('tracks pan linearly in target units per semitone', () => {
-    const options = { rootNote: 60, depth: 0.025, mapping: 'linear' as const };
+    const options = { rootMidiNote: 60, depth: 0.025, mapping: 'linear' as const };
     expect(getKeytrackedValue(0, 60, options)).toBe(0);
     expect(getKeytrackedValue(0, 72, options)).toBeCloseTo(0.3);
     expect(getKeytrackedValue(0, 48, options)).toBeCloseTo(-0.3);

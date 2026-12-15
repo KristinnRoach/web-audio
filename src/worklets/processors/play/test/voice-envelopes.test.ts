@@ -255,7 +255,7 @@ it.each(['plain', 'detune param', 'detune envelope', 'period stretch'] as const)
     }
     voice.setEnvelope('gain', { shape: adsr('loop'), loopSync: true });
     const trigger = vi.spyOn(voice.envelopes.gain.envelope, 'trigger');
-    voice.start(1, 0, { noteRate: source === 'period stretch' ? 2 : 1 });
+    voice.start(1, 0, { tuningMultiplier: source === 'period stretch' ? 2 : 1 });
 
     const loopLengthSeconds = 0.25;
     const loopRate = source === 'detune param' || source === 'detune envelope' ? 2 : 1;
@@ -399,12 +399,12 @@ it('takes rate and velocity from voice:start, so the first note is synced and sc
   // The playbackRate param is a multiplier now; a stale 1 must not leak into the note.
   const parameters = makeParameters({ trimEnd: 1, loopEnd: 1 });
 
-  voice.start(1, 0, { noteRate: 2, velocity: 127 });
+  voice.start(1, 0, { tuningMultiplier: 2, velocity: 127 });
   voice.render([new Float32Array(128)], parameters, 0, 0);
   expect(voice.envelopes.gain.envelope.timeScale).toBe(2);
-  expect(voice.noteRate).toBe(2);
+  expect(voice.tuningMultiplier).toBe(2);
 
-  voice.start(2, 0, { noteRate: 0.5, velocity: 0 });
+  voice.start(2, 0, { tuningMultiplier: 0.5, velocity: 0 });
   const output = new Float32Array(128);
   voice.render([output], parameters, 128, 0);
   expect(voice.envelopes.gain.envelope.timeScale).toBe(0.5);
@@ -419,10 +419,10 @@ it('renders queued retunes in timestamp order, keeping same-frame arrival order 
   });
   voice.setBuffer([new Float32Array(SR).fill(0.5)]);
   voice.start(1, 0);
-  voice.setNoteRate(0.02, 3);
-  voice.setNoteRate(0.01, 2);
-  voice.setNoteRate(0.02, 4);
-  voice.setNoteRate(0.021, 8, 0.01);
+  voice.setTuningMultiplier(0.02, 3);
+  voice.setTuningMultiplier(0.01, 2);
+  voice.setTuningMultiplier(0.02, 4);
+  voice.setTuningMultiplier(0.021, 8, 0.01);
   const parameters = makeParameters({ trimEnd: 1, loopEnd: 1 });
 
   voice.render([new Float32Array(10)], parameters, 0, 0);
@@ -432,7 +432,7 @@ it('renders queued retunes in timestamp order, keeping same-frame arrival order 
   voice.render([new Float32Array(1)], parameters, 20, 0.02);
   expect(voice.playheadPosition).toBeCloseTo(34);
   voice.render([new Float32Array(1)], parameters, 21, 0.021);
-  expect(voice.noteRate).toBeCloseTo(4 + 4 * (1 - Math.exp(-0.1)));
+  expect(voice.tuningMultiplier).toBeCloseTo(4 + 4 * (1 - Math.exp(-0.1)));
 });
 
 it('uses a due retune target for subsequent playback-synced envelope segments', () => {
@@ -444,7 +444,7 @@ it('uses a due retune target for subsequent playback-synced envelope segments', 
   voice.setBuffer([new Float32Array(SR).fill(0.5)]);
   voice.setEnvelope('gain', { shape: adsr('sustain'), playbackRateSync: true });
   voice.start(1, 0);
-  voice.setNoteRate(0.005, 2, 0.05);
+  voice.setTuningMultiplier(0.005, 2, 0.05);
   const parameters = makeParameters({ trimEnd: 1 });
   voice.render([new Float32Array(5)], parameters, 0, 0);
   expect(voice.envelopes.gain.envelope.timeScale).toBe(1);
@@ -452,7 +452,7 @@ it('uses a due retune target for subsequent playback-synced envelope segments', 
   expect(voice.envelopes.gain.envelope.remaining).toBe(5);
   expect(voice.envelopes.gain.envelope.value).toBe(1);
   expect(voice.envelopes.gain.envelope.timeScale).toBe(2);
-  expect(voice.noteRate).toBeLessThan(2); // timing follows the target, not the glide
+  expect(voice.tuningMultiplier).toBeLessThan(2); // timing follows the target, not the glide
 });
 
 it('discards the previous note’s queued retunes when a new note starts', () => {
@@ -463,10 +463,10 @@ it('discards the previous note’s queued retunes when a new note starts', () =>
   });
   voice.setBuffer([new Float32Array(SR).fill(0.5)]);
   voice.start(1, 0);
-  voice.setNoteRate(0.01, 4);
-  voice.start(2, 0, { noteRate: 2 });
+  voice.setTuningMultiplier(0.01, 4);
+  voice.start(2, 0, { tuningMultiplier: 2 });
   voice.render([new Float32Array(128)], makeParameters({ trimEnd: 1 }), 0, 0);
-  expect(voice.noteRate).toBe(2);
+  expect(voice.tuningMultiplier).toBe(2);
   expect(voice.playheadPosition).toBeCloseTo(256);
 });
 
@@ -479,12 +479,12 @@ it('glides the note rate from glideFrom and retunes on voice:setRate', () => {
   voice.setBuffer([new Float32Array(SR).fill(0.5)]);
   const parameters = makeParameters({ trimEnd: 1, loopEnd: 1 });
 
-  voice.start(1, 0, { noteRate: 2, glideFrom: 1, glideSeconds: 0.05 });
+  voice.start(1, 0, { tuningMultiplier: 2, glideFrom: 1, glideSeconds: 0.05 });
   voice.render([new Float32Array(128)], parameters, 0, 0);
-  expect(voice.noteRate).toBeGreaterThan(1.9); // 128 ms at a 50 ms time constant
-  expect(voice.noteRate).toBeLessThan(2);
+  expect(voice.tuningMultiplier).toBeGreaterThan(1.9); // 128 ms at a 50 ms time constant
+  expect(voice.tuningMultiplier).toBeLessThan(2);
 
-  voice.setNoteRate(0, 4);
+  voice.setTuningMultiplier(0, 4);
   voice.render([new Float32Array(128)], parameters, 128, 0);
-  expect(voice.noteRate).toBe(4);
+  expect(voice.tuningMultiplier).toBe(4);
 });

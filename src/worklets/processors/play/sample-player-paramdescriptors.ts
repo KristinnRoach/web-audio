@@ -18,7 +18,7 @@ export const SAMPLE_PLAYER_WORKLET_AUDIOPARAMS = {
     maxValue: 1, // 1 hard right
     automationRate: 'k-rate',
   },
-  // Multiplies the note's own rate, sent with voice:start; 1 plays the note's pitch.
+  // Multiplies the voice's tuning multiplier, sent with voice:start; 1 plays the note's pitch.
   playbackRate: {
     name: 'playbackRate',
     defaultValue: 1,
