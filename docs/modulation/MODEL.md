@@ -24,7 +24,7 @@ The source is the played MIDI note relative to a root note, fractional during gl
 
 Depth 1 is full tracking on both mappings, 0 leaves the value fixed and -1 inverts. Example: a 1000 Hz cutoff at root 60 and exponential depth 1 becomes 2000 Hz at MIDI note 72.
 
-Glide moves the MIDI note itself, so every keytracked target glides together.
+Glide moves the MIDI note itself, so targets that keytrack the same MIDI note glide together. Loop keytrack is the exception for now: it derives its MIDI note from the read rate, which includes `playbackRate`, detune and the pitch envelope.
 
 ## Randomness
 

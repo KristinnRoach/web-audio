@@ -2,6 +2,9 @@ import { DEFAULT_ROOT_MIDI_NOTE } from '@/utils/music-theory/utils/core-utils.ts
 import { keytrackSemitones } from '@/worklets/shared/dsp/keytrack.js';
 import { VoiceAllocator } from './voice-allocator.js';
 
+// Time constant for retunes after a setting change, so they don't click.
+const RETUNE_GLIDE_SECONDS = 0.001;
+
 /**
  * One voice slot as the allocator sees it. Every lifecycle command goes
  * through here, from the pool or straight from the voice's node, so `state`
@@ -57,7 +60,7 @@ export class VoicePool {
   allocator = new VoiceAllocator();
   /** Semitones added to every played MIDI note. */
   #transposeSemitones = 0;
-  /** How far the played MIDI note moves the pitch: 1 tracks fully, 0 plays every note at the root. */
+  /** How far the played MIDI note moves the pitch: 1 tracks fully, 0 plays every note at the transposed root. */
   #pitchKeytrack = 1;
   #queue = [];
   // The played MIDI note a new note glides from, updated as events are applied.
@@ -132,11 +135,14 @@ export class VoicePool {
     this.#retuneAll(time);
   }
 
-  // Short glide so setting changes don't click.
-  #retuneAll(timestamp, glideSeconds = 0.001) {
+  #retuneAll(timestamp) {
     for (const slot of this.allocator.voiceSlots) {
       if (slot.midiNote !== null) {
-        slot.voice.setTuningMidiNote(timestamp, this.#tuningMidiNote(slot.midiNote), glideSeconds);
+        slot.voice.setTuningMidiNote(
+          timestamp,
+          this.#tuningMidiNote(slot.midiNote),
+          RETUNE_GLIDE_SECONDS,
+        );
       }
     }
   }
