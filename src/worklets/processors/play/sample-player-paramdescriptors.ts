@@ -65,9 +65,9 @@ export const SAMPLE_PLAYER_WORKLET_AUDIOPARAMS = {
   },
   loopDurationDriftAmount: {
     name: 'loopDurationDriftAmount',
-    defaultValue: 0.07,
+    defaultValue: 0, // SamplePlayer sends samplerParams.loopDurationDrift at init.
     minValue: 0,
-    maxValue: 1, // 0 = no drift, 1 = max drift (up to 100% of loop duration)
+    maxValue: 1, // 0 = no drift, 1 = max drift
     automationRate: 'k-rate',
   },
 } as const satisfies Record<string, AudioParamDescriptor>;
