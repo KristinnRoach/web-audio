@@ -134,8 +134,6 @@ export class Playhead {
     if (!this.inLoop) return EDGE_END;
 
     if (loopEnabled) {
-      // A stationary reverse playhead has not left through the start edge.
-      if (direction < 0 && carried <= 0) return EDGE_NONE;
       const turns = loopPingPong || this.turned !== targetRegion.direction < 0;
       // A resize pinned to the right edge shifts start while keeping end fixed; not a loop move.
       const initialRegion = this.initialRegion;

@@ -151,6 +151,8 @@ export class SamplePlayerVoice {
   #targetRegion;
   #playhead;
   #keytrackLoopAmount;
+  // Ear-test prototype: scales the playhead rate (0 freezes).
+  #playheadRateMultiplier = 1;
   #loopKeytrackOptions;
   #pitchLoopGlide;
   #positionParams;
@@ -466,6 +468,10 @@ export class SamplePlayerVoice {
 
   setKeytrackLoopAmount(amount) {
     this.#keytrackLoopAmount = Math.max(0, Math.min(1, amount));
+  }
+
+  setPlayheadRateMultiplier(multiplier) {
+    this.#playheadRateMultiplier = Math.max(0, multiplier);
   }
 
   setTimestretchMode(mode) {
@@ -1371,7 +1377,7 @@ export class SamplePlayerVoice {
       );
 
       const timestretchActive = !(inLoop && loopRegion.isPitchLoop) && canStretch;
-      const playheadRate = timestretchActive ? 1 : readRate;
+      const playheadRate = (timestretchActive ? 1 : readRate) * this.#playheadRateMultiplier;
 
       if (playing) {
         playhead.pullEndIn(

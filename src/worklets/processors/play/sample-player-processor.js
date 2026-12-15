@@ -176,6 +176,10 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         voice.setKeytrackLoopAmount(value);
         break;
 
+      case 'voice:setPlayheadRateMultiplier':
+        voice.setPlayheadRateMultiplier(value);
+        break;
+
       case 'voice:setTimestretchMode':
         voice.setTimestretchMode(value);
         break;

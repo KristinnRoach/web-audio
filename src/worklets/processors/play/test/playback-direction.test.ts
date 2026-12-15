@@ -274,3 +274,17 @@ describe('start from loop', () => {
     expect(await firstPositions('forward', false, loop)).toEqual([375, 376, 377]);
   });
 });
+
+describe('playhead rate multiplier', () => {
+  setupProcessorGlobals();
+
+  it.each([0.5, 0])('scales playhead movement by %s without timestretch', async (multiplier) => {
+    const { processor, send } = await startRamp('forward');
+    send({ type: 'voice:setPlayheadRateMultiplier', value: multiplier });
+    const positions = trace(processor, makeParameters(), 8);
+
+    expect(positions.slice(1).map((position, i) => position - positions[i])).toEqual(
+      Array(7).fill(multiplier),
+    );
+  });
+});
