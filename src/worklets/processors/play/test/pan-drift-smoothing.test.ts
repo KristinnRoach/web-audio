@@ -8,7 +8,7 @@ import {
 
 setupProcessorGlobals();
 
-it('glides audio-rate pan drift without stepping the channel balance', async () => {
+it('glides audio-rate pan drift without jumps in channel balance', async () => {
   const processor = await startProcessor();
   processor.port.onmessage?.({
     data: {
@@ -24,15 +24,15 @@ it('glides audio-rate pan drift without stepping the channel balance', async () 
   const right = new Float32Array(1);
   let previousBalance = 0;
   let maxBalance = 0;
-  let maxStep = 0;
+  let maxJump = 0;
   for (let frame = 0; frame < SR; frame++) {
     processor.process([], [[left, right]], parameters);
     const balance = left[0] - right[0];
     maxBalance = Math.max(maxBalance, Math.abs(balance));
-    maxStep = Math.max(maxStep, Math.abs(balance - previousBalance));
+    maxJump = Math.max(maxJump, Math.abs(balance - previousBalance));
     previousBalance = balance;
   }
 
   expect(maxBalance).toBeGreaterThan(0.1);
-  expect(maxStep).toBeLessThan(0.005);
+  expect(maxJump).toBeLessThan(0.005);
 });

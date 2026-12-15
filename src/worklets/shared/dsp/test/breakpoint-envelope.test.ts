@@ -39,11 +39,11 @@ it('a held sustain is smoothed to an edited sustain value', () => {
   };
   const smoothed = run(env, 100);
   expect(smoothed[1]).toBeGreaterThan(0.5);
-  expect(smoothed[1]).toBeLessThan(0.6); // no step
+  expect(smoothed[1]).toBeLessThan(0.6); // no jump
   expect(smoothed[99]).toBeCloseTo(0.8, 3);
 });
 
-it('a sustain edit mid-decay re-aims the decay without a step', () => {
+it('a sustain edit mid-decay re-aims the decay without a jump', () => {
   const env = new BreakpointEnvelope(SR);
   env.shape = adsr('sustain');
   env.trigger();

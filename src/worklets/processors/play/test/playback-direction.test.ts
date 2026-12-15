@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { makeParameters, setupProcessorGlobals, TEST_SAMPLE_RATE } from './range-test-helpers';
 
-// A ramp buffer makes every output sample equal to the position it was read at,
-// so a render trace is a trace of read positions.
+// Each ramp value encodes its source position in seconds.
 const RAMP = Float32Array.from({ length: 2000 }, (_, i) => i / TEST_SAMPLE_RATE);
 const toSeconds = (samples: number) => samples / TEST_SAMPLE_RATE;
 
@@ -34,7 +33,7 @@ async function startRamp(direction: 'forward' | 'reverse', loop = false, pingPon
   return { processor, send };
 }
 
-/** Read positions, one per rendered sample, until the voice ends or `frames` run out. */
+/** Read positions, one per output frame, until the voice ends or `frames` run out. */
 function trace(processor: DirectionProcessor, parameters: unknown, frames: number) {
   const positions: number[] = [];
   for (let frame = 0; frame < frames && processor.voice.isPlaying; frame++) {
@@ -62,7 +61,7 @@ describe('playback direction', () => {
     expect(reverse).toEqual([...forward].reverse());
   });
 
-  // The playhead turns where it is, one step past the trim edge it had just reached.
+  // The playhead turns where it is, one frame past the trim edge it had just reached.
   it.each([1, 0.75])('turns in place at both trim boundaries at rate %s', async (playbackRate) => {
     const params = makeParameters({ ...trim, playbackRate });
     for (const direction of ['forward', 'reverse'] as const) {
@@ -79,8 +78,8 @@ describe('playback direction', () => {
       const after = trace(processor, params, 3);
       const from =
         direction === 'forward' ? 375 + frames * playbackRate : 749 - frames * playbackRate;
-      const step = direction === 'forward' ? -playbackRate : playbackRate;
-      expect(after).toEqual([from, from + step, from + 2 * step]);
+      const delta = direction === 'forward' ? -playbackRate : playbackRate;
+      expect(after).toEqual([from, from + delta, from + 2 * delta]);
     }
   });
 

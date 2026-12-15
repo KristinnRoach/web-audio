@@ -368,7 +368,7 @@ describe('SamplePlayer envelope config', () => {
 
     try {
       expect(() => player.updateEnvelope('amp', { durationRatio: 1 })).toThrow(RangeError);
-      // A supplied shape is scaled in the same update, before playback speed is applied.
+      // A supplied shape is scaled in the same update, before timeScale is applied.
       player.updateEnvelope('amp', { ...envConfig, shape, duration: 2 });
       const config = player.getEnvelope('amp');
       expect(config.shape).toEqual({

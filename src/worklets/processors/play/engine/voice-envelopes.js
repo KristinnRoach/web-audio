@@ -1,4 +1,4 @@
-// A voice's envelopes, one fixed slot per voice target, stepped on the processor
+// A voice's envelopes, one fixed slot per voice target, advanced on the processor
 // clock. Configs follow the sampler's EnvelopeConfig, `{ shape, depth = 1,
 // timeScale = 1, playbackRateSync, loopSync }`, plus `base = 0`, in the target's
 // units: gain, cents for 'detune' and 'filter', -1..1 for 'pan', seconds for 'loopEnd'.
@@ -80,13 +80,13 @@ export class VoiceEnvelopes {
   }
 
   /**
-   * Steps every active envelope one sample. `loopRegion` is the last loop region
-   * (null before the note's first), `loopWrapped` true on the sample after a wrap.
-   * `loopRate` is the playhead's source samples per output sample (1 under period stretch).
-   * `inLoop` is the voice's previous-sample state: loop on and the playhead in or past the
+   * Advances every active envelope by one output frame. `loopRegion` is the last loop region
+   * (null before the note's first), `loopWrapped` true on the frame after a wrap.
+   * `playheadRate` is the playhead's source samples per output frame (1 under period stretch).
+   * `inLoop` is the voice's previous-frame state: loop on and the playhead in or past the
    * loop. Only the loopEnd envelope waits for it.
    */
-  advance(frame, loopRate, loopEnabled, loopWrapped, loopRegion, bufferLength, inLoop) {
+  advance(frame, playheadRate, loopEnabled, loopWrapped, loopRegion, bufferLength, inLoop) {
     const released = this.pendingReleaseFrame !== null && frame >= this.pendingReleaseFrame;
     if (released) this.pendingReleaseFrame = null;
 
@@ -120,7 +120,7 @@ export class VoiceEnvelopes {
         envelope.timeScale =
           (config.timeScale ?? 1) *
           (loopSync && loopRegion.length > 0
-            ? (bufferLength * Math.abs(loopRate)) / loopRegion.length
+            ? (bufferLength * playheadRate) / loopRegion.length
             : config.playbackRateSync
               ? Math.abs(this.tuningMultiplier)
               : 1);

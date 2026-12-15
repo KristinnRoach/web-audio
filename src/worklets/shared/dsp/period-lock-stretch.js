@@ -2,9 +2,8 @@
 const UNCLEAR_PITCH_PERIOD_MS = 10;
 
 /**
- * Keeps the read position near the playhead (the original-speed position) by jumping whole
- * pitch periods. A jump of whole periods continues the same waveform, so the pitch follows
- * the playback rate exactly, and jumps recur at a rate tied to the pitch.
+ * Jumps by whole pitch periods to keep the read position near the playhead
+ * while preserving the pitch set by the read rate.
  * Periods come from detectPitchPeriods. The caller supplies both positions in source samples.
  */
 export class PeriodLockStretcher {
@@ -56,16 +55,25 @@ export class PeriodLockStretcher {
   }
 
   /**
-   * Decides before the current output sample is rendered whether to jump after it.
+   * Decides before the current output frame is rendered whether to jump after it.
    * @param {number} readPosition Current read position in the source.
-   * @param {number} playheadPosition The original-speed position to follow.
+   * @param {number} playheadPosition Position to follow in the source.
    * @returns {number | null} Position to pass to `advance`, or null for no jump.
    */
-  prepareJump(active, readPosition, playheadPosition, playbackRate, startSamples, endSamples) {
+  prepareJump(
+    active,
+    readPosition,
+    playheadPosition,
+    direction,
+    readRate,
+    startSamples,
+    endSamples,
+  ) {
     if (this.#fadeOutPosition !== null) {
       if (
         !active ||
-        Math.sign(playbackRate) !== this.#fadeDirection ||
+        readRate === 0 ||
+        direction !== this.#fadeDirection ||
         this.#fadeOutPosition < startSamples ||
         this.#fadeOutPosition >= endSamples ||
         readPosition < startSamples ||
@@ -84,38 +92,37 @@ export class PeriodLockStretcher {
     if (Math.abs(drift) <= period) return null;
 
     // Subtract whole periods from the next read position to preserve phase.
-    const jumpTarget = readPosition + playbackRate - Math.round(drift / period) * period;
+    const jumpTarget = readPosition + direction * readRate - Math.round(drift / period) * period;
     if (jumpTarget < startSamples || jumpTarget >= endSamples) return null;
 
-    if (playbackRate !== 0 && readPosition >= startSamples && readPosition < endSamples) {
+    if (readRate !== 0 && readPosition >= startSamples && readPosition < endSamples) {
       const available =
-        playbackRate > 0
+        direction > 0
           ? endSamples - Math.max(readPosition, jumpTarget)
           : Math.min(readPosition, jumpTarget) - startSamples;
-      // Jumps recur every period / ||rate| - 1| output samples; at most half of that may fade.
-      const jumpInterval = period / Math.abs(Math.abs(playbackRate) - 1);
+      // Jumps recur every period / |readRate - 1| output frames; at most half of that may fade.
+      const jumpInterval = period / Math.abs(readRate - 1);
       this.#fadeLength = Math.min(
         Math.floor(Math.min(period, jumpInterval) / 2),
-        Math.floor(available / Math.abs(playbackRate)),
+        Math.floor(available / readRate),
       );
       if (this.#fadeLength >= 2) {
         this.#fadeOutPosition = readPosition;
         this.#fadeIndex = 0;
-        this.#fadeDirection = Math.sign(playbackRate);
+        this.#fadeDirection = direction;
       }
     }
 
     return jumpTarget;
   }
 
-  /** While stretching: advances the fade head by one sample and returns the next read position. */
-  advance(readPosition, playbackRate, jumpTarget) {
-    const nextPosition = jumpTarget ?? readPosition + playbackRate;
+  advance(readPosition, direction, readRate, jumpTarget) {
+    const delta = direction * readRate;
     if (this.#fadeOutPosition !== null) {
-      this.#fadeOutPosition += playbackRate;
+      this.#fadeOutPosition += delta;
       if (++this.#fadeIndex >= this.#fadeLength) this.#fadeOutPosition = null;
     }
-    return nextPosition;
+    return jumpTarget ?? readPosition + delta;
   }
 
   #periodAt(position) {

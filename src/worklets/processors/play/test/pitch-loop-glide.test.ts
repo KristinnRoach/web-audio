@@ -15,7 +15,7 @@ describe('PitchLoopGlide', () => {
     expect(glide.glideLength(200, 48000, true)).toBe(200);
     expect(glide.lengthGliding).toBe(false);
 
-    // 1-octave step down in frequency (200 -> 400 samples)
+    // 1-octave jump down in frequency (200 -> 400 samples)
     let length = 200;
     let frames = 0;
     do {

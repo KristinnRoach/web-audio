@@ -3,7 +3,7 @@ import { expect, it } from 'vite-plus/test';
 const SR = 48_000;
 
 /**
- * Playhead speed (source samples per output sample) of a voice reading a linear
+ * Playhead rate (source samples per output frame) of a voice reading a linear
  * ramp. `envCents` sets the detune param, as the pitch envelope does; `lfoCents`
  * is a connected source, as the pitch LFO is.
  */
@@ -51,7 +51,7 @@ async function measureRate(playbackRate: number, envCents: number, lfoCents: num
 
 it('applies detune as equal cents at any base rate and sums param + connected input', async () => {
   for (const base of [0.5, 1, 2]) {
-    // Zero depth: playhead runs at the base rate (ramp step is 1 / 100_000 per sample).
+    // Zero depth: playhead runs at the base rate (the ramp rises by 1 / 100_000 per source sample).
     const plain = await measureRate(base, 0, 0);
     expect(plain * 100_000).toBeCloseTo(base, 3);
     // LFO peak alone: same interval regardless of base rate.
