@@ -15,12 +15,13 @@ import {
 } from './grain-pool.js';
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, Playhead } from './playhead.js';
 import { PlaybackRegion } from './playback-region.js';
-import { getKeytrackedValue } from '@/worklets/shared/dsp/keytrack.js';
+import { keytrackSemitones } from '@/worklets/shared/dsp/keytrack.js';
 import {
   centsToMultiplier,
   DEFAULT_ROOT_MIDI_NOTE,
   midiNoteToRateMultiplier,
   rateMultiplierToMidiNote,
+  semitonesToMultiplier,
 } from '@/utils/music-theory/utils/core-utils.ts';
 import { ClampedSourceReader } from '@/worklets/shared/dsp/source-reader.js';
 import { VoiceEnvelopes } from './voice-envelopes.js';
@@ -153,7 +154,6 @@ export class SamplePlayerVoice {
   #keytrackLoopAmount;
   // Ear-test prototype: scales the playhead rate (0 freezes).
   #playheadRateMultiplier = 1;
-  #loopKeytrackOptions;
   #pitchLoopGlide;
   #positionParams;
   #trimRange;
@@ -273,11 +273,6 @@ export class SamplePlayerVoice {
     // play higher), 1 = real-time loop duration constant across notes. Period stretch reverses this:
     // 0 = constant loop time, 1 = loop time / readRate.
     this.#keytrackLoopAmount = 0;
-    this.#loopKeytrackOptions = {
-      rootMidiNote: DEFAULT_ROOT_MIDI_NOTE,
-      depth: 0,
-      mapping: 'exponential',
-    };
 
     this.timestretch = new PeriodLockStretcher(sampleRate);
 
@@ -991,14 +986,11 @@ export class SamplePlayerVoice {
     const keytrackAmount = isPitchLoop ? 0 : this.#keytrackLoopAmount;
     if (keytrackAmount > 0) {
       // Only time loops get here, so stretch applies whenever it is on.
-      const keytrackOptions = this.#loopKeytrackOptions;
-      keytrackOptions.depth = this.timestretch.canStretch ? -keytrackAmount : keytrackAmount;
-      // MIDI note from the read rate, detune and pitch modulation included; see docs/modulation/MIGRATION.md.
-      const midiNote = rateMultiplierToMidiNote(readRate, keytrackOptions.rootMidiNote);
-      baseDuration = Math.max(
-        1,
-        Math.floor(getKeytrackedValue(baseDuration, midiNote, keytrackOptions)),
-      );
+      const depth = this.timestretch.canStretch ? -keytrackAmount : keytrackAmount;
+      // MIDI note from the read rate: playbackRate, detune and pitch envelope included.
+      const midiNote = rateMultiplierToMidiNote(readRate, DEFAULT_ROOT_MIDI_NOTE);
+      const offset = keytrackSemitones(midiNote, depth);
+      baseDuration = Math.max(1, Math.floor(baseDuration * semitonesToMultiplier(offset)));
       // Deliberately unclamped: a keytracked loop can be longer than the available audio
       // (above the root note when resampling, below it when stretched). The tail is padded
       // with silence in render() instead of collapsing to the buffer end.

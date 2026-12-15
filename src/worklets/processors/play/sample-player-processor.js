@@ -77,8 +77,8 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         this.pool.setTransposeSemitones(value, currentTime);
         return;
 
-      case 'pool:setPitchEnabled':
-        this.pool.setPitchEnabled(value, currentTime);
+      case 'pool:setPitchKeytrack':
+        this.pool.setPitchKeytrack(value, currentTime);
         return;
     }
 
