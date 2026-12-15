@@ -487,9 +487,9 @@ describe('loop range clamping', () => {
     });
     parameters.playbackRate[0] = 0.25;
     render(processor, parameters, 1);
-    // 0.6 s keytracked to 0.15 s, less 26% (30% scaled down for its length).
+    // 0.6 s keytracked to 0.15 s, then drifted down 0.3 octaves.
     const loop = messages(processor, 'loop:range')[0];
-    expect(loop.loopEnd - loop.loopStart).toBeCloseTo(0.1106, 3);
+    expect(loop.loopEnd - loop.loopStart).toBeCloseTo(0.15 * 2 ** -0.3, 3);
     vi.restoreAllMocks();
   });
 

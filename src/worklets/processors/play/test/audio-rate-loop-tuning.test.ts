@@ -64,7 +64,7 @@ describe('audio-rate loop tuning', () => {
     'does not shift a minimum-length %s loop for sub-half-sample drift',
     async (direction) => {
       // Captured 30% UI drift maps to this worklet amount. At 92 samples,
-      // adaptive scaling limits drift to about +/-0.0146 source samples.
+      // pitch loop drift is about +/-0.008 source samples.
       for (const randomValue of [0.25, 0.75]) {
         vi.spyOn(Math, 'random').mockReturnValue(randomValue);
         const period = await measureLoopPeriod(84, direction, 92, 0.0015848932089284062);
@@ -75,7 +75,7 @@ describe('audio-rate loop tuning', () => {
 
   it.each([
     { loopLength: 92, driftAmount: 0.2, delta: 1 },
-    { loopLength: 9600, driftAmount: 0.001, delta: 5 },
+    { loopLength: 9600, driftAmount: 0.001, delta: 3 },
   ])('retains symmetric audible drift for $loopLength-sample loops', async (testCase) => {
     for (const sign of [-1, 1]) {
       vi.spyOn(Math, 'random').mockReturnValue(sign < 0 ? 0.25 : 0.75);

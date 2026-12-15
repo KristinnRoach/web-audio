@@ -3,7 +3,6 @@ import {
   driftLoopEnd,
   driftRollInterval,
   isInQuantizationRange,
-  loopDriftSamples,
   quantizeLoopLength,
 } from '../engine/loop-length.js';
 
@@ -22,16 +21,11 @@ describe('loop length stages', () => {
     expect(driftRollInterval(2000, 1000)).toBe(1);
   });
 
-  it('scales drift from 10% to 100% of the amount with loop length', () => {
-    expect(loopDriftSamples(1, 0.5, 1000)).toBe(50);
-    expect(loopDriftSamples(0, 0.5, 8192)).toBe(-4096);
-    expect(loopDriftSamples(0.5, 0.5, 8192)).toBe(0);
-  });
-
-  it('keeps a drifted end above 10% of the loop and below the ceiling', () => {
-    expect(driftLoopEnd(0, 1000, 1000, -5000, 2000)).toBe(100);
-    expect(driftLoopEnd(0, 1000, 1000, 5000, 2000)).toBe(2000);
+  it('drifts the loop length in octaves, below the ceiling', () => {
+    expect(driftLoopEnd(0, 1000, 1000, 1, 4000)).toBe(2000);
+    expect(driftLoopEnd(0, 1000, 1000, -1, 4000)).toBe(500);
+    expect(driftLoopEnd(0, 1000, 1000, 2, 2000)).toBe(2000);
     // A keytracked end past the audio stays the ceiling.
-    expect(driftLoopEnd(0, 3000, 3000, 500, 2000)).toBe(3000);
+    expect(driftLoopEnd(0, 3000, 3000, 0.5, 2000)).toBe(3000);
   });
 });

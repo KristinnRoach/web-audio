@@ -340,7 +340,7 @@ export const samplerParams = defineSamplerParams({
     label: 'Loop Drift',
     min: 0,
     max: 1,
-    defaultValue: 0.07,
+    defaultValue: 0.1,
     step: 0.0001,
     curve: 2,
     format: positionPercent('loopDurationDrift'),

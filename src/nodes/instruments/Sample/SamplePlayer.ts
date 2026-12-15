@@ -137,6 +137,7 @@ export class SamplePlayer {
   #loopPitchPeriods = this.#getNotePeriodsInSeconds([0], 1, 5);
   #positionTracking = false;
   #keytrackLoopAmount: number = samplerParams.keytrackLoop.defaultValue;
+  #loopDurationDriftAmount: number = samplerParams.loopDurationDrift.defaultValue;
   #grainMix: number = samplerParams.grainMix.defaultValue;
   #grainSize: number = samplerParams.grainSize.defaultValue;
   #grainStartRandom: number = samplerParams.grainStartRandom.defaultValue;
@@ -246,6 +247,7 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setLoopEnabled', value: this.#loopEnabled });
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
+        this.#setParam('loopDurationDriftAmount', this.#loopDurationDriftAmount);
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
         this.#post({
           type: 'voice:setPlayheadRateMultiplier',
@@ -1144,6 +1146,7 @@ export class SamplePlayer {
 
   setLoopDurationDriftAmount(amount: number): this {
     this.#setParam('loopDurationDriftAmount', amount);
+    this.#loopDurationDriftAmount = amount;
     return this;
   }
 
