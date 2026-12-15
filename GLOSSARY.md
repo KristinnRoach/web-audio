@@ -14,7 +14,7 @@ Shared units and movement terms across DSP code, docs and conversations.
   - _Not to confuse with_: **block** (128 frames in Web Audio) or an **FFT frame** (always qualify non-audio-clock frames).
 - **Block**: One batch of frames processed in a single DSP callback (128 frames in Web Audio).
   - _Avoid_: "buffer" for a processing block.
-- **Rate** (`*Rate`): Unsigned advancement (`>= 0`) in source samples per output frame. Prefix with what advances: `noteRate` (played note tuning), `readRate` (main audio read, after multiplier and detune), `playheadRate` (travel through the recording), `grainRate` (individual spawned grain).
+- **Rate** (`*Rate`): Unsigned advancement (`>= 0`) in source samples per output frame. Prefix with what advances: `readRate` (a read head or grain reading waveform samples) and `playheadRate` (the playhead travelling through the region).
   - _Avoid_: "speed" or signed rates. Fixed standard exceptions with their own units are `sampleRate` (frames/sec), `grainDensity` (grains/sec), LFO `frequency` (Hz) and musical `tempo`.
 - **Multiplier** (`*Multiplier`): Dimensionless scaling factor applied to a rate (`1` leaves it unchanged; e.g. `rateMultiplier`, `grainRateMultiplier`).
 - **Direction** (`*Direction`): Travel orientation, `+1` or `-1` in DSP (`'forward'` or `'reverse'` in APIs). Moving a position is always `position += direction * rate`, so freezing at `rate = 0` preserves orientation.
@@ -40,8 +40,6 @@ Internal to the worklet (`src/worklets/processors/play/`). The public API is `Sa
 - **Trigger**: One start of a voice, identified by `triggerId`. Reports such as `voice:started` and `voice:ended` carry it so the node can match them to the note it asked for.
   - _Not to confuse with_: **note**, the MIDI note and velocity that a trigger plays.
 - **Release vs stop vs ended**: **Release** starts the envelope's fade-out; the voice keeps sounding. **Stop** cuts the sound at its timestamp, and the allocator treats the voice as free right away. **Ended** (`voice:ended`) is the report that a voice has gone silent and is free again.
-- **Note rate vs `playbackRate` param**: The **note rate** is the rate that makes the recording sound at the played note (from MIDI note + pitch offset; 1 with pitch off). The `playbackRate` AudioParam multiplies it, and `detune` adds cents on top.
-  - _Avoid_: "playbackRate" for the note rate; the note object's key is `noteRate`.
 - **Trim vs loop**: **Trim** (`trimStart`/`trimEnd`) sets which part of the sample can play at all. **Loop** (`loopStart`/`loopEnd`) sets the part that repeats while the note is held. Both are in seconds.
 - **Playback direction**: `'forward'` or `'reverse'`, set with `voice:setPlaybackDirection` and stored as the voice's `playbackDirection`.
   - _Avoid_: `reversePlayback`.
