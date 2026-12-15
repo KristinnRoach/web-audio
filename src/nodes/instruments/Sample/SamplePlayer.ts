@@ -157,6 +157,7 @@ export class SamplePlayer {
   #useZeroCrossings = true;
   #interpolationMode: InterpolationMode | null = null;
   #timestretchMode: TimestretchMode = 'off';
+  #playheadRateMultiplier: number = samplerParams.playheadRateMultiplier.defaultValue;
   #pitchPeriodsSent = false;
   #preprocessAudio = true;
 
@@ -246,6 +247,10 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
+        this.#post({
+          type: 'voice:setPlayheadRateMultiplier',
+          value: this.#playheadRateMultiplier,
+        });
         this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
         this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
         this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
@@ -1190,6 +1195,21 @@ export class SamplePlayer {
   }
 
   getKeytrackLoopAmount = () => this.#keytrackLoopAmount;
+
+  /**
+   * Experimental, for ear testing: playhead rate while timestretch is active
+   * (0 freezes, 1 plays at normal duration). No effect without timestretch.
+   */
+  setPlayheadRateMultiplier(multiplier: number): this {
+    const { min, max, defaultValue } = samplerParams.playheadRateMultiplier;
+    this.#playheadRateMultiplier = Number.isFinite(multiplier)
+      ? Math.max(min, Math.min(max, multiplier))
+      : defaultValue;
+    this.#post({ type: 'voice:setPlayheadRateMultiplier', value: this.#playheadRateMultiplier });
+    return this;
+  }
+
+  getPlayheadRateMultiplier = () => this.#playheadRateMultiplier;
 
   /**
    * Equal-power crossfade from normal playback (0) to spawned grains alone (1).
