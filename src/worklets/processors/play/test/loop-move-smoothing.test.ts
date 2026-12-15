@@ -159,7 +159,7 @@ describe('pitch loop moves', () => {
       });
 
       // The move's first sample should match continuing the old loop, including
-      // its wrap/turn when the preceding step already crossed the old edge.
+      // its wrap/turn when the preceding frame already crossed the old edge.
       expect(output[1]).toBeCloseTo(output[0], 5);
     },
   );

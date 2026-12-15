@@ -1,7 +1,7 @@
 import { expect, it } from 'vite-plus/test';
 import { onePoleSmoothingCoefficient, onePoleSmooth } from '../smoothing.js';
 
-it('steps immediately for a zero or negative time constant', () => {
+it('jumps immediately for a zero or negative time constant', () => {
   expect(onePoleSmoothingCoefficient(0, 48000)).toBe(1);
   expect(onePoleSmoothingCoefficient(-1, 48000)).toBe(1);
 });
@@ -16,7 +16,7 @@ it.each([44100, 48000])('keeps the same time constant at %i Hz', (sampleRate) =>
   expect(value).toBeCloseTo(1 - Math.exp(-1), 12);
 });
 
-it('snaps at the specified distance and leaves unsnapped steps alone', () => {
+it('snaps only when a distance is specified', () => {
   expect(onePoleSmooth(2e-6, 0, 0.5)).toBe(1e-6);
   expect(onePoleSmooth(2e-6, 0, 0.5, 1e-6)).toBe(0);
 });

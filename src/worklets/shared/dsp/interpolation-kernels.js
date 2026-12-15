@@ -103,7 +103,7 @@ export class SincKernel {
  * @param {InterpolationMode} mode
  * @param {import('./source-reader.js').SourceReader} source
  * @param {number} position Fractional position in source samples.
- * @param {number} rate Nonnegative source samples per output sample.
+ * @param {number} rate Nonnegative source samples per output frame.
  * @param {SincKernel} sincKernel Reusable weight cache.
  */
 export function readSource(mode, source, position, rate, sincKernel) {

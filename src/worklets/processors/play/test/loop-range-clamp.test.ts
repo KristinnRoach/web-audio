@@ -140,7 +140,7 @@ describe('loop range clamping', () => {
   it.each([
     ['forward', -1],
     ['reverse', 1],
-  ])('plays inverted trim points backward (global %s)', async (direction, step) => {
+  ])('plays inverted trim points backward (global %s)', async (direction, expectedDelta) => {
     const processor = await startProcessor();
     processor.port.onmessage?.({
       data: { type: 'voice:setPlaybackDirection', playbackDirection: direction },
@@ -150,7 +150,7 @@ describe('loop range clamping', () => {
     render(processor, parameters, 1);
     const position = processor.voice.playheadPosition;
     render(processor, parameters, 1);
-    expect(processor.voice.playheadPosition - position).toBeCloseTo(step);
+    expect(processor.voice.playheadPosition - position).toBeCloseTo(expectedDelta);
 
     const trim = processor.port.postMessage.mock.calls
       .map(([message]) => message)
@@ -376,7 +376,7 @@ describe('loop range clamping', () => {
       processor.port.postMessage.mockClear(); // the buffer swap ended a note
 
       let previous = 0;
-      let largestStep = 0;
+      let largestJump = 0;
       for (let block = 0; block < 0.5 * TEST_SAMPLE_RATE; block += 128) {
         const moved = Math.floor(block / 768) * 0.032;
         const trim = { trimStart: 0.1, trimEnd: 0.788 };
@@ -385,11 +385,11 @@ describe('loop range clamping', () => {
         const points = { ...trim, loopStart: 0.45, loopEnd: 0.4581 };
         processor.process([], [[output]], makeParameters(points));
         for (const value of output) {
-          largestStep = Math.max(largestStep, Math.abs(value - previous));
+          largestJump = Math.max(largestJump, Math.abs(value - previous));
           previous = value;
         }
       }
-      expect(largestStep).toBeLessThan(0.02); // the source's own largest step is 0.01
+      expect(largestJump).toBeLessThan(0.02); // the source's own largest jump is 0.01
       expect(messages(processor, 'voice:ended')).toHaveLength(0);
     },
   );
@@ -521,8 +521,8 @@ describe('loop range clamping', () => {
       }
     }
     expect(out.at(-1)).toBe(0);
-    const steps = out.slice(1).map((value, i) => Math.abs(value - out[i]));
-    expect(Math.max(...steps)).toBeLessThan(0.02);
+    const jumps = out.slice(1).map((value, i) => Math.abs(value - out[i]));
+    expect(Math.max(...jumps)).toBeLessThan(0.02);
     expect(messages(processor, 'voice:ended')).toHaveLength(1);
   });
 

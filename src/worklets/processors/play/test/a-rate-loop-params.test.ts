@@ -34,7 +34,7 @@ describe('a-rate loop points and duration glide', () => {
     },
   );
 
-  const step = (before: number, after: number) =>
+  const jump = (before: number, after: number) =>
     Float32Array.from({ length: 128 }, (_, i) => (i < 64 ? before : after));
 
   it('plays a moving pitch loop the same while trim moves around it', async () => {
@@ -46,7 +46,7 @@ describe('a-rate loop points and duration glide', () => {
         const params = makeParameters({ trimEnd: 1 });
         // A jump every 3 blocks
         const start = 0.1 + Math.floor(block / 3) * 0.0041;
-        params.loopStart = step(start, start + 0.0003);
+        params.loopStart = jump(start, start + 0.0003);
         params.loopEnd = params.loopStart.map((value) => value + 0.0039);
         // Let the note reach the loop before moving trim, so both start alike.
         if (block === 0) params.trimStart = params.loopStart;
@@ -61,7 +61,7 @@ describe('a-rate loop points and duration glide', () => {
     expect(await render(true)).toEqual(await render(false));
   });
 
-  it('starts a note scheduled on a trim step at the new trim start', async () => {
+  it('starts a note scheduled on a trim jump at the new trim start', async () => {
     const processor = await makeProcessor();
     processor.port.onmessage?.({
       data: { type: 'voice:setLoopEnabled', value: false },
@@ -70,7 +70,7 @@ describe('a-rate loop points and duration glide', () => {
       data: { type: 'voice:start', timestamp: 64 / TEST_SAMPLE_RATE },
     } as MessageEvent);
     const params = makeParameters({ trimEnd: 0.9 });
-    params.trimStart = step(0, 0.5);
+    params.trimStart = jump(0, 0.5);
     processor.process([], [[new Float32Array(128)]], params);
     expect(processor.voice.playheadPosition).toBe(0.5 * TEST_SAMPLE_RATE + 64);
   });
@@ -167,7 +167,7 @@ describe('a-rate loop points and duration glide', () => {
     expect(processor.voice.playheadPosition).toBeCloseTo(position - 16, 3);
   });
 
-  it('generates drift once before the first edge, even with per-sample point changes', async () => {
+  it('generates drift once before the first edge, even with per-frame point changes', async () => {
     const processor = await makeProcessor();
     const params = makeParameters({ loopDurationDriftAmount: 0.01 });
     params.loopStart = Float32Array.from({ length: 32 }, (_, i) => i / 1e7);

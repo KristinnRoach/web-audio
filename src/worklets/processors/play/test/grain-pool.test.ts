@@ -52,9 +52,14 @@ describe('GrainPool', () => {
     const pool = new GrainPool();
     expect(pool.spawn(50, 1, 1.5, -0.5, 8, 2)).toBe(true);
     expect(pool.spawnedCount).toBe(1);
-    expect(spawned(pool, 0)).toMatchObject({ position: 50, rateRatio: 1.5, pan: -0.5, gain: 0 });
+    expect(spawned(pool, 0)).toMatchObject({
+      position: 50,
+      rateMultiplier: 1.5,
+      pan: -0.5,
+      gain: 0,
+    });
 
-    // Halfway into fade-in (age 1 of 2): Hann ramp is 0.5; position advances by speed * rateRatio.
+    // Halfway through the two-frame Hann fade-in, the gain is 0.5.
     pool.advance(2);
     expect(spawned(pool, 0).position).toBeCloseTo(53, 6);
     expect(spawned(pool, 0).gain).toBeCloseTo(0.5, 6);
@@ -184,7 +189,7 @@ describe('spawned grains (grainMix)', () => {
     for (const message of messages) send(message);
     send({ type: 'voice:start', triggerId: 1 });
     const params = makeParameters({ loopStart: 0, loopEnd: 0.004, loopDurationDriftAmount: 0 });
-    const grains: { position: number; pan: number; rateRatio: number }[] = [];
+    const grains: { position: number; pan: number; rateMultiplier: number }[] = [];
     for (let frame = 0; frame < 3000; frame++) {
       processor.process([], [[new Float32Array(1), new Float32Array(1)]], params);
       const pool = processor.voice.grains;
@@ -215,16 +220,16 @@ describe('spawned grains (grainMix)', () => {
       { type: 'voice:setGrainDetune', value: 0 },
       { type: 'voice:setGrainSpread', value: 0 },
     ]);
-    for (const { pan, rateRatio } of centered) {
+    for (const { pan, rateMultiplier } of centered) {
       expect(Math.abs(pan)).toBe(0);
-      expect(rateRatio).toBe(1);
+      expect(rateMultiplier).toBe(1);
     }
     const octaveUp = await pitchLoopGrains([
       { type: 'voice:setGrainPitch', value: 12 },
       { type: 'voice:setGrainDetune', value: 0 },
     ]);
-    for (const { rateRatio } of octaveUp) {
-      expect(rateRatio).toBeCloseTo(2, 6);
+    for (const { rateMultiplier } of octaveUp) {
+      expect(rateMultiplier).toBeCloseTo(2, 6);
     }
     // Rolls near the top of the range: pitch, detune and pan combine cleanly.
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.995);
@@ -234,8 +239,8 @@ describe('spawned grains (grainMix)', () => {
       { type: 'voice:setGrainSpread', value: 1 },
     ]);
     random.mockRestore();
-    for (const { pan, rateRatio } of wide) {
-      expect(1200 * Math.log2(rateRatio)).toBeCloseTo(-1150.5, 6);
+    for (const { pan, rateMultiplier } of wide) {
+      expect(1200 * Math.log2(rateMultiplier)).toBeCloseTo(-1150.5, 6);
       expect(pan).toBeCloseTo(0.99, 6);
     }
   });
@@ -277,8 +282,8 @@ describe('spawned grains (grainMix)', () => {
     block(2400); // mid-window: the grain is at full gain
     send({ type: 'voice:setGrainMix', value: 0 });
     block(9600);
-    const steps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
-    expect(Math.max(...steps)).toBeLessThan(0.002);
+    const jumps = output.slice(17).map((value, i) => Math.abs(value - output[i + 16]));
+    expect(Math.max(...jumps)).toBeLessThan(0.002);
     expect(output.at(-1)).toBeCloseTo(0.6, 3);
   });
 
@@ -561,7 +566,7 @@ describe('spawned grains (grainMix)', () => {
 
 describe('loop jump crossfade', () => {
   it('continues the source past the loop end, then settles on the loop start', async () => {
-    // Ramp 0..1 across the buffer: a jump from loop end to start is a large step.
+    // Ramp 0..1 across the buffer: wrapping to the start produces a large jump.
     const ramp = Float32Array.from({ length: 48_000 }, (_, i) => i / 48_000);
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
@@ -570,9 +575,9 @@ describe('loop jump crossfade', () => {
     const output = new Float32Array(7000);
     processor.process([], [[output]], makeParameters({ loopEnd: 0.125 }));
 
-    const steps = output.slice(1).map((value, i) => Math.abs(value - output[i]));
-    // No single-frame step anywhere near the 0.125 jump
-    expect(Math.max(...steps)).toBeLessThan(0.01);
+    const jumps = output.slice(1).map((value, i) => Math.abs(value - output[i]));
+    // No single-frame change anywhere near the 0.125 jump
+    expect(Math.max(...jumps)).toBeLessThan(0.01);
     // After the fade, playback reads the loop start again
     expect(output[6000 + 300]).toBeCloseTo(300 / 48_000, 4);
   });
@@ -601,7 +606,7 @@ describe('loop jump crossfade', () => {
     expect(Math.min(...output.subarray(16))).toBeCloseTo(1, 4);
   });
 
-  it('sizes a stretched loop-move fade from the grain rate, not the playhead speed', async () => {
+  it('uses the read rate for loop-move fades during period stretch', async () => {
     const processor = await startProcessor();
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({
@@ -621,7 +626,7 @@ describe('loop jump crossfade', () => {
     const initial = makeParameters({ playbackRate: 2, loopStart: 0, loopEnd: 0.125 });
     processor.process([], [[new Float32Array(100)]], initial);
 
-    // Same length (0.125 s), moved start: wraps when originalSpeedPosition reaches 6000.
+    // Same length (0.125 s), moved start: wraps when the playhead reaches 6000.
     const moved = makeParameters({ playbackRate: 2, loopStart: 0.25, loopEnd: 0.375 });
     processor.process([], [[new Float32Array(5901)]], moved);
     expect(processor.voice.grains.outgoingCount).toBe(1);

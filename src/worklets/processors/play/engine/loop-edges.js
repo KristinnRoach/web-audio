@@ -1,4 +1,4 @@
-// Loop edges in source samples, with block-rate or per-sample ranges.
+// Loop edges in source samples, with block-rate or per-frame ranges.
 
 /**
  * Where a playhead moving in `direction` lands once it has left the loop through

@@ -259,7 +259,7 @@ it.each(['plain', 'detune param', 'detune envelope', 'period stretch'] as const)
     voice.start(1, 0, { tuningMidiNote: source === 'period stretch' ? 72 : 60 });
 
     const loopLengthSeconds = 0.25;
-    const loopRate = source === 'detune param' || source === 'detune envelope' ? 2 : 1;
+    const playheadRate = source === 'detune param' || source === 'detune envelope' ? 2 : 1;
     const parameters = makeParameters({
       trimEnd: 1,
       loopEnd: loopLengthSeconds,
@@ -268,9 +268,9 @@ it.each(['plain', 'detune param', 'detune envelope', 'period stretch'] as const)
     for (let block = 0; block < 8; block++) {
       voice.render([new Float32Array(128)], parameters, block * 128, (block * 128) / SR);
     }
-    const periodFrames = (SR * loopLengthSeconds) / loopRate;
+    const periodFrames = (SR * loopLengthSeconds) / playheadRate;
     expect(trigger).toHaveBeenCalledTimes(Math.ceil((8 * 128) / periodFrames));
-    expect(voice.envelopes.gain.envelope.timeScale).toBeCloseTo(loopRate / loopLengthSeconds);
+    expect(voice.envelopes.gain.envelope.timeScale).toBeCloseTo(playheadRate / loopLengthSeconds);
     if (source === 'detune envelope')
       expect(voice.envelopes.detune.envelope.timeScale).toBeCloseTo(
         voice.envelopes.gain.envelope.timeScale,
@@ -278,7 +278,7 @@ it.each(['plain', 'detune param', 'detune envelope', 'period stretch'] as const)
   },
 );
 
-it('smooths a vertical segment instead of stepping in one sample', () => {
+it('smooths a vertical segment instead of jumping in one frame', () => {
   const rate = 48_000;
   const voice = new SamplePlayerVoice({
     sampleRate: rate,
@@ -304,14 +304,14 @@ it('smooths a vertical segment instead of stepping in one sample', () => {
   const output = new Float32Array(256);
   voice.render([output], makeParameters({ trimEnd: 1 }), 0, 0);
   // After the start fade, unsmoothed the jump is 0.5 * 0.8 = 0.4 in one sample.
-  let maxStep = 0;
+  let maxJump = 0;
   for (let i = 32; i < output.length; i++) {
-    maxStep = Math.max(maxStep, Math.abs(output[i] - output[i - 1]));
+    maxJump = Math.max(maxJump, Math.abs(output[i] - output[i - 1]));
   }
-  expect(maxStep).toBeLessThan(0.02);
+  expect(maxJump).toBeLessThan(0.02);
 });
 
-it('a detune envelope bends the playback rate the loop and read step use', () => {
+it('a detune envelope bends the read rate used for loop keytracking and playback', () => {
   const voice = new SamplePlayerVoice({
     sampleRate: SR,
     random: () => 0.5,

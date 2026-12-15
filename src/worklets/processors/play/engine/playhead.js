@@ -53,9 +53,8 @@ export class Playhead {
     this.phase = position - this.initialRegion.start;
   }
 
-  /** Advances the playhead by `step` source samples, signed by direction of travel. */
-  advance(step) {
-    this.phase += step;
+  advance(direction, playheadRate) {
+    this.phase += direction * playheadRate;
   }
 
   /** Use the trim range and place the playhead at `position`. */
@@ -110,10 +109,16 @@ export class Playhead {
 
   /**
    * Checks the active region boundary at the playhead position once per frame.
-   * `step` is the playhead's speed.
    * @returns {number} One of the EDGE_* values.
    */
-  handleBoundary(approachDirection, step, loopEnabled, loopPingPong, targetRegion, trimRange) {
+  handleBoundary(
+    approachDirection,
+    playheadRate,
+    loopEnabled,
+    loopPingPong,
+    targetRegion,
+    trimRange,
+  ) {
     const activeRegion = this.activeRegion;
     const position = this.position;
     const direction = this.direction(approachDirection);
@@ -123,9 +128,8 @@ export class Playhead {
     this.moved = false;
     if (!reached) return EDGE_NONE;
     this.previousRegionLength = this.initialRegion.length;
-    // More than a step past the edge means an edit pulled it in behind the playhead:
-    // carry no more than a step, so the playhead leaves from the edge.
-    const carried = Math.min(overshoot, step);
+    // An edit can pull the edge behind the playhead. Carry at most one frame's travel.
+    const carried = Math.min(overshoot, playheadRate);
 
     if (!this.inLoop) return EDGE_END;
 

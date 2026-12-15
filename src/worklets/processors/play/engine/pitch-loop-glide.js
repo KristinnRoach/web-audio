@@ -26,7 +26,7 @@ export class PitchLoopGlide {
     return this.lengthGliding || this.positionGliding;
   }
 
-  /** Whether length changes glide; when false they step. */
+  /** Whether length changes glide; when false they jump. */
   get glidesLength() {
     return this.#lengthCoefficient !== 1;
   }

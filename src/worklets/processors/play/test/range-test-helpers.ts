@@ -24,7 +24,12 @@ export type TestProcessor = {
       readonly outgoingCount: number;
       readonly spawnedCount: number;
       readonly size: number;
-      grain(i: number): { kind: number; position: number; pan: number; rateRatio: number };
+      grain(i: number): {
+        kind: number;
+        position: number;
+        pan: number;
+        rateMultiplier: number;
+      };
     };
     readonly loopRegion: { start: number };
   };

@@ -43,7 +43,7 @@ export class GrainPool {
     /** Where the grain started reading. */
     start: 0,
     direction: 1,
-    rateRatio: 1,
+    rateMultiplier: 1,
     pan: 0,
     /** Source range the grain can be heard in; it fades to silence at either edge. */
     audibleStart: -Infinity,
@@ -115,7 +115,7 @@ export class GrainPool {
    */
   fadeOut(direction, length, audibleEnd = Infinity) {
     if (length < 1) return;
-    // ponytail: drops the oldest grain at the cap, a small step if it was still fading
+    // ponytail: drops the oldest grain at the cap, a small jump if it was still fading
     if (this.#outgoingCount === MAX_OUTGOING_GRAINS) this.#remove(this.#oldest(OUTGOING_GRAIN));
     const grain = this.#add(OUTGOING_GRAIN, this.mainGrain.position, direction, length);
     grain.audibleEnd = audibleEnd;
@@ -126,7 +126,7 @@ export class GrainPool {
    * Starts a spawned grain (Hann fade-in, sustain, Hann fade-out).
    * @param {number} position Starting source position in samples.
    * @param {1 | -1} direction Direction of travel.
-   * @param {number} rateRatio Speed multiplier relative to the voice's rate.
+   * @param {number} rateMultiplier Multiplier applied to the voice's read rate.
    * @param {number} pan Pan offset in [-1, 1], added to the voice's pan.
    * @param {number} length Total duration in output frames.
    * @param {number} fadeLength Fade-in / fade-out length in output frames.
@@ -139,7 +139,7 @@ export class GrainPool {
   spawn(
     position,
     direction,
-    rateRatio,
+    rateMultiplier,
     pan,
     length,
     fadeLength,
@@ -149,7 +149,7 @@ export class GrainPool {
   ) {
     if (length < 1 || this.#spawnedCount >= MAX_SPAWNED_GRAINS) return false;
     const grain = this.#add(SPAWNED_GRAIN, position, direction, length);
-    grain.rateRatio = rateRatio;
+    grain.rateMultiplier = rateMultiplier;
     grain.pan = pan;
     grain.audibleStart = audibleStart;
     grain.audibleEnd = audibleEnd;
@@ -172,18 +172,19 @@ export class GrainPool {
     this.mainGrain.active = false;
   }
 
-  /** Advances outgoing and spawned grains by one output frame at the voice's `speed`. */
-  advance(speed) {
+  /** Outgoing fades count source samples. Spawned windows count output frames. */
+  advance(readRate) {
     for (let i = this.#size - 1; i >= 0; i--) {
       const grain = this.#grains[i];
       if (grain.kind === OUTGOING_GRAIN) {
-        grain.position += grain.direction * speed;
-        grain.progress += speed;
+        grain.position += grain.direction * readRate;
+        grain.progress += readRate;
         if (grain.progress >= grain.length) this.#remove(i);
         else grain.mix = grain.progress / grain.length;
       } else {
-        if (grain.loops) this.#advanceLooping(grain, speed * grain.rateRatio);
-        else grain.position += grain.direction * speed * grain.rateRatio;
+        const grainReadRate = readRate * grain.rateMultiplier;
+        if (grain.loops) this.#advanceLooping(grain, grainReadRate);
+        else grain.position += grain.direction * grainReadRate;
         grain.progress += 1;
         if (grain.progress >= grain.length) this.#remove(i);
         else grain.gain = windowGain(grain.progress, grain.length, grain.fadeLength);
@@ -198,11 +199,11 @@ export class GrainPool {
     this.mainGrain.active = true;
   }
 
-  // One step of a looping spawned grain, by the same edge rule as the playhead.
-  #advanceLooping(grain, step) {
+  // Advance one frame using the playhead's edge rule.
+  #advanceLooping(grain, readRate) {
     if (grain.tailLength > 0) {
-      grain.tailPosition += grain.tailDirection * step;
-      grain.tailProgress += step;
+      grain.tailPosition += grain.tailDirection * readRate;
+      grain.tailProgress += readRate;
       if (grain.tailProgress >= grain.tailLength) {
         grain.tailLength = 0;
         grain.tailMix = 1;
@@ -212,7 +213,7 @@ export class GrainPool {
     }
     const direction = grain.direction;
     const length = grain.loopLength;
-    grain.phase += direction * step;
+    grain.phase += direction * readRate;
     const overshoot = direction > 0 ? grain.phase - length : -grain.phase;
     if (direction > 0 ? overshoot >= 0 : overshoot > 0) {
       // The tail reads on past the edge in the old direction while the grain relocates.
@@ -239,7 +240,7 @@ export class GrainPool {
     grain.position = position;
     grain.start = position;
     grain.direction = direction;
-    grain.rateRatio = 1;
+    grain.rateMultiplier = 1;
     grain.pan = 0;
     grain.audibleStart = -Infinity;
     grain.audibleEnd = Infinity;

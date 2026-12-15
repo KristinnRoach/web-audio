@@ -1,8 +1,8 @@
 // Audio-thread breakpoint envelope: walks an EnvelopeShape (see
-// nodes/modulators/envelope/envelope-shape.ts) one sample at a time, as unitless
+// nodes/modulators/envelope/envelope-shape.ts) one output frame at a time, as unitless
 // values. The caller chooses the units and where to apply the values.
 // ponytail: no loop restart bridge yet; a loop restart that cuts a pass mid-shape
-// steps to point 0.
+// jumps to point 0.
 
 import { onePoleSmooth, onePoleSmoothingCoefficient } from './smoothing.js';
 
@@ -12,7 +12,7 @@ const MIN_EXP_VALUE = 1e-4;
 export class BreakpointEnvelope {
   #sampleRate;
   #curve = 'linear';
-  #step = 0;
+  #curveCoefficient = 0;
   #target = 0;
   // A held sustain follows its point's value in the current shape, so edits apply live.
   #holding = false;
@@ -23,7 +23,7 @@ export class BreakpointEnvelope {
     this.#sampleRate = sampleRate;
     // Read at every segment start, so a new shape takes effect at the next point.
     this.shape = null;
-    // Playback speed, read at every segment start like the shape. 2 plays twice as fast.
+    // Time scale, read at every segment start like the shape. 2 plays twice as fast.
     this.timeScale = 1;
     this.value = 0;
     this.released = false;
@@ -50,13 +50,13 @@ export class BreakpointEnvelope {
 
   /**
    * Aims the running segment at its end point's value in the current shape, keeping
-   * its remaining time and curve, so a value edit lands without a step.
+   * its remaining time and curve, so a value edit lands without a jump.
    */
   retarget() {
     const to = this.remaining > 0 && this.shape?.points[this.index + 1];
     if (!to) return;
     this.#target = to.value;
-    this.#step =
+    this.#curveCoefficient =
       this.#curve === 'exponential'
         ? (Math.max(to.value, MIN_EXP_VALUE) / this.value) ** (1 / this.remaining)
         : (to.value - this.value) / this.remaining;
@@ -68,8 +68,8 @@ export class BreakpointEnvelope {
     const held = this.#holding && this.shape?.points[this.index];
     if (held) this.value = onePoleSmooth(this.value, held.value, this.#holdSmoothingCoefficient);
     if (this.remaining > 0) {
-      if (this.#curve === 'exponential') this.value *= this.#step;
-      else if (this.#curve === 'linear') this.value += this.#step;
+      if (this.#curve === 'exponential') this.value *= this.#curveCoefficient;
+      else if (this.#curve === 'linear') this.value += this.#curveCoefficient;
       if (--this.remaining === 0) {
         this.value = this.#target;
         this.#beginSegment(this.index + 1);
@@ -111,9 +111,9 @@ export class BreakpointEnvelope {
 
     if (this.#curve === 'exponential') {
       this.value = Math.max(this.value, MIN_EXP_VALUE);
-      this.#step = (Math.max(to.value, MIN_EXP_VALUE) / this.value) ** (1 / frames);
+      this.#curveCoefficient = (Math.max(to.value, MIN_EXP_VALUE) / this.value) ** (1 / frames);
     } else {
-      this.#step = (to.value - this.value) / frames;
+      this.#curveCoefficient = (to.value - this.value) / frames;
     }
   }
 }

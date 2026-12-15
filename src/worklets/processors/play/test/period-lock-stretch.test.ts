@@ -146,9 +146,11 @@ describe('period timestretch through the processor', () => {
         : { loopStart: high, loopEnd: low };
       const spy = vi.spyOn(PeriodLockStretcher.prototype, 'prepareJump');
       const rendered = await renderSine(rate, true, points, pingPong);
-      const steps = spy.mock.calls.map(([, , playbackRate]) => playbackRate);
+      const directions = spy.mock.calls.map(([, , , direction]) => direction);
       spy.mockRestore();
-      const turns = steps.filter((step, i) => i > 0 && step !== steps[i - 1]).length;
+      const turns = directions.filter(
+        (direction, i) => i > 0 && direction !== directions[i - 1],
+      ).length;
       expect(turns).toBeGreaterThanOrEqual(minTurns);
       expectNoClicks(rendered, rate, 12_000, 20_000);
     });
