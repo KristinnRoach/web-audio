@@ -157,7 +157,7 @@ export class SamplePlayer {
   #useZeroCrossings = true;
   #interpolationMode: InterpolationMode | null = null;
   #timestretchMode: TimestretchMode = 'off';
-  #playheadRateMultiplier: number = samplerParams.playheadRateMultiplier.defaultValue;
+  #playheadRateMultiplier: number = samplerParams.speed.defaultValue;
   #pitchPeriodsSent = false;
   #preprocessAudio = true;
 
@@ -1201,7 +1201,7 @@ export class SamplePlayer {
    * With timestretch, pitch stays; without it, pitch follows like tape.
    */
   setPlayheadRateMultiplier(multiplier: number): this {
-    const { min, max, defaultValue } = samplerParams.playheadRateMultiplier;
+    const { min, max, defaultValue } = samplerParams.speed;
     this.#playheadRateMultiplier = Number.isFinite(multiplier)
       ? Math.max(min, Math.min(max, multiplier))
       : defaultValue;

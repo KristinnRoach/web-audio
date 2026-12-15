@@ -15,8 +15,8 @@ Shared units and movement terms across DSP code, docs and conversations.
 - **Block**: One batch of frames processed in a single DSP callback (128 frames by default in Web Audio).
   - _Avoid_: "buffer" for a processing block.
 - **Rate** (`*Rate`): Unsigned source traversal rate (`>= 0`) in source samples per output frame. Prefix with what advances: `readRate` (a read head or grain reading waveform samples) and `playheadRate` (the playhead travelling through the region).
-  - _Avoid_: "speed" or signed rates. Fixed standard exceptions with their own units are `sampleRate` (frames/sec), `grainDensity` (grains/sec), LFO `frequency` (Hz) and musical `tempo`.
-- **Multiplier** (`*Multiplier`): Dimensionless scaling factor applied to a rate (`1` leaves it unchanged; e.g. `rateMultiplier`, `grainRateMultiplier`, or envelope `timeScale`).
+  - _Avoid_: "speed" or signed rates, except the consumer-facing `speed` sampler param for `playheadRateMultiplier`. Fixed standard exceptions with their own units are `sampleRate` (frames/sec), `grainDensity` (grains/sec), LFO `frequency` (Hz) and musical `tempo`.
+- **Multiplier** (`*Multiplier`): Dimensionless scaling factor applied to a rate (`1` leaves it unchanged; e.g. `rateMultiplier`, `grainRateMultiplier`, `playheadRateMultiplier`, or envelope `timeScale`).
 - **Tuning MIDI note** (`tuningMidiNote`): The MIDI note a voice plays the source at: the transposed MIDI note, or `DEFAULT_ROOT_MIDI_NOTE` with pitch off. The voice glides it in semitones and plays it as its **tuning multiplier** (`tuningMultiplier`, from `midiNoteToRateMultiplier`), which the `playbackRate` param multiplies and `detune` adds cents on top of.
   - _Avoid_: `noteRate`, or "playbackRate" for the tuning multiplier.
 - **Direction** (`*Direction`): Travel orientation, `+1` or `-1` in DSP (`'forward'` or `'reverse'` in APIs). Moving a position is always `position += direction * rate`, so freezing at `rate = 0` preserves orientation.

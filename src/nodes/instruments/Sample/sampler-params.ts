@@ -356,8 +356,8 @@ export const samplerParams = defineSamplerParams({
     format: positionPercent('keytrackLoop'),
     apply: (p, v) => p.setKeytrackLoopAmount(v),
   },
-  playheadRateMultiplier: {
-    label: 'Playhead',
+  speed: {
+    label: 'Speed',
     min: 0,
     max: 2,
     defaultValue: 1,
