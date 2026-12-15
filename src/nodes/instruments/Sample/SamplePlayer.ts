@@ -168,7 +168,7 @@ export class SamplePlayer {
   #noteId = 0;
   #flushId = 0;
   #pendingFlushes = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
-  #pitchEnabled = true;
+  #pitchKeytrack = 1;
   #outBus!: InstrumentBus; // todo: fix use of '!'
 
   // ? move to input controller ?
@@ -234,7 +234,7 @@ export class SamplePlayer {
           voice.effects.setTransposeSemitones(this.#transposeSemitones, null),
         );
         this.#outBus.setTransposeSemitones(this.#transposeSemitones, null);
-        this.#post({ type: 'pool:setPitchEnabled', value: this.#pitchEnabled });
+        this.#post({ type: 'pool:setPitchKeytrack', value: this.#pitchKeytrack });
         if (this.#interpolationMode !== null) {
           this.#post({ type: 'voice:setInterpolation', value: this.#interpolationMode });
         }
@@ -772,12 +772,18 @@ export class SamplePlayer {
 
   /* === PITCH === */
 
-  /** Off plays every note at the sample's own pitch; the pitch envelope still bends it. */
-  setPitchEnabled(enabled: boolean): this {
-    this.#pitchEnabled = enabled;
-    this.#post({ type: 'pool:setPitchEnabled', value: enabled });
+  /**
+   * How far the played note moves the pitch, from -1 to 1: 1 tracks the keyboard, 0 plays
+   * every note at the sample's own pitch plus transpose, -1 inverts. The pitch envelope still bends it.
+   */
+  setPitchKeytrack(depth: number): this {
+    if (!Number.isFinite(depth)) return this;
+    this.#pitchKeytrack = Math.max(-1, Math.min(1, depth));
+    this.#post({ type: 'pool:setPitchKeytrack', value: this.#pitchKeytrack });
     return this;
   }
+
+  getPitchKeytrack = () => this.#pitchKeytrack;
 
   /** Semitones added to every played MIDI note: transpose plus fine tune. */
   get #transposeSemitones() {

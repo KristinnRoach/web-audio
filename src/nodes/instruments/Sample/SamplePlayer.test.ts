@@ -873,7 +873,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
         if (message.type === 'pool:setLegato') pool.allocator.legato = message.value;
         else if (message.type === 'pool:setTransposeSemitones')
           pool.setTransposeSemitones(message.value, 0);
-        else if (message.type === 'pool:setPitchEnabled') pool.setPitchEnabled(message.value, 0);
+        else if (message.type === 'pool:setPitchKeytrack') pool.setPitchKeytrack(message.value, 0);
         else if (message.type.startsWith('pool:')) {
           pool.schedule(message);
           pool.advance(Infinity);

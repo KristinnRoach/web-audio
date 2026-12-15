@@ -17,7 +17,7 @@ Shared units and movement terms across DSP code, docs and conversations.
 - **Rate** (`*Rate`): Unsigned source traversal rate (`>= 0`) in source samples per output frame. Prefix with what advances: `readRate` (a read head or grain reading waveform samples) and `playheadRate` (the playhead travelling through the region).
   - _Avoid_: "speed" or signed rates, except the consumer-facing `speed` sampler param for `playheadRateMultiplier`. Fixed standard exceptions with their own units are `sampleRate` (frames/sec), `grainDensity` (grains/sec), LFO `frequency` (Hz) and musical `tempo`.
 - **Multiplier** (`*Multiplier`): Dimensionless scaling factor applied to a rate (`1` leaves it unchanged; e.g. `rateMultiplier`, `grainRateMultiplier`, `playheadRateMultiplier`, or envelope `timeScale`).
-- **Tuning MIDI note** (`tuningMidiNote`): The MIDI note a voice plays the source at: the transposed MIDI note, or `DEFAULT_ROOT_MIDI_NOTE` with pitch off. The voice glides it in semitones and plays it as its **tuning multiplier** (`tuningMultiplier`, from `midiNoteToRateMultiplier`), which the `playbackRate` param multiplies and `detune` adds cents on top of.
+- **Tuning MIDI note** (`tuningMidiNote`): The MIDI note a voice plays the source at: `DEFAULT_ROOT_MIDI_NOTE` plus the transpose plus the played MIDI note's offset from it, scaled by the pitch keytrack depth (1 plays the transposed MIDI note, 0 the transposed root). The voice glides it in semitones and plays it as its **tuning multiplier** (`tuningMultiplier`, from `midiNoteToRateMultiplier`), which the `playbackRate` param multiplies and `detune` adds cents on top of.
   - _Avoid_: `noteRate`, or "playbackRate" for the tuning multiplier.
 - **Direction** (`*Direction`): Travel orientation, `+1` or `-1` in DSP (`'forward'` or `'reverse'` in APIs). Moving a position is always `position += direction * rate`, so freezing at `rate = 0` preserves orientation.
 - **Pitch**: Musical pitch or interval only — Hz, MIDI note, semitones or cents.
@@ -40,7 +40,7 @@ Internal to the worklet (`src/worklets/processors/play/`). The public API is `Sa
   - _Avoid_: "voice engine" or bare "engine" for one voice.
 - **Voice slot**: `VoiceSlot`. One seat in the pool (`this.voiceSlots` on the processor). Tracks allocator state (`AVAILABLE` / `PLAYING` / `RELEASING`, `midiNote`, `triggerTimestamp`) and holds its `voice` (`SamplePlayerVoice`) and `postMessage` callback.
   - _Avoid_: bare "slot" outside `VoicePool` (use `voiceSlot` / `voiceSlots` for clarity).
-- **Pool**: `VoicePool`. Queues note events until they are due, asks the **allocator** which **voice slot** to use, and holds the pitch settings (transpose, pitch on/off) shared by every voice.
+- **Pool**: `VoicePool`. Queues note events until they are due, asks the **allocator** which **voice slot** to use, and holds the pitch settings (transpose, pitch keytrack) shared by every voice.
 - **Allocator**: `VoiceAllocator`. Picks which **voice slot** (`voiceSlots`) a note event starts, steals, retunes or releases. Default: a free slot, else the oldest releasing slot, else the oldest playing one.
 - **Pool command vs voice command**: `pool:*` messages are player-wide and go through the pool (`noteOn`, `noteOff`, legato, pitch). `voice:*` messages set up or control one voice, or all voices when no `voice` index is given.
 - **Trigger**: One start of a voice, identified by `triggerId`. Reports such as `voice:started` and `voice:ended` carry it so the node can match them to the note it asked for.

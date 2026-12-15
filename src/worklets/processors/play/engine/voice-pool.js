@@ -1,7 +1,5 @@
-import {
-  DEFAULT_ROOT_MIDI_NOTE,
-  transposeMidiNote,
-} from '@/utils/music-theory/utils/core-utils.ts';
+import { DEFAULT_ROOT_MIDI_NOTE } from '@/utils/music-theory/utils/core-utils.ts';
+import { keytrackSemitones } from '@/worklets/shared/dsp/keytrack.js';
 import { VoiceAllocator } from './voice-allocator.js';
 
 /**
@@ -59,8 +57,8 @@ export class VoicePool {
   allocator = new VoiceAllocator();
   /** Semitones added to every played MIDI note. */
   #transposeSemitones = 0;
-  /** Off plays every note at rate 1. */
-  #pitchEnabled = true;
+  /** How far the played MIDI note moves the pitch: 1 tracks fully, 0 plays every note at the root. */
+  #pitchKeytrack = 1;
   #queue = [];
   // The played MIDI note a new note glides from, updated as events are applied.
   #glideOriginMidiNote = DEFAULT_ROOT_MIDI_NOTE;
@@ -97,18 +95,18 @@ export class VoicePool {
     this.#queue[low] = event;
   }
 
-  /**
-   * The MIDI note a voice plays the source at for a played MIDI note: the transposed
-   * MIDI note, or the root (the source's own pitch) with pitch off.
-   */
+  /** The MIDI note a voice plays the source at: the transposed root plus the keytracked played MIDI note. */
   #tuningMidiNote(midiNote) {
-    if (!this.#pitchEnabled) return DEFAULT_ROOT_MIDI_NOTE;
-    return transposeMidiNote(midiNote, this.#transposeSemitones);
+    return (
+      DEFAULT_ROOT_MIDI_NOTE +
+      this.#transposeSemitones +
+      keytrackSemitones(midiNote, this.#pitchKeytrack)
+    );
   }
 
   /** `voice.start` options for a played MIDI note. `glideFromMidiNote` is a played MIDI note, or null. */
   startOptions({ midiNote, velocity, glideTime, glideFromMidiNote }) {
-    const glides = this.#pitchEnabled && glideTime > 0 && glideFromMidiNote != null;
+    const glides = glideTime > 0 && glideFromMidiNote != null;
     return {
       velocity,
       // A start without a MIDI note (voice tests) plays the sample at its own pitch.
@@ -124,29 +122,29 @@ export class VoicePool {
   setTransposeSemitones(semitones, time) {
     if (this.#transposeSemitones === semitones) return;
     this.#transposeSemitones = semitones;
-    this.#retuneAll(time, this.#pitchEnabled ? 0.01 : 0);
+    this.#retuneAll(time);
   }
 
-  setPitchEnabled(enabled, time) {
-    this.#pitchEnabled = enabled;
-    // Time constants: about 95% there after 0.1 s (off) or 0.01 s (on).
-    if (enabled) this.#retuneAll(time, 0.01 / 3);
-    else
-      for (const slot of this.allocator.voiceSlots)
-        slot.voice.setTuningMidiNote(time, DEFAULT_ROOT_MIDI_NOTE, 0.1 / 3);
+  /** Retunes every slot that has a note, at `time`. */
+  setPitchKeytrack(depth, time) {
+    if (this.#pitchKeytrack === depth) return;
+    this.#pitchKeytrack = depth;
+    this.#retuneAll(time);
   }
 
-  #retuneAll(time, glideSeconds) {
+  // Short glide so setting changes don't click.
+  #retuneAll(timestamp, glideSeconds = 0.001) {
     for (const slot of this.allocator.voiceSlots) {
       if (slot.midiNote !== null) {
-        slot.voice.setTuningMidiNote(time, this.#tuningMidiNote(slot.midiNote), glideSeconds);
+        slot.voice.setTuningMidiNote(timestamp, this.#tuningMidiNote(slot.midiNote), glideSeconds);
       }
     }
   }
 
-  /** Applies every event due before `time`. Call at the top of each render block. */
-  advance(time) {
-    while (this.#queue.length && this.#queue[0].timestamp < time) this.#apply(this.#queue.shift());
+  /** Applies every event due before `blockEndTime`. Call at the top of each render block. */
+  advance(blockEndTime) {
+    while (this.#queue.length && this.#queue[0].timestamp < blockEndTime)
+      this.#apply(this.#queue.shift());
   }
 
   #apply(event) {
@@ -207,10 +205,7 @@ export class VoicePool {
   #retune(slot, { midiNote, timestamp }, glideTime, fallback) {
     slot.midiNote = midiNote;
     if (fallback) this.#glideOriginMidiNote = midiNote;
-    // With pitch off a legato note keeps its glide time, so it does not cut the glide to the root short.
-    const glides = this.#pitchEnabled || !fallback;
-    const tuningMidiNote = this.#tuningMidiNote(midiNote);
-    slot.voice.setTuningMidiNote(timestamp, tuningMidiNote, glides ? glideTime : 0);
+    slot.voice.setTuningMidiNote(timestamp, this.#tuningMidiNote(midiNote), glideTime);
     slot.postMessage({
       type: 'voice:retuned',
       midiNote,

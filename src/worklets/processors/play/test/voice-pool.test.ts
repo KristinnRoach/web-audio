@@ -110,12 +110,15 @@ describe('VoicePool', () => {
     });
     slot.markAvailable();
 
-    pool.setPitchEnabled(false, 1);
+    pool.setPitchKeytrack(0, 1);
     noteOn(72, 1, 0.1);
     pool.advance(2);
+    // Keytrack 0 still transposes, and the glide between equal notes is a no-op.
     expect(voice.start.mock.lastCall?.[2]).toEqual({
       velocity: undefined,
-      tuningMidiNote: 60,
+      tuningMidiNote: 72,
+      glideFromTuningMidiNote: 72,
+      glideSeconds: 0.1,
     });
     // The node still hears where the note glides from, for its effects.
     expect(slots[0].post).toHaveBeenLastCalledWith(
@@ -143,41 +146,40 @@ describe('VoicePool', () => {
     expect(slots[1].voice.start.mock.lastCall?.[2]).toMatchObject({ glideFromTuningMidiNote: 60 });
   });
 
-  it('keeps a legato glide while pitch is off, but not a fallback glide', () => {
-    const { pool, slots, noteOn } = setup();
-    pool.allocator.legato = { mode: 'always' };
-    noteOn(60, 0);
-    pool.advance(1);
-    pool.setPitchEnabled(false, 1);
-    noteOn(64, 2, 0.2);
-    pool.schedule({ type: 'pool:noteOff', midiNote: 64, timestamp: 3 });
-    pool.advance(10);
-
-    expect(slots[0].voice.setTuningMidiNote.mock.calls.slice(1)).toEqual([
-      [2, 60, 0.2],
-      [3, 60, 0],
-    ]);
+  it('adds the keytracked played MIDI note to the transposed root', () => {
+    const { pool } = setup();
+    pool.setTransposeSemitones(2, 0);
+    const tuningMidiNote = (depth: number) => {
+      pool.setPitchKeytrack(depth, 0);
+      const options = { midiNote: 72, velocity: 1, glideTime: 0, glideFromMidiNote: null };
+      return pool.startOptions(options).tuningMidiNote;
+    };
+    expect(tuningMidiNote(1)).toBe(74);
+    expect(tuningMidiNote(0.5)).toBe(68);
+    expect(tuningMidiNote(0)).toBe(62);
+    expect(tuningMidiNote(-1)).toBe(50);
   });
 
   it('retunes held notes when the pitch settings change', () => {
     const { pool, slots, noteOn } = setup();
-    noteOn(60, 0);
+    noteOn(72, 0);
     pool.advance(1);
     const [held, idle] = slots.map(({ voice }) => voice.setTuningMidiNote);
 
     pool.setTransposeSemitones(12, 1);
     pool.setTransposeSemitones(12, 1);
-    pool.setPitchEnabled(false, 2);
+    pool.setPitchKeytrack(0, 2);
+    pool.setPitchKeytrack(0, 2);
     pool.setTransposeSemitones(-12, 3);
-    pool.setPitchEnabled(true, 4);
+    pool.setPitchKeytrack(1, 4);
 
     expect(held.mock.calls).toEqual([
-      [1, 72, 0.01],
-      [2, 60, 0.1 / 3],
-      [3, 60, 0],
-      [4, 48, 0.01 / 3],
+      [1, 84, 0.001],
+      [2, 72, 0.001],
+      [3, 48, 0.001],
+      [4, 60, 0.001],
     ]);
-    expect(idle.mock.calls).toEqual([[2, 60, 0.1 / 3]]);
+    expect(idle).not.toHaveBeenCalled();
   });
 });
 
