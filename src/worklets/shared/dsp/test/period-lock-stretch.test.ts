@@ -17,7 +17,7 @@ const prepare = (
   rate: number,
   end = END,
   playheadPosition = 0,
-) => stretch.prepareJump(true, position, playheadPosition, 1, rate, 0, end);
+) => stretch.prepareJump(true, position, playheadPosition, 1, rate, 1, 0, end);
 
 describe('PeriodLockStretcher', () => {
   it('waits for a full period of drift, then jumps whole periods and carries the phase', () => {
