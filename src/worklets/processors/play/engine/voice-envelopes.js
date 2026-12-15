@@ -42,7 +42,7 @@ export class VoiceEnvelopes {
     this.loopEnd = new EnvelopeSlot(sampleRate);
     this.#envelopeSlots = [this.gain, this.detune, this.pan, this.filter, this.loopEnd];
     this.pendingReleaseFrame = null;
-    this.noteRate = 1;
+    this.tuningMultiplier = 1;
   }
 
   /**
@@ -58,9 +58,9 @@ export class VoiceEnvelopes {
     slot.envelope.retarget();
   }
 
-  /** Starts every active envelope on the next advance(); `noteRate` drives playbackRateSync. */
-  trigger(noteRate = 1) {
-    this.noteRate = noteRate;
+  /** Starts every active envelope on the next advance(); `tuningMultiplier` drives playbackRateSync. */
+  trigger(tuningMultiplier = 1) {
+    this.tuningMultiplier = tuningMultiplier;
     this.pendingReleaseFrame = null;
     // Inactive slots keep the trigger pending, so one enabled later in the note starts fresh.
     for (const slot of this.#envelopeSlots) slot.triggerPending = true;
@@ -114,7 +114,7 @@ export class VoiceEnvelopes {
         slot.smoothed = config.shape.points[0].value;
       } else {
         // Each new segment uses current timing. Loop sync follows the playhead;
-        // playbackRateSync follows the note's own rate.
+        // playbackRateSync follows the note's tuning multiplier.
         // shortcut: fast rate changes within a segment are corrected at the next wrap;
         // fractional envelope progress would be needed for continuous tracking.
         envelope.timeScale =
@@ -122,7 +122,7 @@ export class VoiceEnvelopes {
           (loopSync && loopRegion.length > 0
             ? (bufferLength * Math.abs(loopRate)) / loopRegion.length
             : config.playbackRateSync
-              ? Math.abs(this.noteRate)
+              ? Math.abs(this.tuningMultiplier)
               : 1);
         if (restart) {
           // A new note starts on the shape; only loop-sync smooths on from the old value.

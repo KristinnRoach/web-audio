@@ -6,7 +6,12 @@ import { shouldCompress } from '@/utils/audiodata/process/shouldCompress';
 import { detectThresholdCrossing } from '@/utils/audiodata/process/detectSilence';
 import { trimAudioBuffer, type FadeMs } from '@/utils/audiodata/process/trimBuffer';
 import { detectSinglePitchAC } from '@/utils/audiodata/pitchDetection';
-import { findClosestNote, frequencyToMidi } from '@/utils';
+import {
+  DEFAULT_ROOT_MIDI_NOTE,
+  findClosestNote,
+  frequencyToMidiNote,
+  semitonesToMultiplier,
+} from '@/utils';
 import { findZeroCrossings } from '@/utils';
 
 export type PreProcessOptions = {
@@ -171,12 +176,8 @@ export async function preProcessAudioBuffer(
 
   if (tune?.detectPitch || tune?.autotune || (hpf && 'auto' in hpf && hpf.auto)) {
     const detectedPitch = await detectPitch(prePitchDetection);
-    // Use target MIDI note 60 (C4) or a provided target note
-    const targetMidiNote = tune?.targetMidiNote || 60;
-    const transposeSemitones = detectedPitchToTransposition(
-      detectedPitch.midiFloat,
-      targetMidiNote,
-    );
+    const targetMidiNote = tune?.targetMidiNote || DEFAULT_ROOT_MIDI_NOTE;
+    const transposeSemitones = detectedPitchToTransposition(detectedPitch.midiNote, targetMidiNote);
 
     results.detectedPitch = {
       fundamentalHz: detectedPitch.frequency,
@@ -255,7 +256,7 @@ export function resampleForPitch(
   buffer: AudioBuffer,
   semitones: number,
 ): AudioBuffer {
-  const rate = 2 ** (semitones / 12);
+  const rate = semitonesToMultiplier(semitones);
   const oldLength = buffer.length;
   const newLength = Math.round(oldLength / rate);
   const newBuffer = ctx.createBuffer(buffer.numberOfChannels, newLength, buffer.sampleRate);
@@ -302,17 +303,17 @@ export function resampleForPitch(
 async function detectPitch(buffer: AudioBuffer) {
   const { frequency, periodicity } = await detectSinglePitchAC(buffer);
   const targetNoteInfo = findClosestNote(frequency);
-  const midiFloat = frequencyToMidi(frequency, 'none');
+  const midiNote = frequencyToMidiNote(frequency, 'none');
 
   console.table({
     frequency,
     periodicity,
     targetNoteInfo,
     playbackRateMultiplier: targetNoteInfo.frequency / frequency,
-    midiFloat,
+    midiNote,
   });
 
-  return { frequency, periodicity, midiFloat };
+  return { frequency, periodicity, midiNote };
 }
 
 function detectedPitchToTransposition(detectedMidiFloat: number, targetMidiNote: number) {

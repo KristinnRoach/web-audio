@@ -2,7 +2,7 @@ import { LibAudioNode, Destination, NodeType } from '@/nodes';
 import { DEFAULT } from '@/constants';
 import { registerNode, NodeID, unregisterNode } from '@/nodes/node-store';
 
-import { assert, mapToRange } from '@/utils';
+import { assert, DEFAULT_ROOT_MIDI_NOTE, mapToRange, transposeMidiNote } from '@/utils';
 import { HarmonicFeedback } from '@/nodes/effects/HarmonicFeedback';
 import { clampHz, durationToTimeConstant, maxSafeHz } from '@/nodes/params/audioparam-utils';
 import { LFO } from '@/nodes/modulators/LFO/LFO';
@@ -32,8 +32,8 @@ export class VoiceEffects {
   #am_gain: GainNode | null = null;
   #feedback: HarmonicFeedback | null = null;
 
-  /** Semitones added to the played note for the effects that track pitch; the processor applies its own. */
-  #pitchOffset = 0;
+  /** Semitones added to the played MIDI note for the effects that track pitch; the processor applies its own. */
+  #transposeSemitones = 0;
 
   #internalSignalChain: readonly SampleVoiceChainNode[];
 
@@ -126,7 +126,7 @@ export class VoiceEffects {
       this.#am_lfo = new LFO(this.context);
       this.#am_lfo.setWaveform('pulse');
       this.#am_lfo.setDepth(0);
-      this.#am_lfo.setMusicalNote(60 + this.#pitchOffset + this.#am_lfo_semitone_offset);
+      this.#am_lfo.setMusicalNote(this.#amMidiNote(DEFAULT_ROOT_MIDI_NOTE));
       this.#am_lfo.connect(this.#am_gain.gain);
     }
 
@@ -147,12 +147,12 @@ export class VoiceEffects {
     }
   }
 
-  /** Retunes the held note's feedback and AM LFO; `heldNote` is null while the voice is free. */
-  setPitchOffset(semitones: number, heldNote: number | null) {
-    if (this.#pitchOffset === semitones) return;
-    this.#pitchOffset = semitones;
-    if (heldNote !== null) {
-      this.followNote(heldNote, {
+  /** Retunes the held note's feedback and AM LFO; `heldMidiNote` is null while the voice is free. */
+  setTransposeSemitones(semitones: number, heldMidiNote: number | null) {
+    if (this.#transposeSemitones === semitones) return;
+    this.#transposeSemitones = semitones;
+    if (heldMidiNote !== null) {
+      this.followNote(heldMidiNote, {
         timestamp: this.context.currentTime,
         glideTime: 0.01,
         retuned: true,
@@ -161,43 +161,46 @@ export class VoiceEffects {
   }
 
   /**
-   * Moves feedback and the AM LFO to a played note; they add the pitch offset.
-   * A new note restarts feedback decay and the LFO may glide from `glideFromNote`.
+   * Moves feedback and the AM LFO to a played MIDI note; they add the transpose.
+   * A new note restarts feedback decay and the LFO may glide from `glideFromMidiNote`.
    * With `retuned`, the sounding note only changes pitch.
    */
   followNote(
     midiNote: number,
-    note: {
+    options: {
       timestamp: number;
       glideTime: number;
       retuned?: boolean;
-      glideFromNote?: number | null;
+      glideFromMidiNote?: number | null;
     },
   ) {
-    const { timestamp, glideTime, retuned = false, glideFromNote = null } = note;
-    const soundingNote = midiNote + this.#pitchOffset;
-    const amNote = soundingNote + this.#am_lfo_semitone_offset;
+    const { timestamp, glideTime, retuned = false, glideFromMidiNote = null } = options;
+    const transposedMidiNote = transposeMidiNote(midiNote, this.#transposeSemitones);
+    const amMidiNote = this.#amMidiNote(midiNote);
     if (retuned) {
-      this.#feedback?.setPitch(soundingNote, 0, timestamp, glideTime);
-      this.#am_lfo?.setMusicalNote(amNote, { timestamp, glideTime });
+      this.#feedback?.setPitch(transposedMidiNote, 0, timestamp, glideTime);
+      this.#am_lfo?.setMusicalNote(amMidiNote, { timestamp, glideTime });
       return;
     }
 
-    this.#feedback?.trigger(soundingNote, {
+    this.#feedback?.trigger(transposedMidiNote, {
       secondsFromNow: Math.max(0, timestamp - this.context.currentTime),
       glideTime,
       triggerDecay: true,
     });
 
-    this.#am_lfo?.setMusicalNote(amNote, {
+    this.#am_lfo?.setMusicalNote(amMidiNote, {
       divisor: 1,
       glideTime,
       glideFromMidiNote:
-        glideFromNote === null
-          ? undefined
-          : glideFromNote + this.#pitchOffset + this.#am_lfo_semitone_offset,
+        glideFromMidiNote === null ? undefined : this.#amMidiNote(glideFromMidiNote),
       timestamp,
     });
+  }
+
+  /** The AM LFO's MIDI note for a played MIDI note: transposed, plus its octave offset. */
+  #amMidiNote(midiNote: number) {
+    return transposeMidiNote(midiNote, this.#transposeSemitones + this.#am_lfo_semitone_offset);
   }
 
   // === LFOs ===
@@ -314,8 +317,8 @@ export class VoiceEffects {
     return this;
   }
 
-  /** `heldNote` is null while the voice is free; a held note's LFO moves at once. */
-  setAMModOctaveOffset(offset: number, heldNote: number | null) {
+  /** `heldMidiNote` is null while the voice is free; a held note's LFO moves at once. */
+  setAMModOctaveOffset(offset: number, heldMidiNote: number | null) {
     assert(
       offset >= samplerParams.amModOctaveOffset.min &&
         offset <= samplerParams.amModOctaveOffset.max,
@@ -323,8 +326,8 @@ export class VoiceEffects {
     );
     const semitoneOffset = offset * 12; // convert octaves to semitones
     this.#am_lfo_semitone_offset = semitoneOffset;
-    if (this.#am_lfo && heldNote !== null) {
-      this.#am_lfo.setMusicalNote(heldNote + this.#pitchOffset + semitoneOffset);
+    if (this.#am_lfo && heldMidiNote !== null) {
+      this.#am_lfo.setMusicalNote(this.#amMidiNote(heldMidiNote));
     }
   }
 

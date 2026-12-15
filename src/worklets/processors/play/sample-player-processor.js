@@ -73,8 +73,8 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         this.pool.allocator.legato = value;
         return;
 
-      case 'pool:setPitchOffset':
-        this.pool.setPitchOffset(value, currentTime);
+      case 'pool:setTransposeSemitones':
+        this.pool.setTransposeSemitones(value, currentTime);
         return;
 
       case 'pool:setPitchEnabled':
@@ -127,7 +127,7 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
 
       // Voice tests start and stop a voice directly; SamplePlayer goes through the pool.
       case 'voice:start':
-        voiceSlot.start(triggerId, timestamp, this.pool.note(data));
+        voiceSlot.start(triggerId, timestamp, data.midiNote, this.pool.startOptions(data));
         break;
 
       case 'voice:stop':

@@ -16,6 +16,12 @@ import {
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, Playhead } from './playhead.js';
 import { PlaybackRegion } from './playback-region.js';
 import { getKeytrackedValue } from '@/worklets/shared/dsp/keytrack.js';
+import {
+  centsToMultiplier,
+  DEFAULT_ROOT_MIDI_NOTE,
+  midiNoteToRateMultiplier,
+  rateMultiplierToMidiNote,
+} from '@/utils/music-theory/utils/core-utils.ts';
 import { ClampedSourceReader } from '@/worklets/shared/dsp/source-reader.js';
 import { VoiceEnvelopes } from './voice-envelopes.js';
 import { readSource, SincKernel } from '@/worklets/shared/dsp/interpolation-kernels.js';
@@ -26,6 +32,9 @@ import {
   quantizeLoopLength,
 } from './loop-length.js';
 import { PitchLoopGlide } from './pitch-loop-glide.js';
+
+// Glides settle on their target within this many semitones (0.0001 cents).
+const TUNING_SNAP_SEMITONES = 1e-6;
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
@@ -135,10 +144,10 @@ export class SamplePlayerVoice {
   #postMessage;
   #panDriftEnabled;
   #panDriftCoefficient;
-  #noteRateTarget;
-  #noteRateCoefficient;
+  #tuningMidiNoteTarget;
+  #tuningCoefficient;
   #velocityGain;
-  #pendingRates;
+  #pendingRetunes;
   #targetRegion;
   #playhead;
   #keytrackLoopAmount;
@@ -211,13 +220,15 @@ export class SamplePlayerVoice {
 
     this.reportPlayheadPosition = false;
 
-    // Per-note values from voice:start. The playbackRate param multiplies noteRate.
-    this.noteRate = 1;
-    this.#noteRateTarget = 1;
-    this.#noteRateCoefficient = 1;
+    // Per-note values from voice:start. The voice glides tuningMidiNote in semitones and
+    // plays it as tuningMultiplier, which the playbackRate param multiplies.
+    this.tuningMidiNote = DEFAULT_ROOT_MIDI_NOTE;
+    this.tuningMultiplier = 1;
+    this.#tuningMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
+    this.#tuningCoefficient = 1;
     this.#velocityGain = 1;
-    // Retunes waiting for their frames (voice:setRate), in timestamp order.
-    this.#pendingRates = [];
+    // Retunes waiting for their frames (setTuningMidiNote), in timestamp order.
+    this.#pendingRetunes = [];
 
     // Gain is unity unless its slot is active; detune adds to the param (see voice-envelopes.js).
     this.envelopes = new VoiceEnvelopes(sampleRate);
@@ -261,7 +272,11 @@ export class SamplePlayerVoice {
     // the original-speed position and mirrors that: 0 = constant loop time, 1 = loop time / playbackRate.
     this.#keytrackLoopAmount = 0;
     // Reused during rendering to avoid allocating options per sample.
-    this.#loopKeytrackOptions = { rootNote: 60, depth: 0, mapping: 'exponential' };
+    this.#loopKeytrackOptions = {
+      rootMidiNote: DEFAULT_ROOT_MIDI_NOTE,
+      depth: 0,
+      mapping: 'exponential',
+    };
 
     this.timestretch = new PeriodLockStretcher(sampleRate);
 
@@ -361,15 +376,26 @@ export class SamplePlayerVoice {
   }
 
   /**
-   * `note.noteRate` is the note's rate, gliding there from `glideFrom` over
-   * `glideSeconds` (a time constant, as setTargetAtTime). `velocity` is 0-127.
+   * `options.tuningMidiNote` is the MIDI note to play the source at (the source's own
+   * pitch at `DEFAULT_ROOT_MIDI_NOTE`). It glides there from `glideFromTuningMidiNote`,
+   * in semitones, with a `glideSeconds` time constant (as setTargetAtTime on detune).
+   * `velocity` is 0-127.
    */
-  start(triggerId, timestamp, note = {}) {
-    const { noteRate = 1, velocity = 127, glideFrom, glideSeconds = 0 } = note;
-    this.#noteRateTarget = noteRate;
-    this.noteRate = glideSeconds > 0 && glideFrom !== undefined ? glideFrom : noteRate;
-    this.#noteRateCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
-    this.#pendingRates.length = 0;
+  start(triggerId, timestamp, options = {}) {
+    const {
+      tuningMidiNote = DEFAULT_ROOT_MIDI_NOTE,
+      velocity = 127,
+      glideFromTuningMidiNote,
+      glideSeconds = 0,
+    } = options;
+    this.#tuningMidiNoteTarget = tuningMidiNote;
+    this.#setTuningMidiNote(
+      glideSeconds > 0 && glideFromTuningMidiNote !== undefined
+        ? glideFromTuningMidiNote
+        : tuningMidiNote,
+    );
+    this.#tuningCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
+    this.#pendingRetunes.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
     this.isPlaying = true;
@@ -389,17 +415,22 @@ export class SamplePlayerVoice {
     this.startFadeFrames = 0;
     this.#clearStop(); // a new note supersedes the previous note's stop
     // Envelopes start on the note's first audible sample.
-    this.envelopes.trigger(noteRate);
+    this.envelopes.trigger(midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE));
   }
 
-  /** Retunes the sounding note at `timestamp`, gliding with a `glideSeconds` time constant. */
-  setNoteRate(timestamp, noteRate, glideSeconds = 0) {
-    this.#pendingRates.push({
+  /** Retunes the sounding note at `timestamp`, gliding in semitones with a `glideSeconds` time constant. */
+  setTuningMidiNote(timestamp, tuningMidiNote, glideSeconds = 0) {
+    this.#pendingRetunes.push({
       frame: timestamp ? Math.round(timestamp * this.sampleRate) : 0,
-      rate: noteRate,
+      tuningMidiNote,
       coefficient: onePoleSmoothingCoefficient(glideSeconds, this.sampleRate),
     });
-    this.#pendingRates.sort((a, b) => a.frame - b.frame);
+    this.#pendingRetunes.sort((a, b) => a.frame - b.frame);
+  }
+
+  #setTuningMidiNote(tuningMidiNote) {
+    this.tuningMidiNote = tuningMidiNote;
+    this.tuningMultiplier = midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE);
   }
 
   /** Routes an envelope config to its target, or clears it with null. */
@@ -532,7 +563,7 @@ export class SamplePlayerVoice {
 
   reset() {
     this.isPlaying = false;
-    this.#pendingRates.length = 0;
+    this.#pendingRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.startFadeFrames = 0;
     this.#clearStop();
@@ -598,7 +629,7 @@ export class SamplePlayerVoice {
     }
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
-    this.#pendingRates.length = 0;
+    this.#pendingRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.#clearStop();
     this.#moveTo(0);
@@ -667,7 +698,7 @@ export class SamplePlayerVoice {
         : regionStart;
     const detuneCents =
       this.#grainPitchSemitones * 100 + (this.#random() * 2 - 1) * this.#grainDetuneCents;
-    const rateRatio = detuneCents === 0 ? 1 : 2 ** (detuneCents / 1200);
+    const rateRatio = detuneCents === 0 ? 1 : centsToMultiplier(detuneCents);
     const pan = (this.#random() * 2 - 1) * this.#grainSpread;
 
     if (loop) {
@@ -957,8 +988,11 @@ export class SamplePlayerVoice {
       // Only time loops get here, so stretch applies whenever it is on.
       const keytrackOptions = this.#loopKeytrackOptions;
       keytrackOptions.depth = this.timestretch.canStretch ? -keytrackAmount : keytrackAmount;
-      // Sounding note from the rate, detune included; temporary, see docs/modulation/MIGRATION.md.
-      const midiNote = keytrackOptions.rootNote + 12 * Math.log2(Math.abs(playbackRate));
+      // Sounding MIDI note from the rate, detune included; temporary, see docs/modulation/MIGRATION.md.
+      const midiNote = rateMultiplierToMidiNote(
+        Math.abs(playbackRate),
+        keytrackOptions.rootMidiNote,
+      );
       baseDuration = Math.max(
         1,
         Math.floor(getKeytrackedValue(baseDuration, midiNote, keytrackOptions)),
@@ -1210,15 +1244,27 @@ export class SamplePlayerVoice {
       }
 
       const frame = blockFrame + sample;
-      while (this.#pendingRates.length > 0 && frame >= this.#pendingRates[0].frame) {
-        const retune = this.#pendingRates.shift();
-        this.#noteRateTarget = retune.rate;
-        this.envelopes.noteRate = retune.rate;
-        this.#noteRateCoefficient = retune.coefficient;
+      while (this.#pendingRetunes.length > 0 && frame >= this.#pendingRetunes[0].frame) {
+        const retune = this.#pendingRetunes.shift();
+        this.#tuningMidiNoteTarget = retune.tuningMidiNote;
+        this.envelopes.tuningMultiplier = midiNoteToRateMultiplier(
+          retune.tuningMidiNote,
+          DEFAULT_ROOT_MIDI_NOTE,
+        );
+        this.#tuningCoefficient = retune.coefficient;
       }
-      this.noteRate = onePoleSmooth(this.noteRate, this.#noteRateTarget, this.#noteRateCoefficient);
+      if (this.tuningMidiNote !== this.#tuningMidiNoteTarget) {
+        this.#setTuningMidiNote(
+          onePoleSmooth(
+            this.tuningMidiNote,
+            this.#tuningMidiNoteTarget,
+            this.#tuningCoefficient,
+            TUNING_SNAP_SEMITONES,
+          ),
+        );
+      }
       const basePlaybackRate =
-        this.noteRate *
+        this.tuningMultiplier *
         this.#getSafeParam(parameters.playbackRate, sample, isConstant.playbackRate);
 
       // Before the rate: a detune envelope bends it. A wrap at the end of the previous
@@ -1242,7 +1288,7 @@ export class SamplePlayerVoice {
       if (envelopes.detune.active) detune += envelopes.detune.value;
       if (filterOutput && envelopes.filter.active) filterOutput[sample] = envelopes.filter.value;
       const playbackRate =
-        detune === 0 ? basePlaybackRate : basePlaybackRate * 2 ** (detune / 1200);
+        detune === 0 ? basePlaybackRate : basePlaybackRate * centsToMultiplier(detune);
 
       positionParams.loopStartSamples =
         this.#getSafeParam(parameters.loopStart, sample) * sampleRate;

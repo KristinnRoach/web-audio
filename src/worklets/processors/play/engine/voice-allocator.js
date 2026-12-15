@@ -74,15 +74,16 @@ export class VoiceAllocator {
       // Commit only after start/retune succeeds; a rejected note must not change held keys.
       commit: () => {
         // Stacks are only read on PLAYING voices, and a start begins a fresh one.
-        const notes = legatoVoice ? (this.#held.get(voice)?.notes ?? []) : [];
+        const midiNotes = legatoVoice ? (this.#held.get(voice)?.midiNotes ?? []) : [];
         this.#held.set(voice, {
-          notes: [...notes.filter((note) => note !== midiNote), midiNote],
+          midiNotes: [...midiNotes.filter((heldMidiNote) => heldMidiNote !== midiNote), midiNote],
           glideTime,
         });
         for (const other of this.voiceSlots) {
           if (other === voice) continue;
           const held = this.#held.get(other);
-          if (held) held.notes = held.notes.filter((note) => note !== midiNote);
+          if (held)
+            held.midiNotes = held.midiNotes.filter((heldMidiNote) => heldMidiNote !== midiNote);
         }
       },
     };
@@ -94,12 +95,17 @@ export class VoiceAllocator {
     for (const voice of this.voiceSlots) {
       if (voice.state !== 'PLAYING') continue;
       const held = this.#held.get(voice);
-      if (held) held.notes = held.notes.filter((note) => note !== midiNote);
+      if (held) held.midiNotes = held.midiNotes.filter((heldMidiNote) => heldMidiNote !== midiNote);
       if (voice.midiNote !== midiNote) continue;
 
-      const previousNote = held?.notes.at(-1);
-      if (previousNote !== undefined) {
-        actions.push({ type: 'retune', voice, midiNote: previousNote, glideTime: held.glideTime });
+      const previousMidiNote = held?.midiNotes.at(-1);
+      if (previousMidiNote !== undefined) {
+        actions.push({
+          type: 'retune',
+          voice,
+          midiNote: previousMidiNote,
+          glideTime: held.glideTime,
+        });
       } else actions.push({ type: 'release', voice });
     }
     return actions;

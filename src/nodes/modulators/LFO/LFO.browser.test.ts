@@ -24,6 +24,27 @@ async function renderLFO(configure: (lfo: LFO) => void, durationSeconds = 1) {
   return (await ctx.startRendering()).getChannelData(0);
 }
 
+it('glides in semitones and retunes from the pitch reached mid-glide', async () => {
+  const data = await renderLFO((lfo) => {
+    lfo.setMusicalNote(93, { glideFromMidiNote: 81, glideTime: 0.1 });
+    lfo.setMusicalNote(81, { timestamp: 0.1, glideTime: 0.1 });
+    lfo.setFrequency(440, 0.3);
+  });
+
+  // Count rising zero crossings over 40 ms around each measurement.
+  function expectFrequencyAt(time: number, hz: number) {
+    const window = data.subarray((time - 0.02) * SAMPLE_RATE, (time + 0.02) * SAMPLE_RATE);
+    const cycles = window.filter((value, i) => value > 0 && window[i - 1] <= 0).length;
+    expect(Math.abs(cycles - 0.04 * hz)).toBeLessThan(1);
+  }
+
+  // 880 to 1760 Hz, then back to 880 Hz after one time constant.
+  const octaves = 1 - Math.exp(-1);
+  expectFrequencyAt(0.05, 880 * 2 ** (1 - Math.exp(-0.5)));
+  expectFrequencyAt(0.2, 880 * 2 ** (octaves * Math.exp(-1)));
+  expectFrequencyAt(0.4, 440);
+});
+
 describe('LFO.retrigger', () => {
   // 0.5025s is 50.25 cycles at 100Hz, so a free-running sine sits at its peak
   // there. After a retrigger it must be back at phase 0 instead.

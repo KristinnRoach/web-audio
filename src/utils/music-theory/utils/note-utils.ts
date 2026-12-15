@@ -1,5 +1,5 @@
 import { NOTE_NAMES, ROOT_NOTES, NOTE_FREQUENCIES, NOTE_NAMES_WITH_OCTAVE } from '../constants';
-import { midiToFrequency, frequencyToMidi } from './core-utils';
+import { midiNoteToFrequency, frequencyToMidiNote } from './core-utils';
 import type { Note } from '../types';
 
 export const findClosestNote = (freq: number) => {
@@ -7,7 +7,7 @@ export const findClosestNote = (freq: number) => {
     Math.abs(current - freq) < Math.abs(closest - freq) ? current : closest,
   );
 
-  const closestMidiNote = frequencyToMidi(closestNoteFreq);
+  const closestMidiNote = frequencyToMidiNote(closestNoteFreq);
 
   const closestNoteInfo = createNoteFromMidi(closestMidiNote);
 
@@ -18,7 +18,7 @@ export const findClosestNote = (freq: number) => {
  * Creates a complete Note object from a MIDI note number
  */
 export function createNoteFromMidi(midiNote: number): Note {
-  const frequency = midiToFrequency(midiNote);
+  const frequency = midiNoteToFrequency(midiNote);
   const octave = Math.floor(midiNote / 12) - 1; // MIDI note 0 is C-1
   const noteIndex = midiNote % 12;
   const name = NOTE_NAMES[noteIndex][0]; // Use first name (prefer sharps)
@@ -65,7 +65,7 @@ export function getMidiNote(noteName: string): number {
  */
 export function getNoteFrequency(noteName: string): number {
   const midiNote = getMidiNote(noteName);
-  return midiToFrequency(midiNote);
+  return midiNoteToFrequency(midiNote);
 }
 
 /**

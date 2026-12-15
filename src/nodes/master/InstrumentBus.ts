@@ -6,7 +6,7 @@ import { GainStages } from '@/nodes/LibNode';
 
 import { Message, MessageBus, MessageHandler, createMessageBus } from '@/events';
 
-import { clamp, mapToRange } from '@/utils';
+import { clamp, mapToRange, transposeMidiNote } from '@/utils';
 import { clampHz, maxSafeHz } from '@/nodes/params/audioparam-utils';
 
 import { DEFAULT } from '@/constants';
@@ -67,7 +67,8 @@ export class InstrumentBus implements ILibAudioNode {
 
   /** Last cutoff from `setLpfCutoff`, which is the envelope's base. Set in init(). */
   #lpfCutoffHz = 0;
-  #pitchOffset = 0;
+  /** Semitones added to every followed MIDI note. */
+  #transposeSemitones = 0;
 
   #nodes: Partial<BusNodeTypeMap> = {};
   #internalRouting = new Map<string, string[]>();
@@ -339,33 +340,33 @@ export class InstrumentBus implements ILibAudioNode {
 
   // === NOTES ===
 
-  /** Retunes feedback to the last note followed; `lastNote` is null before the first. */
-  setPitchOffset(semitones: number, lastNote: number | null): this {
-    if (this.#pitchOffset === semitones) return this;
-    this.#pitchOffset = semitones;
-    if (lastNote !== null) {
-      this.followNote(lastNote, { timestamp: this.now, glideTime: 0.01, retuned: true });
+  /** Retunes feedback to the last MIDI note followed; `lastMidiNote` is null before the first. */
+  setTransposeSemitones(semitones: number, lastMidiNote: number | null): this {
+    if (this.#transposeSemitones === semitones) return this;
+    this.#transposeSemitones = semitones;
+    if (lastMidiNote !== null) {
+      this.followNote(lastMidiNote, { timestamp: this.now, glideTime: 0.01, retuned: true });
     }
     return this;
   }
 
   /**
-   * Moves feedback to a played note; adds the pitch offset.
+   * Moves feedback to a played MIDI note; adds the transpose.
    * A new note restarts feedback decay. With `retuned`, only its pitch moves.
    */
   followNote(
     midiNote: number,
-    note: { timestamp: number; glideTime: number; retuned?: boolean },
+    options: { timestamp: number; glideTime: number; retuned?: boolean },
   ): this {
-    const { timestamp, glideTime, retuned = false } = note;
-    const soundingNote = midiNote + this.#pitchOffset;
+    const { timestamp, glideTime, retuned = false } = options;
+    const transposedMidiNote = transposeMidiNote(midiNote, this.#transposeSemitones);
     const feedback = this.getFeedback();
     if (retuned) {
-      feedback?.setPitch(soundingNote, 0, timestamp, glideTime);
+      feedback?.setPitch(transposedMidiNote, 0, timestamp, glideTime);
       return this;
     }
 
-    feedback?.trigger(soundingNote, {
+    feedback?.trigger(transposedMidiNote, {
       secondsFromNow: Math.max(0, timestamp - this.now),
       glideTime,
       triggerDecay: true,

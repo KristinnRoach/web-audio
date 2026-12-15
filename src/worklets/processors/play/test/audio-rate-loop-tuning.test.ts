@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { midiToPlaybackRate } from '../../../../utils/music-theory/utils/core-utils';
+import { midiNoteToRateMultiplier } from '../../../../utils/music-theory/utils/core-utils';
 import {
   makeParameters,
   setupProcessorGlobals,
@@ -28,7 +28,7 @@ async function measureLoopPeriod(
       data: { type: 'voice:setPlaybackDirection', playbackDirection },
     } as MessageEvent);
   }
-  const playbackRate = midiToPlaybackRate(midiNote, ROOT_MIDI_NOTE);
+  const playbackRate = midiNoteToRateMultiplier(midiNote, ROOT_MIDI_NOTE);
   const parameters = makeParameters({
     playbackRate,
     loopEnd: loopLengthSamples / TEST_SAMPLE_RATE,
@@ -93,7 +93,7 @@ describe('audio-rate loop tuning', () => {
     const results = [];
 
     for (let midiNote = FIRST_MIDI_NOTE; midiNote <= LAST_MIDI_NOTE; midiNote++) {
-      const playbackRate = midiToPlaybackRate(midiNote, ROOT_MIDI_NOTE);
+      const playbackRate = midiNoteToRateMultiplier(midiNote, ROOT_MIDI_NOTE);
       const expectedPeriod = LOOP_LENGTH_SAMPLES / playbackRate;
       const measuredPeriod = await measureLoopPeriod(midiNote);
       const centsError = 1_200 * Math.log2(expectedPeriod / measuredPeriod);
@@ -112,7 +112,7 @@ describe('audio-rate loop tuning', () => {
   });
 
   it('stays in tune during reverse playback at MIDI 88', async () => {
-    const playbackRate = midiToPlaybackRate(REVERSE_TEST_MIDI_NOTE, ROOT_MIDI_NOTE);
+    const playbackRate = midiNoteToRateMultiplier(REVERSE_TEST_MIDI_NOTE, ROOT_MIDI_NOTE);
     const expectedPeriod = LOOP_LENGTH_SAMPLES / playbackRate;
     const measuredPeriod = await measureLoopPeriod(REVERSE_TEST_MIDI_NOTE, 'reverse');
     const centsError = 1_200 * Math.log2(expectedPeriod / measuredPeriod);

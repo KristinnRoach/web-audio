@@ -5,6 +5,10 @@ import {
   isCustomLibWaveform,
 } from '@/utils/audiodata/generate/generateWaveform';
 import { maxSafeHz } from '@/nodes/params/audioparam-utils';
+import {
+  midiNoteToFrequency,
+  rateMultiplierToMidiNote,
+} from '@/utils/music-theory/utils/core-utils';
 
 const NOISE_WAVEFORMS: ReadonlySet<string> = new Set([
   'white-noise',
@@ -27,6 +31,9 @@ export class LFO {
   // oscillator can be built with the same settings.
   #waveform: OscillatorType | PeriodicWave = 'sine';
   #frequency = 1;
+  // Keep the oscillator's base fixed across retunes so an interrupted glide
+  // continues from the current detune, even when scheduled in advance.
+  #baseHz = 1;
   /**
    * Noise waves pack `harmonics` partials into one period, so the oscillator
    * runs at frequency / harmonics: the requested rate sets the fastest jitter
@@ -51,7 +58,8 @@ export class LFO {
       osc.type = this.#waveform;
     }
 
-    osc.frequency.value = this.#frequency / this.#rateDivisor;
+    this.#baseHz = this.#frequency / this.#rateDivisor;
+    osc.frequency.value = this.#baseHz;
     osc.connect(this.#gain);
     osc.start(startTime);
 
@@ -85,7 +93,9 @@ export class LFO {
 
   setFrequency(hz: number, timestamp = this.now) {
     this.#frequency = hz;
-    this.#oscillator.frequency.setValueAtTime(hz / this.#rateDivisor, timestamp);
+    this.#baseHz = hz / this.#rateDivisor;
+    this.#oscillator.frequency.setValueAtTime(this.#baseHz, timestamp);
+    this.#oscillator.detune.setValueAtTime(0, timestamp);
   }
 
   /** Signed depth in the connected parameter's units; negative values invert the waveform. */
@@ -156,30 +166,26 @@ export class LFO {
       glideFromMidiNote?: number;
     } = {},
   ) {
-    const { divisor = 1, glideTime = 0, timestamp = this.now } = options;
-    // Ceiling only, no MIN_HZ floor: sub-20 Hz is the normal LFO range.
+    const { divisor = 1, glideTime = 0, timestamp = this.now, glideFromMidiNote } = options;
     const ceiling = maxSafeHz(this.#context.sampleRate);
-    // Noise only (#rateDivisor is 1 for other waveforms): undo the noise slowdown so the
-    // noise pattern repeats at the note rate, which is what makes it sound pitched.
-    const toRate = (h: number) => Math.min(h / divisor, ceiling) * this.#rateDivisor;
-    const scaledHz = toRate(440 * Math.pow(2, (midiNote - 69) / 12));
+    const toHz = (midiNote: number) => Math.min(midiNoteToFrequency(midiNote) / divisor, ceiling);
+    const targetHz = toHz(midiNote);
+    // Undo the noise slowdown so the pattern repeats at the note frequency.
+    const scaledHz = targetHz * this.#rateDivisor;
 
-    if (glideTime <= 0.001) {
+    if (glideTime > 0 && glideFromMidiNote !== undefined) {
+      this.setFrequency(toHz(glideFromMidiNote) * this.#rateDivisor, timestamp);
+    }
+    if (glideTime <= 0 || this.#baseHz <= 0 || targetHz <= 0) {
       this.setFrequency(scaledHz, timestamp);
       return this;
     }
 
-    if (options.glideFromMidiNote) {
-      const fromScaledHz = toRate(440 * Math.pow(2, (options.glideFromMidiNote - 69) / 12));
-      this.setFrequency(fromScaledHz, timestamp);
-    }
-    // todo: test diff ramp methods
+    // Match the voice's one-pole glide in semitones.
     this.#frequency = scaledHz;
-    this.#oscillator.frequency.setTargetAtTime(
-      scaledHz / this.#rateDivisor,
-      timestamp + 0.001,
-      glideTime,
-    );
+    const cents = 100 * rateMultiplierToMidiNote(targetHz / this.#baseHz, 0);
+    this.#oscillator.detune.setTargetAtTime(cents, timestamp, glideTime);
+    return this;
   }
 
   storeCurrentValues = () => {

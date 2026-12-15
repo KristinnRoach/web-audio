@@ -1,7 +1,7 @@
 import { type AudioDestination, ILibAudioNode } from '../LibAudioNode';
 import { NodeType } from '@/nodes/LibNode';
 import { registerNode, unregisterNode, NodeID } from '@/nodes/node-store';
-import { clamp, interpolate, mapToRange } from '@/utils';
+import { centsToMultiplier, clamp, interpolate, mapToRange, midiNoteToFrequency } from '@/utils';
 import { createFeedbackDelay } from '@/worklets/worklet-factory';
 import { FbDelayWorklet } from '@/worklets/worklet-types';
 
@@ -93,9 +93,7 @@ export class HarmonicFeedback implements ILibAudioNode {
   }
 
   setPitch(midiNote: number, cents: number = 0, timestamp = this.now, glideTime = 0) {
-    const frequency = 440 * Math.pow(2, (midiNote - 69) / 12);
-
-    const tunedFrequency = cents !== 0 ? frequency * Math.pow(2, cents / 1200) : frequency;
+    const tunedFrequency = midiNoteToFrequency(midiNote) * centsToMultiplier(cents);
 
     const delaySec = 1 / tunedFrequency;
 
