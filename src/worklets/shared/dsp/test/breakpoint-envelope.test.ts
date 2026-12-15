@@ -1,6 +1,7 @@
 import { expect, it } from 'vite-plus/test';
 import { BreakpointEnvelope } from '../breakpoint-envelope.js';
 import { adsr } from './adsr';
+import { sampleEnvelopeShape } from '../../../../nodes/modulators/envelope';
 
 const SR = 1000;
 
@@ -105,4 +106,18 @@ it('an exponential segment bends by its tension, from zero and across it', () =>
   expect(play(-4)[5]).toBeCloseTo(expected(-4, 0.5));
   // Without a tension an exponential segment uses the default bend.
   expect(play()).toEqual(eased);
+});
+
+it('sampleEnvelopeShape draws the curve the envelope plays', () => {
+  for (const tension of [undefined, 0, 4, -6]) {
+    const shape = tensionShape(tension);
+    const env = new BreakpointEnvelope(SR);
+    env.shape = shape;
+    env.trigger();
+    const played = run(env, 21);
+    // 10 frames per segment, so drawn point i lands on played frame i.
+    sampleEnvelopeShape(shape.points, 10).forEach(({ time, value }) =>
+      expect(played[Math.round(time * SR)]).toBeCloseTo(value),
+    );
+  }
 });

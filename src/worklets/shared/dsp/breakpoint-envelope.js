@@ -10,6 +10,7 @@ import { onePoleSmooth, onePoleSmoothingCoefficient } from './smoothing.js';
 // set by the point's `tension` k. It only bends time, so it works from and across zero.
 // Positive k moves fast first and eases into the next point, like an analog envelope;
 // negative k starts slow; 0 is linear.
+// Keep in step with DEFAULT_ENVELOPE_TENSION and sampleEnvelopeShape in envelope-shape.ts.
 const DEFAULT_TENSION = 4;
 const MIN_TENSION = 1e-3;
 

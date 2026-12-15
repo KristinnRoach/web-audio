@@ -105,6 +105,40 @@ export function interpolateAtTime(points: readonly EnvelopePoint[], time: number
   return left.value + (right.value - left.value) * t;
 }
 
+/** Tension of an 'exponential' point without one. Matches the sample-player worklet. */
+export const DEFAULT_ENVELOPE_TENSION = 4;
+
+/**
+ * Points along the shape as the sample-player worklet plays it, for drawing: each
+ * 'exponential' segment is a tension curve, `steps` points per bent segment.
+ */
+export function sampleEnvelopeShape(
+  points: readonly EnvelopePoint[],
+  steps = 24,
+): { time: number; value: number }[] {
+  const out: { time: number; value: number }[] = [];
+  points.forEach((left, index) => {
+    out.push({ time: left.time, value: left.value });
+    const right = points[index + 1];
+    if (!right) return;
+    if (left.curve === 'step') {
+      out.push({ time: right.time, value: left.value });
+      return;
+    }
+    const tension = left.curve === 'exponential' ? (left.tension ?? DEFAULT_ENVELOPE_TENSION) : 0;
+    if (Math.abs(tension) < 1e-3) return;
+    const norm = 1 - Math.exp(-tension);
+    for (let step = 1; step < steps; step++) {
+      const t = step / steps;
+      out.push({
+        time: left.time + (right.time - left.time) * t,
+        value: left.value + ((right.value - left.value) * (1 - Math.exp(-tension * t))) / norm,
+      });
+    }
+  });
+  return out;
+}
+
 const clonePoints = (points: readonly EnvelopePoint[]) => points.map((point) => ({ ...point }));
 const lastIndex = (points: readonly EnvelopePoint[]) => points.length - 1;
 
