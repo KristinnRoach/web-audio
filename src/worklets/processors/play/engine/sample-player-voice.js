@@ -16,6 +16,7 @@ import {
 import { EDGE_END, EDGE_LOOP, EDGE_NONE, isApproaching, Playhead } from './playhead.js';
 import { PlaybackRegion } from './playback-region.js';
 import { keytrackSemitones } from '@/worklets/shared/dsp/keytrack.js';
+import { randomOffset } from '@/worklets/shared/dsp/random.js';
 import {
   centsToMultiplier,
   DEFAULT_ROOT_MIDI_NOTE,
@@ -74,6 +75,8 @@ const SPAWNED_GRAIN_MAX_PITCH_SEMITONES = 24;
 const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
 const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
+// Spawn gap randomness: ± this fraction of the average gap, so the average rate is grainDensity.
+const SPAWN_GAP_RANDOM = 0.5;
 // Smoothing for the main and spawned grain mix gains when grainMix or the expected overlap changes.
 const GRAIN_MIX_SMOOTHING_SECONDS = 0.02;
 
@@ -686,8 +689,7 @@ export class SamplePlayerVoice {
     const length = Math.max(1, Math.round(this.#grainSeconds * this.sampleRate));
     const fadeLength = length * this.#grainShape * 0.5;
     const regionLength = Math.max(0, regionEnd - regionStart);
-    const startRandomRange = this.#grainStartRandom * regionLength * 0.5;
-    const offset = (this.#random() * 2 - 1) * startRandomRange;
+    const offset = randomOffset(this.#random, this.#grainStartRandom * regionLength * 0.5);
     // Wrap starts past a region edge back inside, so they spread evenly instead of
     // piling up at the edges.
     const fromStart = this.#playhead.position + offset - regionStart;
@@ -696,9 +698,9 @@ export class SamplePlayerVoice {
         ? regionStart + (((fromStart % regionLength) + regionLength) % regionLength)
         : regionStart;
     const detuneCents =
-      this.#grainPitchSemitones * 100 + (this.#random() * 2 - 1) * this.#grainDetuneCents;
+      this.#grainPitchSemitones * 100 + randomOffset(this.#random, this.#grainDetuneCents);
     const rateMultiplier = detuneCents === 0 ? 1 : centsToMultiplier(detuneCents);
-    const pan = (this.#random() * 2 - 1) * this.#grainSpread;
+    const pan = randomOffset(this.#random, this.#grainSpread);
 
     if (loop) {
       loop.edgeFadeLength = this.enableEdgeFades
@@ -720,8 +722,8 @@ export class SamplePlayerVoice {
       audibleEnd,
       loop,
     );
-    // Gap to the next spawn: 0.5-1.5x the average, so the average rate is grainDensity.
-    const gap = (this.sampleRate / this.#grainDensity) * (0.5 + this.#random());
+    const gap =
+      (this.sampleRate / this.#grainDensity) * (1 + randomOffset(this.#random, SPAWN_GAP_RANDOM));
     this.#spawnCountdown = Math.max(1, Math.round(gap));
   }
 
