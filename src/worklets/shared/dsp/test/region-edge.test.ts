@@ -19,6 +19,11 @@ describe('edgeOvershoot', () => {
     expect(edgeOvershoot(200.25, 1, 100, 200)).toBeCloseTo(0.25);
     expect(edgeOvershoot(99.75, -1, 100, 200)).toBeCloseTo(0.25);
   });
+
+  it('lets reverse travel sit on either edge', () => {
+    expect(edgeOvershoot(200, -1, 100, 200)).toBeNull();
+    expect(edgeOvershoot(100, -1, 100, 200)).toBeNull();
+  });
 });
 
 describe('phaseAfterEdge', () => {
@@ -37,6 +42,8 @@ describe('phaseAfterEdge', () => {
   });
 
   it('lands on the edge after an overshoot of a whole region or more', () => {
+    expect(phaseAfterEdge(100, 1, false, 100)).toBe(0);
+    expect(phaseAfterEdge(100, -1, false, 100)).toBe(100);
     expect(phaseAfterEdge(150, 1, false, 100)).toBe(0);
     expect(phaseAfterEdge(150, -1, false, 100)).toBe(100);
     expect(phaseAfterEdge(150, 1, true, 100)).toBe(100);

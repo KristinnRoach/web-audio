@@ -156,14 +156,13 @@ export class Playhead {
     let landing = position;
     if (turnsBack) {
       // Mirror the overshoot about the edge it left through.
-      const into = carried < activeRegion.length ? carried : 0;
-      landing = direction > 0 ? activeRegion.end - into : activeRegion.start + into;
+      landing = activeRegion.start + phaseAfterEdge(carried, direction, true, activeRegion.length);
       this.turnedAtEdge = true;
     }
-    const pastTrim =
-      direction > 0 ? position >= trimRange.endSamples : position < trimRange.startSamples;
     this.startNote(trimRange.startSamples, trimRange.endSamples, landing);
     if (turnsBack) return EDGE_TURN_BACK;
+    const pastTrim =
+      edgeOvershoot(position, direction, trimRange.startSamples, trimRange.endSamples) !== null;
     return pastTrim ? EDGE_END : EDGE_NONE;
   }
 
