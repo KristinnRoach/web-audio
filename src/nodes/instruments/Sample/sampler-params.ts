@@ -408,6 +408,14 @@ export const samplerParams = defineSamplerParams({
     format: (v) => `${Math.round(v * 100)}%`,
     apply: (p, v) => p.setGrainStartRandom(v),
   },
+  grainTimingRandom: {
+    label: 'Grain Timing Random',
+    min: 0,
+    max: 1,
+    defaultValue: 1,
+    format: (v) => `${Math.round(v * 100)}%`,
+    apply: (p, v) => p.setGrainTimingRandom(v),
+  },
   grainDensity: {
     label: 'Grain Density',
     min: 1,

@@ -140,6 +140,7 @@ export class SamplePlayer {
   #grainMix: number = samplerParams.grainMix.defaultValue;
   #grainSize: number = samplerParams.grainSize.defaultValue;
   #grainStartRandom: number = samplerParams.grainStartRandom.defaultValue;
+  #grainTimingRandom: number = samplerParams.grainTimingRandom.defaultValue;
   #grainDensity: number = samplerParams.grainDensity.defaultValue;
   #grainShape: number = samplerParams.grainShape.defaultValue;
   #grainLoop = samplerParams.grainLoop.defaultValue === 1;
@@ -254,6 +255,7 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
         this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
         this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
+        this.#post({ type: 'voice:setGrainTimingRandom', value: this.#grainTimingRandom });
         this.#post({ type: 'voice:setGrainDensity', value: this.#grainDensity });
         this.#post({ type: 'voice:setGrainShape', value: this.#grainShape });
         this.#post({ type: 'voice:setGrainLoop', value: this.#grainLoop });
@@ -1250,6 +1252,21 @@ export class SamplePlayer {
   }
 
   getGrainStartRandom = () => this.#grainStartRandom;
+
+  /**
+   * Random variation of the gap between grain spawns. At 0 grains spawn evenly, in sync;
+   * at 1 each gap is 0.5-1.5x the average.
+   */
+  setGrainTimingRandom(amount: number): this {
+    const { defaultValue } = samplerParams.grainTimingRandom;
+    this.#grainTimingRandom = Number.isFinite(amount)
+      ? Math.max(0, Math.min(1, amount))
+      : defaultValue;
+    this.#post({ type: 'voice:setGrainTimingRandom', value: this.#grainTimingRandom });
+    return this;
+  }
+
+  getGrainTimingRandom = () => this.#grainTimingRandom;
 
   /** Spawned grains started per second on average (1-100), at most 8 at once. */
   setGrainDensity(perSecond: number): this {

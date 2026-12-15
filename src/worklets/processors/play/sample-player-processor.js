@@ -200,6 +200,10 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         voice.setGrainStartRandom(value);
         break;
 
+      case 'voice:setGrainTimingRandom':
+        voice.setGrainTimingRandom(value);
+        break;
+
       case 'voice:setGrainDensity':
         voice.setGrainDensity(value);
         break;

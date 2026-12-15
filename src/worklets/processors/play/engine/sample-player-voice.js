@@ -66,6 +66,7 @@ const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
 // Shape 0 is a box, 1 a full Hann window; each fade lasts shape / 2.
 const SPAWNED_GRAIN_SECONDS = 0.1;
 const SPAWNED_GRAIN_START_RANDOM = 0.1; // ±5% of the region
+const SPAWNED_GRAIN_TIMING_RANDOM = 1; // gaps vary 0.5-1.5x the average
 const SPAWNED_GRAIN_DENSITY = 20; // grains per second
 const SPAWNED_GRAIN_SHAPE = 0.5; // 25% fade in, 25% fade out
 // Spawned grain pitch (semitones), detune (± cents) and spread (± pan) defaults and limits.
@@ -181,6 +182,7 @@ export class SamplePlayerVoice {
   #grainMix;
   #grainSeconds;
   #grainStartRandom;
+  #grainTimingRandom;
   #grainDensity;
   #grainShape;
   #spawnCountdown;
@@ -244,6 +246,7 @@ export class SamplePlayerVoice {
     this.#grainMix = 0;
     this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
     this.#grainStartRandom = SPAWNED_GRAIN_START_RANDOM;
+    this.#grainTimingRandom = SPAWNED_GRAIN_TIMING_RANDOM;
     this.#grainDensity = SPAWNED_GRAIN_DENSITY;
     this.#grainShape = SPAWNED_GRAIN_SHAPE;
     this.#spawnCountdown = 0;
@@ -514,13 +517,20 @@ export class SamplePlayerVoice {
       : SPAWNED_GRAIN_START_RANDOM;
   }
 
+  /** Spawned grain timing random in [0, 1]: 0 = an even gap, 1 = gaps of 0.5-1.5x the average. */
+  setGrainTimingRandom(amount) {
+    this.#grainTimingRandom = Number.isFinite(amount)
+      ? Math.max(0, Math.min(1, amount))
+      : SPAWNED_GRAIN_TIMING_RANDOM;
+  }
+
   /** Spawned grains started per second, on average. At most MAX_SPAWNED_GRAINS overlap,
   // so the actual rate tops out at MAX_SPAWNED_GRAINS / grainSize. */
   setGrainDensity(perSecond) {
     this.#grainDensity =
       Number.isFinite(perSecond) && perSecond > 0 ? perSecond : SPAWNED_GRAIN_DENSITY;
     // Don't wait out a gap from a lower density.
-    const maxGap = Math.round((1.5 * this.sampleRate) / this.#grainDensity);
+    const maxGap = ((1 + 0.5 * this.#grainTimingRandom) * this.sampleRate) / this.#grainDensity;
     this.#spawnCountdown = Math.min(this.#spawnCountdown, maxGap);
   }
 
@@ -686,9 +696,10 @@ export class SamplePlayerVoice {
     this.#driftPending = true;
   }
 
-  // Vary the gap between spawns so the grains don't pulse in unison.
+  // Random gaps between spawns keep grains from pulsing in unison; even gaps play them
+  // in sync. The countdown keeps its fraction of a frame, so the average gap is exact.
   #maybeSpawnGrain(direction, readRate, regionStart, regionEnd, audibleStart, audibleEnd, loop) {
-    if (this.#spawnCountdown > 0) this.#spawnCountdown--;
+    if (this.#spawnCountdown > 0) this.#spawnCountdown -= 1;
     if (this.grains.spawnedCount >= MAX_SPAWNED_GRAINS || this.#spawnCountdown > 0) return;
 
     const length = Math.max(1, Math.round(this.#grainSeconds * this.sampleRate));
@@ -728,9 +739,9 @@ export class SamplePlayerVoice {
       audibleEnd,
       loop,
     );
-    // Gap to the next spawn: 0.5-1.5x the average, so the average rate is grainDensity.
-    const gap = (this.sampleRate / this.#grainDensity) * (0.5 + this.#random());
-    this.#spawnCountdown = Math.max(1, Math.round(gap));
+    // Gap to the next spawn, around the average so the average rate is grainDensity.
+    const jitter = (this.#random() - 0.5) * this.#grainTimingRandom;
+    this.#spawnCountdown += (this.sampleRate / this.#grainDensity) * (1 + jitter);
   }
 
   #addMixInput(position, gain, rateMultiplier = 1, pan = 0) {
