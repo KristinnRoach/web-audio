@@ -5,6 +5,8 @@ export type EnvelopePoint = {
   readonly value: number;
   /** Curve from this point to the next one. Defaults to linear. */
   readonly curve?: EnvelopeCurve;
+  /** Prototype: bend of an exponential segment; 0 is linear, positive eases into the next point. */
+  readonly tension?: number;
 };
 
 export type EnvelopeMode =

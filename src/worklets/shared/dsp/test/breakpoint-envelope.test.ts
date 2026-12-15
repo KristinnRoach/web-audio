@@ -69,3 +69,40 @@ it('loops the whole shape until release', () => {
   expect(out[40]).toBe(1); // second cycle's attack peak
   expect(env.done).toBe(false);
 });
+
+const tensionShape = (tension?: number) => ({
+  mode: { type: 'once' } as const,
+  sustainPoint: 0,
+  releasePoint: 0,
+  points: [
+    { time: 0, value: 0, curve: 'exponential' as const, tension },
+    { time: 0.01, value: 1, curve: 'exponential' as const, tension },
+    { time: 0.02, value: -1 },
+  ],
+});
+
+it('an exponential segment bends by its tension, from zero and across it', () => {
+  const play = (tension?: number) => {
+    const env = new BreakpointEnvelope(SR);
+    env.shape = tensionShape(tension);
+    env.trigger();
+    return run(env, 21);
+  };
+  const expected = (k: number, t: number) => (1 - Math.exp(-k * t)) / (1 - Math.exp(-k));
+
+  const linear = play(0);
+  expect(linear[5]).toBeCloseTo(0.5);
+  expect(linear[15]).toBeCloseTo(0);
+
+  const eased = play(4);
+  expect(eased[0]).toBe(0);
+  expect(eased[5]).toBeCloseTo(expected(4, 0.5));
+  expect(eased[10]).toBe(1);
+  // Falling through zero keeps the same bend.
+  expect(eased[15]).toBeCloseTo(1 - 2 * expected(4, 0.5));
+  expect(eased[20]).toBe(-1);
+
+  expect(play(-4)[5]).toBeCloseTo(expected(-4, 0.5));
+  // Without a tension an exponential segment uses the default bend.
+  expect(play()).toEqual(eased);
+});
