@@ -987,7 +987,7 @@ export class SamplePlayerVoice {
       // Only time loops get here, so stretch applies whenever it is on.
       const keytrackOptions = this.#loopKeytrackOptions;
       keytrackOptions.depth = this.timestretch.canStretch ? -keytrackAmount : keytrackAmount;
-      // Sounding MIDI note from the rate, detune included; temporary, see docs/modulation/MIGRATION.md.
+      // MIDI note from the read rate, detune and pitch modulation included; see docs/modulation/MIGRATION.md.
       const midiNote = rateMultiplierToMidiNote(readRate, keytrackOptions.rootMidiNote);
       baseDuration = Math.max(
         1,
@@ -1403,6 +1403,7 @@ export class SamplePlayerVoice {
         playhead.position,
         direction,
         readRate,
+        playheadRate,
         inLoop ? loopRegion.start : trimRange.startSamples,
         inLoop ? Math.min(trimRange.endSamples, loopRegion.end) : trimRange.endSamples,
       );

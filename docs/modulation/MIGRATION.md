@@ -6,8 +6,8 @@ Main-thread modulation, such as envelopes, LFOs and Web Audio filters, moves onl
 
 ## Steps
 
-1. **Exponential keytracking — done.** `getKeytrackedValue(value, midiNote, { rootMidiNote, depth, mapping })` in `src/worklets/shared/dsp/keytrack.js` is the only export; defaults are root 60, depth 1, exponential. Loop keytrack uses it and tracks `soundingMidiNote`, so its endpoints sound as before; amounts between 0 and 1 now track exponentially.
-   - Temporary: the engine receives playback rate, not MIDI notes, so the loop converts the sounding rate to a fractional note at the call site and the helper takes the root back off. This goes away once the engine gets `soundingMidiNote` directly. The `midiNote` source arrives with routes.
+1. **Exponential keytracking — done.** `getKeytrackedValue(value, midiNote, { rootMidiNote, depth, mapping })` in `src/worklets/shared/dsp/keytrack.js` is the only export; defaults are root 60, depth 1, exponential. Loop keytrack uses it and tracks the read rate as a MIDI note, so its endpoints sound as before; amounts between 0 and 1 now track exponentially.
+   - Temporary: the loop converts the read rate (detune and pitch modulation included) to a fractional MIDI note at the call site and the helper takes the root back off. The voice now has `tuningMidiNote`; following it instead is an open choice, since it would stop detune and pitch modulation from changing loop length. The `midiNote` source arrives with routes.
    - Temporary: stretch flips the depth sign; rounding and the one-sample minimum stay in the loop calculation.
    - Public loop controls keep `amount` in their names for compatibility; the keytrack API uses `depth`.
 2. **Engine-side randomness as sources.** Loop drift becomes the `cycle` source, routed to loop length and pan.

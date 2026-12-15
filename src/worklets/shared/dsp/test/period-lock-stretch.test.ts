@@ -17,7 +17,8 @@ const prepare = (
   rate: number,
   end = END,
   playheadPosition = 0,
-) => stretch.prepareJump(true, position, playheadPosition, 1, rate, 0, end);
+  playheadRate = 1,
+) => stretch.prepareJump(true, position, playheadPosition, 1, rate, playheadRate, 0, end);
 
 describe('PeriodLockStretcher', () => {
   it('waits for a full period of drift, then jumps whole periods and carries the phase', () => {
@@ -56,13 +57,15 @@ describe('PeriodLockStretcher', () => {
     expect(stretch.fadeOutPosition).toBeNull();
   });
 
-  // At rate 8 jumps recur every 96 / 7 output frames. The fade lasts half that interval.
+  // Jumps recur every 96 / |rate - playheadRate| output frames (96 / 7 at rate 8).
+  // The fade lasts half that interval.
   it.each([
-    [1.5, 48],
-    [8, 6],
-  ])('caps the fade at rate %s to %s frames', (rate, expected) => {
+    [1.5, 1, 48],
+    [8, 1, 6],
+    [3, 0, 16],
+  ])('caps the fade at rate %s, playhead rate %s, to %s frames', (rate, playheadRate, expected) => {
     const stretch = stretcher();
-    prepare(stretch, PERIOD + 1, rate);
+    prepare(stretch, PERIOD + 1, rate, END, 0, playheadRate);
     let frames = 0;
     while (stretch.fadeOutPosition !== null) {
       stretch.advance(0, 1, rate, null);

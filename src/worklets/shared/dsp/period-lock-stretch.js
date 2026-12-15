@@ -58,6 +58,7 @@ export class PeriodLockStretcher {
    * Decides before the current output frame is rendered whether to jump after it.
    * @param {number} readPosition Current read position in the source.
    * @param {number} playheadPosition Position to follow in the source.
+   * @param {number} playheadRate Source samples the playhead moves per output frame.
    * @returns {number | null} Position to pass to `advance`, or null for no jump.
    */
   prepareJump(
@@ -66,6 +67,7 @@ export class PeriodLockStretcher {
     playheadPosition,
     direction,
     readRate,
+    playheadRate,
     startSamples,
     endSamples,
   ) {
@@ -100,8 +102,8 @@ export class PeriodLockStretcher {
         direction > 0
           ? endSamples - Math.max(readPosition, jumpTarget)
           : Math.min(readPosition, jumpTarget) - startSamples;
-      // Jumps recur every period / |readRate - 1| output frames; at most half of that may fade.
-      const jumpInterval = period / Math.abs(readRate - 1);
+      // Jumps recur every period / |readRate - playheadRate| output frames; at most half of that may fade.
+      const jumpInterval = period / Math.abs(readRate - playheadRate);
       this.#fadeLength = Math.min(
         Math.floor(Math.min(period, jumpInterval) / 2),
         Math.floor(available / readRate),
