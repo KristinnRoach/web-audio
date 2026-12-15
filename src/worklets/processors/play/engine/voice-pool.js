@@ -1,6 +1,5 @@
 import {
   DEFAULT_ROOT_MIDI_NOTE,
-  midiNoteToRateMultiplier,
   transposeMidiNote,
 } from '@/utils/music-theory/utils/core-utils.ts';
 import { VoiceAllocator } from './voice-allocator.js';
@@ -54,7 +53,7 @@ class VoiceSlot {
  * note sounds, not when it was scheduled. Each slot reports what happened to
  * its node (`voice:started`, `voice:retuned`, `voice:releasing`).
  *
- * It also holds the pitch settings and works out every note's tuning multiplier.
+ * It also holds the pitch settings and works out every note's tuning MIDI note.
  */
 export class VoicePool {
   allocator = new VoiceAllocator();
@@ -98,11 +97,13 @@ export class VoicePool {
     this.#queue[low] = event;
   }
 
-  /** A played MIDI note's tuning multiplier under the current pitch settings; 1 with pitch off. */
-  #tuningMultiplier(midiNote) {
-    if (!this.#pitchEnabled) return 1;
-    const transposedMidiNote = transposeMidiNote(midiNote, this.#transposeSemitones);
-    return midiNoteToRateMultiplier(transposedMidiNote, DEFAULT_ROOT_MIDI_NOTE);
+  /**
+   * The MIDI note a voice plays the source at for a played MIDI note: the transposed
+   * MIDI note, or the root (the source's own pitch) with pitch off.
+   */
+  #tuningMidiNote(midiNote) {
+    if (!this.#pitchEnabled) return DEFAULT_ROOT_MIDI_NOTE;
+    return transposeMidiNote(midiNote, this.#transposeSemitones);
   }
 
   /** `voice.start` options for a played MIDI note. `glideFromMidiNote` is a played MIDI note, or null. */
@@ -111,9 +112,9 @@ export class VoicePool {
     return {
       velocity,
       // A start without a MIDI note (voice tests) plays the sample at its own pitch.
-      tuningMultiplier: this.#tuningMultiplier(midiNote ?? DEFAULT_ROOT_MIDI_NOTE),
+      tuningMidiNote: this.#tuningMidiNote(midiNote ?? DEFAULT_ROOT_MIDI_NOTE),
       ...(glides && {
-        glideFrom: this.#tuningMultiplier(glideFromMidiNote),
+        glideFromTuningMidiNote: this.#tuningMidiNote(glideFromMidiNote),
         glideSeconds: glideTime,
       }),
     };
@@ -132,13 +133,13 @@ export class VoicePool {
     if (enabled) this.#retuneAll(time, 0.01 / 3);
     else
       for (const slot of this.allocator.voiceSlots)
-        slot.voice.setTuningMultiplier(time, 1, 0.1 / 3);
+        slot.voice.setTuningMidiNote(time, DEFAULT_ROOT_MIDI_NOTE, 0.1 / 3);
   }
 
   #retuneAll(time, glideSeconds) {
     for (const slot of this.allocator.voiceSlots) {
       if (slot.midiNote !== null) {
-        slot.voice.setTuningMultiplier(time, this.#tuningMultiplier(slot.midiNote), glideSeconds);
+        slot.voice.setTuningMidiNote(time, this.#tuningMidiNote(slot.midiNote), glideSeconds);
       }
     }
   }
@@ -206,10 +207,10 @@ export class VoicePool {
   #retune(slot, { midiNote, timestamp }, glideTime, fallback) {
     slot.midiNote = midiNote;
     if (fallback) this.#glideOriginMidiNote = midiNote;
-    // With pitch off a legato note keeps its glide time, so it does not cut the glide to 1 short.
+    // With pitch off a legato note keeps its glide time, so it does not cut the glide to the root short.
     const glides = this.#pitchEnabled || !fallback;
-    const tuningMultiplier = this.#tuningMultiplier(midiNote);
-    slot.voice.setTuningMultiplier(timestamp, tuningMultiplier, glides ? glideTime : 0);
+    const tuningMidiNote = this.#tuningMidiNote(midiNote);
+    slot.voice.setTuningMidiNote(timestamp, tuningMidiNote, glides ? glideTime : 0);
     slot.postMessage({
       type: 'voice:retuned',
       midiNote,

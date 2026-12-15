@@ -11,7 +11,7 @@ function setup(voiceCount = 2) {
       start: vi.fn(),
       stop: vi.fn(),
       release: vi.fn(),
-      setTuningMultiplier: vi.fn(),
+      setTuningMidiNote: vi.fn(),
     };
     const post = vi.fn();
     const slot = pool.addVoice(voice, { postMessage: post });
@@ -95,7 +95,7 @@ describe('VoicePool', () => {
     expect(slots[1].voice.start).not.toHaveBeenCalled();
   });
 
-  it('works out tuning multipliers from the pitch settings and glides from the last note applied', () => {
+  it('works out tuning MIDI notes from the pitch settings and glides from the last note applied', () => {
     const { pool, slots, noteOn } = setup(1);
     const [{ slot, voice }] = slots;
     pool.setTransposeSemitones(12, 0);
@@ -104,8 +104,8 @@ describe('VoicePool', () => {
     // The first note glides from middle C, as the player's first note always has.
     expect(voice.start).toHaveBeenLastCalledWith(60, 0, {
       velocity: undefined,
-      tuningMultiplier: 2,
-      glideFrom: 2,
+      tuningMidiNote: 72,
+      glideFromTuningMidiNote: 72,
       glideSeconds: 0.1,
     });
     slot.markAvailable();
@@ -115,7 +115,7 @@ describe('VoicePool', () => {
     pool.advance(2);
     expect(voice.start.mock.lastCall?.[2]).toEqual({
       velocity: undefined,
-      tuningMultiplier: 1,
+      tuningMidiNote: 60,
     });
     // The node still hears where the note glides from, for its effects.
     expect(slots[0].post).toHaveBeenLastCalledWith(
@@ -132,15 +132,15 @@ describe('VoicePool', () => {
     noteOn(72, 3, 0.2);
     pool.advance(10);
 
-    expect(slots[0].voice.setTuningMultiplier.mock.calls).toEqual([
-      [1, 2 ** (4 / 12), 0.2],
-      [2, 1, 0.2],
+    expect(slots[0].voice.setTuningMidiNote.mock.calls).toEqual([
+      [1, 64, 0.2],
+      [2, 60, 0.2],
     ]);
     expect(slots[0].post).toHaveBeenLastCalledWith(
       expect.objectContaining({ type: 'voice:retuned', midiNote: 60 }),
     );
     // Out of the legato interval: a new voice, gliding from the fallback note.
-    expect(slots[1].voice.start.mock.lastCall?.[2]).toMatchObject({ glideFrom: 1 });
+    expect(slots[1].voice.start.mock.lastCall?.[2]).toMatchObject({ glideFromTuningMidiNote: 60 });
   });
 
   it('keeps a legato glide while pitch is off, but not a fallback glide', () => {
@@ -153,9 +153,9 @@ describe('VoicePool', () => {
     pool.schedule({ type: 'pool:noteOff', midiNote: 64, timestamp: 3 });
     pool.advance(10);
 
-    expect(slots[0].voice.setTuningMultiplier.mock.calls.slice(1)).toEqual([
-      [2, 1, 0.2],
-      [3, 1, 0],
+    expect(slots[0].voice.setTuningMidiNote.mock.calls.slice(1)).toEqual([
+      [2, 60, 0.2],
+      [3, 60, 0],
     ]);
   });
 
@@ -163,7 +163,7 @@ describe('VoicePool', () => {
     const { pool, slots, noteOn } = setup();
     noteOn(60, 0);
     pool.advance(1);
-    const [held, idle] = slots.map(({ voice }) => voice.setTuningMultiplier);
+    const [held, idle] = slots.map(({ voice }) => voice.setTuningMidiNote);
 
     pool.setTransposeSemitones(12, 1);
     pool.setTransposeSemitones(12, 1);
@@ -172,12 +172,12 @@ describe('VoicePool', () => {
     pool.setPitchEnabled(true, 4);
 
     expect(held.mock.calls).toEqual([
-      [1, 2, 0.01],
-      [2, 1, 0.1 / 3],
-      [3, 1, 0],
-      [4, 0.5, 0.01 / 3],
+      [1, 72, 0.01],
+      [2, 60, 0.1 / 3],
+      [3, 60, 0],
+      [4, 48, 0.01 / 3],
     ]);
-    expect(idle.mock.calls).toEqual([[2, 1, 0.1 / 3]]);
+    expect(idle.mock.calls).toEqual([[2, 60, 0.1 / 3]]);
   });
 });
 
@@ -199,7 +199,7 @@ describe('sample-player processor voices', () => {
     expect(processor.voiceSlot.state).toBe('PLAYING');
   });
 
-  it('starts a tagged voice:start at the rate the pool works out', async () => {
+  it('starts a tagged voice:start at the tuning MIDI note the pool works out', async () => {
     const { SamplePlayerProcessor } = await import('../sample-player-processor.js');
     const processor = new (SamplePlayerProcessor as any)();
     const start = vi.spyOn(processor.voice, 'start');
@@ -207,7 +207,7 @@ describe('sample-player processor voices', () => {
     processor.port.onmessage({
       data: { type: 'voice:start', voice: 0, triggerId: 1, timestamp: 0, midiNote: 60 },
     });
-    expect(start.mock.lastCall?.[2]).toMatchObject({ tuningMultiplier: 2 });
+    expect(start.mock.lastCall?.[2]).toMatchObject({ tuningMidiNote: 72 });
   });
 
   it('reports completion when a buffer swap clears playback with a scheduled stop', async () => {

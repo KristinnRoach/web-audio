@@ -19,6 +19,7 @@ import { getKeytrackedValue } from '@/worklets/shared/dsp/keytrack.js';
 import {
   centsToMultiplier,
   DEFAULT_ROOT_MIDI_NOTE,
+  midiNoteToRateMultiplier,
   rateMultiplierToMidiNote,
 } from '@/utils/music-theory/utils/core-utils.ts';
 import { ClampedSourceReader } from '@/worklets/shared/dsp/source-reader.js';
@@ -31,6 +32,9 @@ import {
   quantizeLoopLength,
 } from './loop-length.js';
 import { PitchLoopGlide } from './pitch-loop-glide.js';
+
+// Glides settle on their target within this many semitones (0.0001 cents).
+const TUNING_SNAP_SEMITONES = 1e-6;
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
@@ -140,10 +144,10 @@ export class SamplePlayerVoice {
   #postMessage;
   #panDriftEnabled;
   #panDriftCoefficient;
-  #tuningMultiplierTarget;
-  #tuningMultiplierCoefficient;
+  #tuningMidiNoteTarget;
+  #tuningCoefficient;
   #velocityGain;
-  #pendingRates;
+  #pendingRetunes;
   #targetRegion;
   #playhead;
   #keytrackLoopAmount;
@@ -216,13 +220,15 @@ export class SamplePlayerVoice {
 
     this.reportPlayheadPosition = false;
 
-    // Per-note values from voice:start. The playbackRate param multiplies tuningMultiplier.
+    // Per-note values from voice:start. The voice glides tuningMidiNote in semitones and
+    // plays it as tuningMultiplier, which the playbackRate param multiplies.
+    this.tuningMidiNote = DEFAULT_ROOT_MIDI_NOTE;
     this.tuningMultiplier = 1;
-    this.#tuningMultiplierTarget = 1;
-    this.#tuningMultiplierCoefficient = 1;
+    this.#tuningMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
+    this.#tuningCoefficient = 1;
     this.#velocityGain = 1;
-    // Retunes waiting for their frames (setTuningMultiplier), in timestamp order.
-    this.#pendingRates = [];
+    // Retunes waiting for their frames (setTuningMidiNote), in timestamp order.
+    this.#pendingRetunes = [];
 
     // Gain is unity unless its slot is active; detune adds to the param (see voice-envelopes.js).
     this.envelopes = new VoiceEnvelopes(sampleRate);
@@ -370,17 +376,26 @@ export class SamplePlayerVoice {
   }
 
   /**
-   * `options.tuningMultiplier` plays the note's pitch, gliding there from the
-   * multiplier `glideFrom` over `glideSeconds` (a time constant, as setTargetAtTime).
+   * `options.tuningMidiNote` is the MIDI note to play the source at (the source's own
+   * pitch at `DEFAULT_ROOT_MIDI_NOTE`). It glides there from `glideFromTuningMidiNote`,
+   * in semitones, with a `glideSeconds` time constant (as setTargetAtTime on detune).
    * `velocity` is 0-127.
    */
   start(triggerId, timestamp, options = {}) {
-    const { tuningMultiplier = 1, velocity = 127, glideFrom, glideSeconds = 0 } = options;
-    this.#tuningMultiplierTarget = tuningMultiplier;
-    this.tuningMultiplier =
-      glideSeconds > 0 && glideFrom !== undefined ? glideFrom : tuningMultiplier;
-    this.#tuningMultiplierCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
-    this.#pendingRates.length = 0;
+    const {
+      tuningMidiNote = DEFAULT_ROOT_MIDI_NOTE,
+      velocity = 127,
+      glideFromTuningMidiNote,
+      glideSeconds = 0,
+    } = options;
+    this.#tuningMidiNoteTarget = tuningMidiNote;
+    this.#setTuningMidiNote(
+      glideSeconds > 0 && glideFromTuningMidiNote !== undefined
+        ? glideFromTuningMidiNote
+        : tuningMidiNote,
+    );
+    this.#tuningCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
+    this.#pendingRetunes.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
     this.isPlaying = true;
@@ -400,17 +415,22 @@ export class SamplePlayerVoice {
     this.startFadeFrames = 0;
     this.#clearStop(); // a new note supersedes the previous note's stop
     // Envelopes start on the note's first audible sample.
-    this.envelopes.trigger(tuningMultiplier);
+    this.envelopes.trigger(midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE));
   }
 
-  /** Retunes the sounding note at `timestamp`, gliding with a `glideSeconds` time constant. */
-  setTuningMultiplier(timestamp, tuningMultiplier, glideSeconds = 0) {
-    this.#pendingRates.push({
+  /** Retunes the sounding note at `timestamp`, gliding in semitones with a `glideSeconds` time constant. */
+  setTuningMidiNote(timestamp, tuningMidiNote, glideSeconds = 0) {
+    this.#pendingRetunes.push({
       frame: timestamp ? Math.round(timestamp * this.sampleRate) : 0,
-      tuningMultiplier,
+      tuningMidiNote,
       coefficient: onePoleSmoothingCoefficient(glideSeconds, this.sampleRate),
     });
-    this.#pendingRates.sort((a, b) => a.frame - b.frame);
+    this.#pendingRetunes.sort((a, b) => a.frame - b.frame);
+  }
+
+  #setTuningMidiNote(tuningMidiNote) {
+    this.tuningMidiNote = tuningMidiNote;
+    this.tuningMultiplier = midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE);
   }
 
   /** Routes an envelope config to its target, or clears it with null. */
@@ -543,7 +563,7 @@ export class SamplePlayerVoice {
 
   reset() {
     this.isPlaying = false;
-    this.#pendingRates.length = 0;
+    this.#pendingRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.startFadeFrames = 0;
     this.#clearStop();
@@ -609,7 +629,7 @@ export class SamplePlayerVoice {
     }
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
-    this.#pendingRates.length = 0;
+    this.#pendingRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.#clearStop();
     this.#moveTo(0);
@@ -1224,17 +1244,25 @@ export class SamplePlayerVoice {
       }
 
       const frame = blockFrame + sample;
-      while (this.#pendingRates.length > 0 && frame >= this.#pendingRates[0].frame) {
-        const retune = this.#pendingRates.shift();
-        this.#tuningMultiplierTarget = retune.tuningMultiplier;
-        this.envelopes.tuningMultiplier = retune.tuningMultiplier;
-        this.#tuningMultiplierCoefficient = retune.coefficient;
+      while (this.#pendingRetunes.length > 0 && frame >= this.#pendingRetunes[0].frame) {
+        const retune = this.#pendingRetunes.shift();
+        this.#tuningMidiNoteTarget = retune.tuningMidiNote;
+        this.envelopes.tuningMultiplier = midiNoteToRateMultiplier(
+          retune.tuningMidiNote,
+          DEFAULT_ROOT_MIDI_NOTE,
+        );
+        this.#tuningCoefficient = retune.coefficient;
       }
-      this.tuningMultiplier = onePoleSmooth(
-        this.tuningMultiplier,
-        this.#tuningMultiplierTarget,
-        this.#tuningMultiplierCoefficient,
-      );
+      if (this.tuningMidiNote !== this.#tuningMidiNoteTarget) {
+        this.#setTuningMidiNote(
+          onePoleSmooth(
+            this.tuningMidiNote,
+            this.#tuningMidiNoteTarget,
+            this.#tuningCoefficient,
+            TUNING_SNAP_SEMITONES,
+          ),
+        );
+      }
       const basePlaybackRate =
         this.tuningMultiplier *
         this.#getSafeParam(parameters.playbackRate, sample, isConstant.playbackRate);

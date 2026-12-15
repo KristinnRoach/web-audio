@@ -69,7 +69,7 @@ describe('idle loop range', () => {
     expect(reports[1].loopEnd).toBeLessThan(reports[0].loopEnd);
   });
 
-  it('reports the loop keytrack the voice must apply at the note rate', async () => {
+  it('reports the loop keytrack the voice must apply at the tuning multiplier', async () => {
     const processor = await idleProcessor();
     send(processor, { type: 'voice:setKeytrackLoopAmount', value: 0.5 });
     render(processor, parameters, 1);

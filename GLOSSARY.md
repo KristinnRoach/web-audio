@@ -11,21 +11,21 @@ Shared units and movement terms across DSP code, docs and conversations.
 - **Sample**: One amplitude value on one channel, or one index in a source recording.
   - _Not to confuse with_: **frame** (one instant across all channels) or **block** (a batch of frames).
 - **Frame** (audio frame / output frame): One audio instant across all channels together (a stereo pair is 1 frame). At 48 kHz there are 48,000 output frames per second.
-  - _Not to confuse with_: **block** (128 frames in Web Audio) or an **FFT frame** (always qualify non-audio-clock frames).
-- **Block**: One batch of frames processed in a single DSP callback (128 frames in Web Audio).
+  - _Not to confuse with_: **block** (128 frames by default in Web Audio) or an **FFT frame** (always qualify non-audio-clock frames).
+- **Block**: One batch of frames processed in a single DSP callback (128 frames by default in Web Audio).
   - _Avoid_: "buffer" for a processing block.
-- **Rate** (`*Rate`): Unsigned advancement (`>= 0`) in source samples per output frame. Prefix with what advances: `readRate` (a read head or grain reading waveform samples) and `playheadRate` (the playhead travelling through the region).
+- **Rate** (`*Rate`): Unsigned source traversal rate (`>= 0`) in source samples per output frame. Prefix with what advances: `readRate` (a read head or grain reading waveform samples) and `playheadRate` (the playhead travelling through the region).
   - _Avoid_: "speed" or signed rates. Fixed standard exceptions with their own units are `sampleRate` (frames/sec), `grainDensity` (grains/sec), LFO `frequency` (Hz) and musical `tempo`.
-- **Multiplier** (`*Multiplier`): Dimensionless scaling factor applied to a rate (`1` leaves it unchanged; e.g. `rateMultiplier`, `grainRateMultiplier`).
-- **Tuning multiplier** (`tuningMultiplier`): The voice's multiplier that plays the source at the transposed MIDI note (1 with pitch off). The `playbackRate` param multiplies it and `detune` adds cents on top. Always computed with `midiNoteToRateMultiplier`.
-  - _Avoid_: `noteRate`, or "playbackRate" for this multiplier.
+- **Multiplier** (`*Multiplier`): Dimensionless scaling factor applied to a rate (`1` leaves it unchanged; e.g. `rateMultiplier`, `grainRateMultiplier`, or envelope `timeScale`).
+- **Tuning MIDI note** (`tuningMidiNote`): The MIDI note a voice plays the source at: the transposed MIDI note, or `DEFAULT_ROOT_MIDI_NOTE` with pitch off. The voice glides it in semitones and plays it as its **tuning multiplier** (`tuningMultiplier`, from `midiNoteToRateMultiplier`), which the `playbackRate` param multiplies and `detune` adds cents on top of.
+  - _Avoid_: `noteRate`, or "playbackRate" for the tuning multiplier.
 - **Direction** (`*Direction`): Travel orientation, `+1` or `-1` in DSP (`'forward'` or `'reverse'` in APIs). Moving a position is always `position += direction * rate`, so freezing at `rate = 0` preserves orientation.
 - **Pitch**: Musical pitch or interval only — Hz, MIDI note, semitones or cents.
-- **MIDI note** (`midiNote`, `midiNotes`): A MIDI note number, fractional for glide or tuning. Qualify it by role: `transposedMidiNote` (after the transpose), `rootMidiNote` (plays the source at its own pitch, `DEFAULT_ROOT_MIDI_NOTE` = 60), `glideFromMidiNote`. Convert only with the `core-utils` helpers (`midiNoteToRateMultiplier`, `midiNoteToFrequency`, `semitonesToMultiplier`, `centsToMultiplier`).
+  - _Not to confuse with_: **rate** (a resampling ratio, not a musical unit).
+- **MIDI note** (`midiNote`, `midiNotes`): A MIDI note number, fractional for glide or tuning. Qualify it by role: `transposedMidiNote` (after the transpose), `tuningMidiNote`, `rootMidiNote` (plays the source at its own pitch, `DEFAULT_ROOT_MIDI_NOTE` = 60), `glideFromMidiNote`. Convert only with the `core-utils` helpers (`midiNoteToRateMultiplier`, `midiNoteToFrequency`, `semitonesToMultiplier`, `centsToMultiplier`).
   - _Avoid_: bare `note`/`notes`, `midi` or `soundingNote` for a MIDI note number. Bare "note" is the musical event (note on to note end).
 - **Transpose** (`transposeSemitones`): Semitones added to every played MIDI note: `transpose()` plus `fineTune()` cents / 100.
   - _Avoid_: "pitch offset".
-  - _Not to confuse with_: **rate** (a resampling ratio, not a musical unit).
 - **Jump**: An abrupt single-frame value change with no smoothing or glide.
   - _Avoid_: bare "step" for DSP movement or abrupt jumps; reserve "step" for envelope `curve: 'step'` and future musical sequencer steps.
 

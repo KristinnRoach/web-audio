@@ -860,7 +860,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
         start() {},
         stop() {},
         release() {},
-        setTuningMultiplier() {},
+        setTuningMidiNote() {},
       };
       return pool.addVoice(voice, {
         postMessage: (message: object) => test.report({ ...message, voice: index }),
