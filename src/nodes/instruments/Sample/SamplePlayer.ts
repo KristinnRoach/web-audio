@@ -1197,8 +1197,8 @@ export class SamplePlayer {
   getKeytrackLoopAmount = () => this.#keytrackLoopAmount;
 
   /**
-   * Experimental, for ear testing: playhead rate while timestretch is active
-   * (0 freezes, 1 plays at normal duration). No effect without timestretch.
+   * Experimental, for ear testing: scales the playhead rate (0 freezes, 1 is normal).
+   * With timestretch, pitch stays; without it, pitch follows like tape.
    */
   setPlayheadRateMultiplier(multiplier: number): this {
     const { min, max, defaultValue } = samplerParams.playheadRateMultiplier;
