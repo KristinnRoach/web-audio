@@ -184,6 +184,8 @@ export class SamplePlayerVoice {
   #grainDensity;
   #grainShape;
   #spawnCountdown;
+  // Ear-test prototype: output frames since the last synchronous grain.
+  #syncGrainPhase = 0;
   #grainLoop;
   #grainPitchSemitones;
   #grainDetuneCents;
@@ -592,6 +594,7 @@ export class SamplePlayerVoice {
     this.#stretching = false;
     this.grains.reset();
     this.#spawnCountdown = 0;
+    this.#syncGrainPhase = Infinity;
     // Each note starts at its mix; mid-note changes are smoothed.
     this.#mainGrainMixGain = this.#mainGrainMixTarget();
     this.#grainMixGain = this.#grainMixTarget();
@@ -1376,7 +1379,7 @@ export class SamplePlayerVoice {
         Math.min(1, basePan + this.#smoothedPanDrift + envelopePan),
       );
 
-      const timestretchActive = !(inLoop && loopRegion.isPitchLoop) && canStretch;
+      const timestretchActive = canStretch;
       const playheadRate = (timestretchActive ? 1 : readRate) * this.#playheadRateMultiplier;
 
       if (playing) {
@@ -1414,7 +1417,32 @@ export class SamplePlayerVoice {
         inLoop ? Math.min(trimRange.endSamples, loopRegion.end) : trimRange.endSamples,
       );
 
-      if (mainGrain.active && this.#grainMix > 0) {
+      // Ear-test prototype: under stretch, a pitch loop plays as synchronous grains, one per
+      // loop cycle at the read rate, so its pitch follows the key while the playhead keeps
+      // the stretch clock. Ping-pong is not handled.
+      const synchronous = timestretchActive && this.isInPitchLoop && readRate > 0;
+      if (synchronous && mainGrain.active) {
+        const interval = loopRegion.length / readRate;
+        this.#syncGrainPhase += 1;
+        if (this.#syncGrainPhase >= interval) {
+          // Restart the cycle clock, keeping the fraction of a frame already elapsed.
+          this.#syncGrainPhase =
+            this.#syncGrainPhase === Infinity ? 0 : this.#syncGrainPhase - interval;
+          const length = Math.max(2, Math.round(2 * interval));
+          const edge = direction > 0 ? loopRegion.start : loopRegion.end;
+          // Overlapping full Hann windows at half their length sum to 1.
+          this.grains.spawn(
+            edge + direction * this.#syncGrainPhase * readRate,
+            direction,
+            1,
+            0,
+            length,
+            length / 2,
+            -Infinity,
+            playhead.activeRegion.tailEnd,
+          );
+        }
+      } else if (mainGrain.active && this.#grainMix > 0) {
         const regionStart = inLoop ? loopRegion.start : trimRange.startSamples;
         const regionEnd = inLoop
           ? Math.min(trimRange.endSamples, loopRegion.end)
@@ -1445,12 +1473,12 @@ export class SamplePlayerVoice {
 
       this.#mainGrainMixGain = smoothMixGain(
         this.#mainGrainMixGain,
-        mainGrainMixTarget,
+        synchronous ? 0 : mainGrainMixTarget,
         this.#grainMixCoefficient,
       );
       this.#grainMixGain = smoothMixGain(
         this.#grainMixGain,
-        grainMixTarget,
+        synchronous ? 1 : grainMixTarget,
         this.#grainMixCoefficient,
       );
       // 1 inside the audio, ramping to 0 at the audio end, 0 through the silent tail
