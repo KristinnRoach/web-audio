@@ -161,7 +161,7 @@ export class LFO {
     // Ceiling only, no MIN_HZ floor: sub-20 Hz is the normal LFO range.
     const ceiling = maxSafeHz(this.#context.sampleRate);
     // Noise only (#rateDivisor is 1 for other waveforms): undo the noise slowdown so the
-    // noise pattern repeats at the note rate, which is what makes it sound pitched.
+    // noise pattern repeats at the note frequency, which is what makes it sound pitched.
     const toRate = (h: number) => Math.min(h / divisor, ceiling) * this.#rateDivisor;
     const scaledHz = toRate(midiNoteToFrequency(midiNote));
 

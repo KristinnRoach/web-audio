@@ -64,7 +64,7 @@ it('unregisters itself when wiring fails', async () => {
   expect(getNodesByType('sample-voice')).toHaveLength(before);
 });
 
-it('wires its two processor outputs and follows notes with the pitch offset', async () => {
+it('wires its two processor outputs and follows notes with transpose', async () => {
   const { VoiceEffects } = await import('./VoiceEffects');
   const worklet = { connect: vi.fn() };
   const voice = new VoiceEffects(context, worklet as never, 1, ['am', 'feedback', 'lpf']);
