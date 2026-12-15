@@ -7,6 +7,7 @@
 // loop can pull the active boundary in immediately. Moves and extensions wait
 // until the next wrap or turn.
 
+import { edgeOvershoot, phaseAfterEdge } from '@/worklets/shared/dsp/region-edge.js';
 import { PlaybackRegion } from './playback-region.js';
 
 /** No edge this sample. */
@@ -122,11 +123,10 @@ export class Playhead {
     const activeRegion = this.activeRegion;
     const position = this.position;
     const direction = this.direction(approachDirection);
-    const overshoot = direction > 0 ? position - activeRegion.end : activeRegion.start - position;
-    const reached = direction > 0 ? overshoot >= 0 : overshoot > 0;
+    const overshoot = edgeOvershoot(position, direction, activeRegion.start, activeRegion.end);
     this.turnedAtEdge = false;
     this.moved = false;
-    if (!reached) return EDGE_NONE;
+    if (overshoot === null) return EDGE_NONE;
     this.previousRegionLength = this.initialRegion.length;
     // An edit can pull the edge behind the playhead. Carry at most one frame's travel.
     const carried = Math.min(overshoot, playheadRate);
@@ -137,12 +137,6 @@ export class Playhead {
       // A stationary reverse playhead has not left through the start edge.
       if (direction < 0 && carried <= 0) return EDGE_NONE;
       const turns = loopPingPong || this.turned !== targetRegion.direction < 0;
-      // The same overshoot past the same edge of the target region, as a phase in
-      // it. An overshoot of a whole loop or more lands on the edge.
-      const length = targetRegion.length;
-      const into = carried < length ? carried : 0;
-      // Forward leaves through the end: a wrap lands near the start, a turn near the end.
-      const landsNearStart = direction > 0 !== turns;
       // A resize pinned to the right edge shifts start while keeping end fixed; not a loop move.
       const initialRegion = this.initialRegion;
       this.moved =
@@ -151,7 +145,8 @@ export class Playhead {
       this.turnedAtEdge = turns;
       if (turns) this.turned = !this.turned;
       this.#latch(targetRegion);
-      this.phase = landsNearStart ? into : length - into;
+      // The same overshoot past the same edge of the target region, as a phase in it.
+      this.phase = phaseAfterEdge(carried, direction, turns, targetRegion.length);
       return EDGE_LOOP;
     }
 

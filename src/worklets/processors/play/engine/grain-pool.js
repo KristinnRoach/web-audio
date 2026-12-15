@@ -13,6 +13,8 @@
 //   copy of the loop region latched when it spawned, and wraps or turns inside it per
 //   the loop mode, with a short fade at each edge through its own tail read.
 
+import { edgeOvershoot, phaseAfterEdge } from '@/worklets/shared/dsp/region-edge.js';
+
 export const MAX_OUTGOING_GRAINS = 4; // reasonable: 2-16
 export const MAX_SPAWNED_GRAINS = 8;
 
@@ -214,8 +216,8 @@ export class GrainPool {
     const direction = grain.direction;
     const length = grain.loopLength;
     grain.phase += direction * readRate;
-    const overshoot = direction > 0 ? grain.phase - length : -grain.phase;
-    if (direction > 0 ? overshoot >= 0 : overshoot > 0) {
+    const overshoot = edgeOvershoot(grain.phase, direction, 0, length);
+    if (overshoot !== null) {
       // The tail reads on past the edge in the old direction while the grain relocates.
       if (grain.edgeFadeLength >= 1) {
         grain.tailPosition = grain.loopStart + grain.phase;
@@ -224,10 +226,9 @@ export class GrainPool {
         grain.tailProgress = 0;
         grain.tailMix = 0;
       }
-      const into = overshoot < length ? overshoot : 0;
       const turns = grain.loopPingPong || direction !== grain.loopDirection;
       if (turns) grain.direction = -direction;
-      grain.phase = direction > 0 !== turns ? into : length - into;
+      grain.phase = phaseAfterEdge(overshoot, direction, turns, length);
     }
     grain.position = grain.loopStart + grain.phase;
   }
