@@ -76,13 +76,13 @@ const tensionShape = (tension?: number) => ({
   sustainPoint: 0,
   releasePoint: 0,
   points: [
-    { time: 0, value: 0, curve: 'exponential' as const, tension },
-    { time: 0.01, value: 1, curve: 'exponential' as const, tension },
+    { time: 0, value: 0, tension },
+    { time: 0.01, value: 1, tension },
     { time: 0.02, value: -1 },
   ],
 });
 
-it('an exponential segment bends by its tension, from zero and across it', () => {
+it('a segment bends by its tension, from zero and across it', () => {
   const play = (tension?: number) => {
     const env = new BreakpointEnvelope(SR);
     env.shape = tensionShape(tension);
@@ -104,8 +104,8 @@ it('an exponential segment bends by its tension, from zero and across it', () =>
   expect(eased[20]).toBe(-1);
 
   expect(play(-4)[5]).toBeCloseTo(expected(-4, 0.5));
-  // Without a tension an exponential segment uses the default bend.
-  expect(play()).toEqual(eased);
+  // Without a tension a segment is linear.
+  expect(play()).toEqual(linear);
 });
 
 it('sampleEnvelopeShape draws the curve the envelope plays', () => {

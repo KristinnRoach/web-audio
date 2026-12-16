@@ -1,13 +1,9 @@
-export type EnvelopeCurve = 'step' | 'linear' | 'exponential';
-
 export type EnvelopePoint = {
   readonly time: number;
   readonly value: number;
-  /** Curve from this point to the next one. Defaults to linear. */
-  readonly curve?: EnvelopeCurve;
   /**
-   * Bend of an exponential segment, -100 to 100, default 4. 0 is linear, positive eases into
-   * the next point, negative starts slow. Only the SamplePlayer's amp envelope uses it.
+   * Bend of the segment from this point to the next, -100 to 100. 0 (the default) is a
+   * straight line, positive eases into the next point, negative starts slow.
    */
   readonly tension?: number;
 };
@@ -41,8 +37,8 @@ export type EnvelopeShape = {
    * Index of the point whose time is the start of the release tail's time scale.
    * `release()` holds the run's current value at the requested release time, does not set
    * the parameter to `points[releasePoint].value`, then schedules each later point after the
-   * same time difference it has from `points[releasePoint].time`. The release point's curve
-   * controls the transition to the first later point.
+   * same time difference it has from `points[releasePoint].time`. The release point's tension
+   * bends the transition to the first later point.
    *
    * Independent of a sustain point, though presets normally align them. This does not
    * mark the end of a loop: a loop repeats the whole envelope.
@@ -69,10 +65,6 @@ export function assertValidEnvelopeShape(envelope: EnvelopeShape): void {
       (point, index) =>
         !Number.isFinite(point.time) ||
         !Number.isFinite(point.value) ||
-        (point.curve !== undefined &&
-          point.curve !== 'step' &&
-          point.curve !== 'linear' &&
-          point.curve !== 'exponential') ||
         (point.tension !== undefined && !(Math.abs(point.tension) <= MAX_TENSION)) ||
         (index > 0 && point.time <= points[index - 1].time),
     ) ||
@@ -84,41 +76,8 @@ export function assertValidEnvelopeShape(envelope: EnvelopeShape): void {
 }
 
 /**
- * The envelope's own value at a point in envelope time, following each segment's curve.
- *
- * Reading `param.value` only ever answers for now, so it cannot say where a release
- * scheduled in the future should start from. The shape can.
- */
-export function interpolateAtTime(points: readonly EnvelopePoint[], time: number): number {
-  const last = points.length - 1;
-  if (last < 0) return 0;
-  if (time <= points[0].time) return points[0].value;
-  if (time >= points[last].time) return points[last].value;
-
-  let i = 0;
-  while (i < last && points[i + 1].time <= time) i++;
-
-  const left = points[i];
-  const right = points[i + 1];
-  const span = right.time - left.time;
-  if (span <= 0) return right.value;
-
-  if (left.curve === 'step') return left.value;
-
-  const t = (time - left.time) / span;
-  if (left.curve === 'exponential' && left.value > 0 && right.value > 0) {
-    return left.value * Math.pow(right.value / left.value, t);
-  }
-  return left.value + (right.value - left.value) * t;
-}
-
-/** Tension of an 'exponential' point without one. Matches the sample-player worklet. */
-export const DEFAULT_ENVELOPE_TENSION = 4;
-
-/**
- * Points along the shape as the SamplePlayer's amp envelope plays it, for drawing: each
- * 'exponential' segment is a tension curve, `steps` points per bent segment. The other
- * SamplePlayer envelopes play 'exponential' segments as linear.
+ * Points along the shape as the SamplePlayer plays it, for drawing: `steps` points per bent
+ * segment. Keep the formula in step with the worklet's BreakpointEnvelope.
  */
 export function sampleEnvelopeShape(
   points: readonly EnvelopePoint[],
@@ -128,13 +87,8 @@ export function sampleEnvelopeShape(
   points.forEach((left, index) => {
     out.push({ time: left.time, value: left.value });
     const right = points[index + 1];
-    if (!right) return;
-    if (left.curve === 'step') {
-      out.push({ time: right.time, value: left.value });
-      return;
-    }
-    const tension = left.curve === 'exponential' ? (left.tension ?? DEFAULT_ENVELOPE_TENSION) : 0;
-    if (Math.abs(tension) < 1e-3) return;
+    const tension = left.tension ?? 0;
+    if (!right || Math.abs(tension) < 1e-3) return;
     const norm = 1 - Math.exp(-tension);
     for (let step = 1; step < steps; step++) {
       const t = step / steps;
@@ -172,12 +126,7 @@ export function hasVariation(points: readonly EnvelopePoint[]): boolean {
   return points.some((point) => Math.abs(point.value - first) > 0.001);
 }
 
-export function addPoint(
-  envelope: EnvelopeShape,
-  time: number,
-  value: number,
-  curve: EnvelopePoint['curve'] = 'exponential',
-): EnvelopeShape {
+export function addPoint(envelope: EnvelopeShape, time: number, value: number): EnvelopeShape {
   const { points } = envelope;
   if (!Number.isFinite(time)) return envelope;
   if (points.some((point) => point.time === time)) return envelope;
@@ -191,7 +140,7 @@ export function addPoint(
   const at = points.findIndex((point) => point.time > time);
   const insertAt = at === -1 ? points.length : at;
   const next = clonePoints(points);
-  next.splice(insertAt, 0, { time, value, curve });
+  next.splice(insertAt, 0, { time, value });
 
   return {
     ...envelope,

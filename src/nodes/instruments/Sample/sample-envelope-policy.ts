@@ -36,8 +36,8 @@ function flatBipolarShape(durationSeconds: number): EnvelopeShape {
     sustainPoint: 0,
     points: setDuration(
       [
-        { time: 0, value: 0, curve: 'exponential' },
-        { time: 1, value: 0, curve: 'exponential' },
+        { time: 0, value: 0 },
+        { time: 1, value: 0 },
       ],
       durationSeconds,
     ),
@@ -74,39 +74,28 @@ export function getSampleEnvelopeProcessorTarget(
 /**
  * Per-target units. `scale` maps shape units to the target's units; `rest` is the shape
  * value that leaves the target unmodulated. Depth mixes from rest (0) to the full shape (1).
- * `linear` replaces non-step curves: pitch and filter are cents, already exponential in Hz,
- * and pan and loopEnd offsets can cross zero.
  */
-const SAMPLE_ENVELOPE_UNITS: Record<
-  SampleEnvelopeId,
-  { scale: number; rest: number; linear: boolean }
-> = {
-  amp: { scale: 1, rest: 1, linear: false },
-  pitch: { scale: PITCH_ENVELOPE_SEMITONES * 100, rest: 0, linear: true },
-  filter: { scale: FILTER_ENVELOPE_OCTAVES * 1200, rest: 0, linear: true },
-  pan: { scale: 1, rest: 0, linear: true },
-  loopEnd: { scale: LOOP_END_ENVELOPE_SECONDS, rest: 0, linear: true },
+const SAMPLE_ENVELOPE_UNITS: Record<SampleEnvelopeId, { scale: number; rest: number }> = {
+  amp: { scale: 1, rest: 1 },
+  pitch: { scale: PITCH_ENVELOPE_SEMITONES * 100, rest: 0 },
+  filter: { scale: FILTER_ENVELOPE_OCTAVES * 1200, rest: 0 },
+  pan: { scale: 1, rest: 0 },
+  loopEnd: { scale: LOOP_END_ENVELOPE_SECONDS, rest: 0 },
 };
 
 /**
- * Config in the processor target's units, `base + depth * shape`, with any curve override
- * applied. Timing stays unresolved; the processor applies it per note.
+ * Config in the processor target's units, `base + depth * shape`. Timing stays unresolved;
+ * the processor applies it per note.
  */
 export function resolveSampleEnvelopeForProcessor(
   id: SampleEnvelopeId,
   config: EnvelopeConfig,
 ): EnvelopeConfig & { base: number } {
-  const { scale, rest, linear } = SAMPLE_ENVELOPE_UNITS[id];
+  const { scale, rest } = SAMPLE_ENVELOPE_UNITS[id];
   const depth = config.depth ?? 1;
-  const points = linear
-    ? config.shape.points.map((point) =>
-        point.curve === 'step' ? point : { ...point, curve: 'linear' as const },
-      )
-    : config.shape.points;
   return {
     ...config,
     base: scale * rest * (1 - depth),
     depth: scale * depth,
-    shape: { ...config.shape, points },
   };
 }

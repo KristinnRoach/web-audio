@@ -9,7 +9,7 @@ import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/ds
 
 export const ENVELOPE_TARGETS = ['gain', 'detune', 'pan', 'filter', 'loopEnd'];
 
-// One-pole on every envelope output: rounds off vertical segments, step curves and
+// One-pole on every envelope output: rounds off near-vertical segments and
 // loop-sync cuts. Also softens the fastest attack by about this much.
 const SMOOTHING_SECONDS = 0.001;
 

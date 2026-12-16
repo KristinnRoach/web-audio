@@ -6,20 +6,20 @@
 
 import { onePoleSmooth, onePoleSmoothingCoefficient } from './smoothing.js';
 
-// An 'exponential' segment is a tension curve, y = (1 - e^(-k t)) / (1 - e^(-k)),
-// set by the point's `tension` k. It only bends time, so it works from and across zero.
-// Positive k moves fast first and eases into the next point, like an analog envelope;
-// negative k starts slow; 0 is linear.
-// Keep in step with DEFAULT_ENVELOPE_TENSION and sampleEnvelopeShape in envelope-shape.ts.
-const DEFAULT_TENSION = 4;
+// A segment is a tension curve, y = (1 - e^(-k t)) / (1 - e^(-k)), set by its point's
+// `tension` k. It only bends time, so it works from and across zero. Positive k moves fast
+// first and eases into the next point, like an analog envelope; negative k starts slow;
+// 0 (the default) is linear, and so is anything below MIN_TENSION, where the formula
+// nears 0 / 0. Keep in step with sampleEnvelopeShape in envelope-shape.ts.
 const MIN_TENSION = 1e-3;
 
 export class BreakpointEnvelope {
   #sampleRate;
-  #curve = 'linear';
-  #curveCoefficient = 0;
   #target = 0;
-  // Tension segment state: value = #from + #tensionScale * (1 - #tensionPhase).
+  // Change per sample of a linear segment.
+  #linearStep = 0;
+  // Tension per sample of a bent segment, 0 when linear. A bent segment's value is
+  // #from + #tensionScale * (1 - #tensionPhase).
   #tensionPerFrame = 0;
   #from = 0;
   #tensionPhase = 1;
@@ -75,10 +75,10 @@ export class BreakpointEnvelope {
     const held = this.#holding && this.shape?.points[this.index];
     if (held) this.value = onePoleSmooth(this.value, held.value, this.#holdSmoothingCoefficient);
     if (this.remaining > 0) {
-      if (this.#curve === 'tension') {
+      if (this.#tensionPerFrame !== 0) {
         this.#tensionPhase *= this.#tensionStep;
         this.value = this.#from + this.#tensionScale * (1 - this.#tensionPhase);
-      } else if (this.#curve === 'linear') this.value += this.#curveCoefficient;
+      } else this.value += this.#linearStep;
       if (--this.remaining === 0) {
         this.value = this.#target;
         this.#beginSegment(this.index + 1);
@@ -114,11 +114,8 @@ export class BreakpointEnvelope {
       1,
       Math.round(((to.time - from.time) * this.#sampleRate) / this.timeScale),
     );
-    const curve = from.curve ?? 'linear';
-    const tension = curve === 'exponential' ? (from.tension ?? DEFAULT_TENSION) : 0;
-    this.#tensionPerFrame = tension / frames;
-    this.#curve =
-      curve === 'exponential' ? (Math.abs(tension) < MIN_TENSION ? 'linear' : 'tension') : curve;
+    const tension = from.tension ?? 0;
+    this.#tensionPerFrame = Math.abs(tension) < MIN_TENSION ? 0 : tension / frames;
     this.remaining = frames;
     this.#startCurve(to.value, frames);
   }
@@ -126,7 +123,7 @@ export class BreakpointEnvelope {
   /** Aims the current curve from the current value at `target`, `frames` from now. */
   #startCurve(target, frames) {
     this.#target = target;
-    if (this.#curve === 'tension') {
+    if (this.#tensionPerFrame !== 0) {
       this.#from = this.value;
       this.#tensionPhase = 1;
       // The rest of a tension curve is itself one, with the tension left over. Using that
@@ -134,7 +131,7 @@ export class BreakpointEnvelope {
       this.#tensionStep = Math.exp(-this.#tensionPerFrame);
       this.#tensionScale = (target - this.value) / (1 - Math.exp(-this.#tensionPerFrame * frames));
     } else {
-      this.#curveCoefficient = (target - this.value) / frames;
+      this.#linearStep = (target - this.value) / frames;
     }
   }
 }
