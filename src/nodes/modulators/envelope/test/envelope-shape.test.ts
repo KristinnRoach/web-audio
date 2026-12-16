@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import {
-  addPoint,
-  assertValidEnvelopeShape,
-  getDuration,
-  deletePoint,
-  setDuration,
-  setSustainPoint,
-  updatePoint,
-} from '../envelope-shape';
+import { assertValidEnvelopeShape, getDuration, setDuration } from '../envelope-shape';
 import type { EnvelopeShape } from '../envelope-shape';
 
 function envelopeOf(overrides: Partial<EnvelopeShape> = {}): EnvelopeShape {
@@ -27,10 +19,6 @@ function envelopeOf(overrides: Partial<EnvelopeShape> = {}): EnvelopeShape {
 
 describe('envelope edits', () => {
   it('rejects coincident point times consistently', () => {
-    const envelope = envelopeOf();
-    expect(addPoint(envelope, 1, 0.5)).toBe(envelope);
-    expect(updatePoint(envelope.points, 1, 2)).toBe(envelope.points);
-
     const invalid = envelopeOf({
       points: [
         { time: 0, value: 0 },
@@ -63,65 +51,9 @@ describe('envelope edits', () => {
     const envelope = envelopeOf();
     const before = JSON.stringify(envelope);
 
-    addPoint(envelope, 1.5, 0.8);
-    updatePoint(envelope.points, 1, 1.2);
-    deletePoint(envelope, 1);
     setDuration(envelope.points, 6);
 
     expect(JSON.stringify(envelope)).toBe(before);
-  });
-
-  it('inserts in time order and carries markers along', () => {
-    const next = addPoint(envelopeOf({ mode: { type: 'sustain' }, sustainPoint: 1 }), 0.5, 0.3);
-    expect(next.points.map((point) => point.time)).toEqual([0, 0.5, 1, 2, 3]);
-    expect(next.mode).toEqual({ type: 'sustain' });
-    expect(next.sustainPoint).toBe(2);
-    expect(next.releasePoint).toBe(3);
-  });
-
-  it('refuses points outside the anchors', () => {
-    const envelope = envelopeOf();
-    expect(addPoint(envelope, -1, 0.5)).toBe(envelope);
-    expect(addPoint(envelope, 4, 0.5)).toBe(envelope);
-    expect(addPoint(envelope, Number.NaN, 0.5)).toBe(envelope);
-    expect(addPoint(envelope, Number.POSITIVE_INFINITY, 0.5)).toBe(envelope);
-  });
-
-  it('refuses a move across either neighbour', () => {
-    const { points } = envelopeOf();
-    // Rejected edits hand the same array back, so a caller can compare by identity.
-    expect(updatePoint(points, 2, 0.5)).toBe(points);
-    expect(updatePoint(points, 1, 2.5)).toBe(points);
-    expect(updatePoint(points, 1, Number.NaN)).toBe(points);
-    expect(updatePoint(points, 1, Number.NEGATIVE_INFINITY)).toBe(points);
-    expect(updatePoint(points, 1, 1.5)[1].time).toBe(1.5);
-  });
-
-  it('removes interior points and adjusts markers', () => {
-    const next = deletePoint(envelopeOf({ mode: { type: 'sustain' }, sustainPoint: 1 }), 1);
-    expect(next.points.map((point) => point.time)).toEqual([0, 2, 3]);
-    expect(next.mode).toEqual({ type: 'sustain' });
-    expect(next.sustainPoint).toBe(1);
-    expect(next.releasePoint).toBe(1);
-  });
-
-  it('changes the sustain point without changing loop mode', () => {
-    const envelope = envelopeOf({ mode: { type: 'loop' }, sustainPoint: 1 });
-    const next = setSustainPoint(envelope, 2);
-
-    expect(next.mode).toEqual({ type: 'loop' });
-    expect(next.sustainPoint).toBe(2);
-  });
-
-  it('refuses to remove anchors or leave fewer than two points', () => {
-    const envelope = envelopeOf();
-    expect(deletePoint(envelope, 0)).toBe(envelope);
-    expect(deletePoint(envelope, 3)).toBe(envelope);
-    const pair = envelopeOf({
-      points: envelope.points.slice(0, 2),
-      releasePoint: 0,
-    });
-    expect(deletePoint(pair, 1)).toBe(pair);
   });
 
   it('scales every point about the first one', () => {

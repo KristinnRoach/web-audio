@@ -101,7 +101,6 @@ export function sampleEnvelopeShape(
   return out;
 }
 
-const clonePoints = (points: readonly EnvelopePoint[]) => points.map((point) => ({ ...point }));
 const lastIndex = (points: readonly EnvelopePoint[]) => points.length - 1;
 
 /** Duration in seconds, optionally bounded by point indices and scaled for playback. */
@@ -118,77 +117,6 @@ export function getDuration(
   }
   if (fromIndex < 0 || toIndex > lastIndex(points) || fromIndex >= toIndex) return 0;
   return (points[toIndex].time - points[fromIndex].time) / timeScale;
-}
-
-/** @returns `false` if every point has the same value (within 0.001).*/
-export function hasVariation(points: readonly EnvelopePoint[]): boolean {
-  const first = points[0]?.value ?? 0;
-  return points.some((point) => Math.abs(point.value - first) > 0.001);
-}
-
-export function addPoint(envelope: EnvelopeShape, time: number, value: number): EnvelopeShape {
-  const { points } = envelope;
-  if (!Number.isFinite(time)) return envelope;
-  if (points.some((point) => point.time === time)) return envelope;
-  if (
-    points.length >= 2 &&
-    (time < points[0].time || time > points[lastIndex(envelope.points)].time)
-  ) {
-    return envelope;
-  }
-
-  const at = points.findIndex((point) => point.time > time);
-  const insertAt = at === -1 ? points.length : at;
-  const next = clonePoints(points);
-  next.splice(insertAt, 0, { time, value });
-
-  return {
-    ...envelope,
-    points: next,
-    sustainPoint:
-      insertAt <= envelope.sustainPoint ? envelope.sustainPoint + 1 : envelope.sustainPoint,
-    releasePoint:
-      insertAt <= envelope.releasePoint ? envelope.releasePoint + 1 : envelope.releasePoint,
-  };
-}
-
-/** Points only: moving a point cannot shift the sustain or release markers. */
-export function updatePoint(
-  points: readonly EnvelopePoint[],
-  index: number,
-  time?: number,
-  value?: number,
-): readonly EnvelopePoint[] {
-  if (index < 0 || index >= points.length) return points;
-
-  const current = points[index];
-  const nextTime = time ?? current.time;
-  if (!Number.isFinite(nextTime)) return points;
-  const before = points[index - 1];
-  const after = points[index + 1];
-  if ((before && nextTime <= before.time) || (after && nextTime >= after.time)) return points;
-
-  const next = clonePoints(points);
-  next[index] = { ...current, time: nextTime, value: value ?? current.value };
-  return next;
-}
-
-export function deletePoint(envelope: EnvelopeShape, index: number): EnvelopeShape {
-  const { points } = envelope;
-  if (points.length <= 2 || index <= 0 || index >= lastIndex(envelope.points)) return envelope;
-
-  const next = clonePoints(points);
-  next.splice(index, 1);
-  const end = next.length - 1;
-  const moveMarker = (marker: number) =>
-    marker === index ? Math.min(index, Math.max(0, end - 1)) : marker > index ? marker - 1 : marker;
-
-  return {
-    ...envelope,
-    points: next,
-    sustainPoint: moveMarker(envelope.sustainPoint),
-    releasePoint: moveMarker(envelope.releasePoint),
-  };
 }
 
 /** Points only: scaling every time proportionally leaves the marker indices valid. */
@@ -213,14 +141,4 @@ export function setDuration(
           ? start + (point.time - start) * (seconds / current)
           : point.time,
   }));
-}
-
-export function setSustainPoint(envelope: EnvelopeShape, index: number): EnvelopeShape {
-  if (index < 0 || index >= envelope.points.length) return envelope;
-  return { ...envelope, sustainPoint: index };
-}
-
-export function setReleasePoint(envelope: EnvelopeShape, index: number): EnvelopeShape {
-  if (index < 0 || index >= envelope.points.length) return envelope;
-  return { ...envelope, releasePoint: index };
 }
