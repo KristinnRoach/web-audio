@@ -3,6 +3,7 @@ export type { AutomatableParam } from './envelope-scheduling';
 export {
   assertValidEnvelopeShape,
   getDuration,
+  sampleEnvelopeShape,
   setDuration,
   type EnvelopeMode,
   type EnvelopePoint,

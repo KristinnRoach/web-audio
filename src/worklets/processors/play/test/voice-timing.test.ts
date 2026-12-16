@@ -13,7 +13,7 @@ const envelopes = !!process.env.SAMPLE_PLAYER_ENVELOPES;
 const loopShape = {
   points: [
     { time: 0, value: 0 },
-    { time: 0.25, value: 1, curve: 'exponential' },
+    { time: 0.25, value: 1, tension: 4 },
     { time: 1, value: 0 },
   ],
   mode: { type: 'loop' },

@@ -7,13 +7,10 @@ import {
   valueOf,
   type AutomatableParam,
   type ScheduleOptions,
-} from './envelope-scheduling';
-import {
-  assertValidEnvelopeShape,
-  getDuration,
-  type EnvelopeShape,
+  type CurveShape,
   type EnvelopeCurve,
-} from './envelope-shape';
+} from './envelope-scheduling';
+import { assertValidEnvelopeShape, getDuration } from './envelope-shape';
 import { TrackedParam } from './tracked-param';
 
 /** The clock surface used to place envelope automation on a timeline. */
@@ -35,7 +32,7 @@ export type EnvelopeTriggerOptions = ScheduleOptions & {
   /** Overrides ramp curves for this run, preserving step segments. */
   curve?: EnvelopeCurve;
   /** Plays this shape for this run only; the stored `shape` is left as it is. */
-  shape?: EnvelopeShape;
+  shape?: CurveShape;
 };
 
 const LOOKAHEAD_SECONDS = 1;
@@ -69,7 +66,7 @@ function addLoop(fill: () => void) {
 }
 
 /** Validates and deep-copies a shape, so nobody else's edits reach it. */
-function snapshot(shape: EnvelopeShape): EnvelopeShape {
+function snapshot(shape: CurveShape): CurveShape {
   assertValidEnvelopeShape(shape);
   return {
     ...shape,
@@ -88,9 +85,9 @@ function snapshot(shape: EnvelopeShape): EnvelopeShape {
  * `detune`, and leave the param itself to its other writer. Otherwise `stop` it first.
  */
 export class Envelope {
-  #shape: EnvelopeShape;
+  #shape: CurveShape;
   /** The latest run's own copy; `setSustainValue` edits it in place. */
-  #envShape: EnvelopeShape | undefined;
+  #envShape: CurveShape | undefined;
   #removeLoop: (() => void) | undefined;
   #state: 'idle' | 'triggered' | 'released' = 'idle';
   #base = 0;
@@ -104,7 +101,7 @@ export class Envelope {
   constructor(
     readonly clock: EnvelopeClock,
     param: AutomatableParam,
-    shape: EnvelopeShape,
+    shape: CurveShape,
   ) {
     this.param = new TrackedParam(param, clock);
     this.#shape = snapshot(shape);
@@ -114,11 +111,11 @@ export class Envelope {
    * The shape a trigger plays unless it passes its own. Setting it takes effect on the
    * next trigger; a run already on the timeline keeps the copy it started with.
    */
-  get shape(): EnvelopeShape {
+  get shape(): CurveShape {
     return this.#shape;
   }
 
-  set shape(shape: EnvelopeShape) {
+  set shape(shape: CurveShape) {
     this.#shape = snapshot(shape);
   }
 

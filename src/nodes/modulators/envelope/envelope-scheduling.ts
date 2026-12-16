@@ -1,9 +1,9 @@
-import {
-  getDuration,
-  type EnvelopeCurve,
-  type EnvelopePoint,
-  type EnvelopeShape,
-} from './envelope-shape';
+import { getDuration, type EnvelopePoint, type EnvelopeShape } from './envelope-shape';
+
+/** AudioParam automation has no tension curve, so main-thread envelopes name a ramp instead. */
+export type EnvelopeCurve = 'step' | 'linear' | 'exponential';
+export type CurvePoint = Omit<EnvelopePoint, 'tension'> & { readonly curve?: EnvelopeCurve };
+export type CurveShape = Omit<EnvelopeShape, 'points'> & { readonly points: readonly CurvePoint[] };
 
 /** The automation surface an envelope needs; native `AudioParam` is one implementation. */
 export type AutomatableParam = {
@@ -86,7 +86,7 @@ function floorOffZero(value: number, depth: number) {
 }
 
 export function valueOf(
-  points: readonly EnvelopePoint[],
+  points: readonly CurvePoint[],
   index: number,
   first: number,
   last: number,
@@ -103,7 +103,7 @@ export function valueOf(
 
 /** The point a range scheduled from `fromTime` opens on, and the param value there. */
 export function rangeOpening(
-  points: readonly EnvelopePoint[],
+  points: readonly CurvePoint[],
   from: number,
   to: number,
   fromTime: number,
@@ -130,7 +130,7 @@ export function rangeOpening(
  */
 export function scheduleRange(
   param: AutomatableParam,
-  envelope: EnvelopeShape,
+  envelope: CurveShape,
   from: number,
   to: number,
   startTime: number,
@@ -170,7 +170,7 @@ export function scheduleRange(
 /** Schedules through sustain in sustain mode, or through the end otherwise. */
 export function scheduleEnvelope(
   param: AutomatableParam,
-  envelope: EnvelopeShape,
+  envelope: CurveShape,
   startTime: number,
   options: ScheduleOptions = {},
 ) {
@@ -190,7 +190,7 @@ export function scheduleEnvelope(
  */
 export function scheduleRelease(
   param: AutomatableParam,
-  envelope: EnvelopeShape,
+  envelope: CurveShape,
   releaseTime: number,
   holdValue: number,
   options: ScheduleOptions = {},

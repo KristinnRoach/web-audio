@@ -12,8 +12,8 @@ const envConfig: EnvelopeConfig = {
   timeScale: 2,
   shape: {
     points: [
-      { time: 0, value: 0, curve: 'linear' },
-      { time: 1, value: 1, curve: 'exponential' },
+      { time: 0, value: 0, tension: 4 },
+      { time: 1, value: 1 },
     ],
     mode: { type: 'once' },
     sustainPoint: 1,
@@ -360,8 +360,8 @@ describe('SamplePlayer envelope config', () => {
       ...envConfig.shape,
       mode: { type: 'sustain' } as const,
       points: [
-        { time: 5, value: 0, curve: 'linear' } as const,
-        { time: 6, value: 1, curve: 'exponential' } as const,
+        { time: 5, value: 0 } as const,
+        { time: 6, value: 1, tension: 4 } as const,
         { time: 9, value: 0 } as const,
       ],
     };
