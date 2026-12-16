@@ -121,3 +121,19 @@ it('sampleEnvelopeShape draws the curve the envelope plays', () => {
     );
   }
 });
+
+it('retargeting to an unchanged shape stays on the same curve', () => {
+  for (const tension of [4, -4]) {
+    const play = (retarget: boolean) => {
+      const env = new BreakpointEnvelope(SR);
+      env.shape = tensionShape(tension);
+      env.trigger();
+      return Array.from({ length: 21 }, () => {
+        if (retarget) env.retarget();
+        return env.next();
+      });
+    };
+    const expected = play(false);
+    play(true).forEach((value, frame) => expect(value).toBeCloseTo(expected[frame], 10));
+  }
+});

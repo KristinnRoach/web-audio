@@ -6,7 +6,7 @@
 
 import { onePoleSmooth, onePoleSmoothingCoefficient } from './smoothing.js';
 
-// Prototype: an 'exponential' segment is a tension curve, y = (1 - e^(-k t)) / (1 - e^(-k)),
+// An 'exponential' segment is a tension curve, y = (1 - e^(-k t)) / (1 - e^(-k)),
 // set by the point's `tension` k. It only bends time, so it works from and across zero.
 // Positive k moves fast first and eases into the next point, like an analog envelope;
 // negative k starts slow; 0 is linear.
@@ -20,7 +20,7 @@ export class BreakpointEnvelope {
   #curveCoefficient = 0;
   #target = 0;
   // Tension segment state: value = #from + #tensionScale * (1 - #tensionPhase).
-  #tension = 0;
+  #tensionPerFrame = 0;
   #from = 0;
   #tensionPhase = 1;
   #tensionStep = 1;
@@ -115,13 +115,10 @@ export class BreakpointEnvelope {
       Math.round(((to.time - from.time) * this.#sampleRate) / this.timeScale),
     );
     const curve = from.curve ?? 'linear';
-    this.#tension = curve === 'exponential' ? (from.tension ?? DEFAULT_TENSION) : 0;
+    const tension = curve === 'exponential' ? (from.tension ?? DEFAULT_TENSION) : 0;
+    this.#tensionPerFrame = tension / frames;
     this.#curve =
-      curve === 'exponential'
-        ? Math.abs(this.#tension) < MIN_TENSION
-          ? 'linear'
-          : 'tension'
-        : curve;
+      curve === 'exponential' ? (Math.abs(tension) < MIN_TENSION ? 'linear' : 'tension') : curve;
     this.remaining = frames;
     this.#startCurve(to.value, frames);
   }
@@ -132,8 +129,10 @@ export class BreakpointEnvelope {
     if (this.#curve === 'tension') {
       this.#from = this.value;
       this.#tensionPhase = 1;
-      this.#tensionStep = Math.exp(-this.#tension / frames);
-      this.#tensionScale = (target - this.value) / (1 - Math.exp(-this.#tension));
+      // The rest of a tension curve is itself one, with the tension left over. Using that
+      // keeps a retargeted segment on its curve instead of restarting the whole bend.
+      this.#tensionStep = Math.exp(-this.#tensionPerFrame);
+      this.#tensionScale = (target - this.value) / (1 - Math.exp(-this.#tensionPerFrame * frames));
     } else {
       this.#curveCoefficient = (target - this.value) / frames;
     }

@@ -5,7 +5,10 @@ export type EnvelopePoint = {
   readonly value: number;
   /** Curve from this point to the next one. Defaults to linear. */
   readonly curve?: EnvelopeCurve;
-  /** Prototype: bend of an exponential segment; 0 is linear, positive eases into the next point. */
+  /**
+   * Bend of an exponential segment, -100 to 100, default 4. 0 is linear, positive eases into
+   * the next point, negative starts slow. Only the SamplePlayer's amp envelope uses it.
+   */
   readonly tension?: number;
 };
 
@@ -47,6 +50,9 @@ export type EnvelopeShape = {
   readonly releasePoint: number;
 };
 
+/** Far past any audible bend, and small enough that `Math.exp` can't overflow. */
+const MAX_TENSION = 100;
+
 /** Rejects an envelope that cannot be scheduled predictably. */
 export function assertValidEnvelopeShape(envelope: EnvelopeShape): void {
   const points = envelope?.points;
@@ -67,6 +73,7 @@ export function assertValidEnvelopeShape(envelope: EnvelopeShape): void {
           point.curve !== 'step' &&
           point.curve !== 'linear' &&
           point.curve !== 'exponential') ||
+        (point.tension !== undefined && !(Math.abs(point.tension) <= MAX_TENSION)) ||
         (index > 0 && point.time <= points[index - 1].time),
     ) ||
     !validMarker(envelope.sustainPoint) ||
@@ -109,8 +116,9 @@ export function interpolateAtTime(points: readonly EnvelopePoint[], time: number
 export const DEFAULT_ENVELOPE_TENSION = 4;
 
 /**
- * Points along the shape as the sample-player worklet plays it, for drawing: each
- * 'exponential' segment is a tension curve, `steps` points per bent segment.
+ * Points along the shape as the SamplePlayer's amp envelope plays it, for drawing: each
+ * 'exponential' segment is a tension curve, `steps` points per bent segment. The other
+ * SamplePlayer envelopes play 'exponential' segments as linear.
  */
 export function sampleEnvelopeShape(
   points: readonly EnvelopePoint[],

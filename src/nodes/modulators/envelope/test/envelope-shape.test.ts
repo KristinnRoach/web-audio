@@ -43,6 +43,23 @@ describe('envelope edits', () => {
     expect(() => assertValidEnvelopeShape(invalid)).toThrow(TypeError);
   });
 
+  it('rejects a tension that would overflow the curve', () => {
+    const withTension = (tension?: number) =>
+      envelopeOf({
+        points: [
+          { time: 0, value: 0, curve: 'exponential', tension },
+          { time: 1, value: 1 },
+        ],
+        sustainPoint: 0,
+        releasePoint: 0,
+      });
+
+    for (const tension of [undefined, 0, -100, 100])
+      expect(() => assertValidEnvelopeShape(withTension(tension))).not.toThrow();
+    for (const tension of [NaN, -Infinity, -1000])
+      expect(() => assertValidEnvelopeShape(withTension(tension))).toThrow(TypeError);
+  });
+
   it('never mutates the envelope it was given', () => {
     const envelope = envelopeOf();
     const before = JSON.stringify(envelope);
