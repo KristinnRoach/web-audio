@@ -9,8 +9,8 @@ import { onePoleSmoothingCoefficient, onePoleSmooth } from '@/worklets/shared/ds
 
 export const ENVELOPE_TARGETS = ['gain', 'detune', 'pan', 'filter', 'loopEnd'];
 
-// One-pole on every envelope output: rounds off near-vertical segments and
-// loop-sync cuts. Also softens the fastest attack by about this much.
+// One-pole on every envelope output: rounds off near-vertical segments, live depth/base
+// edits, and loop-sync cuts. Also softens the fastest attack by about this much.
 const SMOOTHING_SECONDS = 0.001;
 
 class EnvelopeSlot {
@@ -18,8 +18,8 @@ class EnvelopeSlot {
     this.envelope = new BreakpointEnvelope(sampleRate);
     this.config = null;
     this.triggerPending = false;
-    this.smoothed = 0;
-    // base + depth * smoothed envelope, in the target's units. Read by the voice.
+    this.retargetPending = false;
+    // Smoothed `base + depth * envelope`, in the target's units. Read by the voice.
     this.value = 0;
   }
 
@@ -46,8 +46,9 @@ export class VoiceEnvelopes {
   }
 
   /**
-   * A new shape's values apply now: the running segment re-aims and a held sustain is
-   * smoothed to it. Its times take effect at the next point; a running note keeps its trigger.
+   * Applies a new config live without a jump: the running segment re-aims, a held sustain
+   * smooths or resumes if its mode or sustain point changed, and depth/base changes smooth
+   * on output. Segment times take effect at the next point; a running note keeps its trigger.
    */
   set(target, config) {
     if (!ENVELOPE_TARGETS.includes(target))
@@ -55,7 +56,7 @@ export class VoiceEnvelopes {
     const slot = this[target];
     slot.config = config ?? null;
     slot.envelope.shape = config?.shape ?? null;
-    slot.envelope.retarget();
+    slot.retargetPending = slot.active;
   }
 
   /** Starts every active envelope on the next advance(); `tuningMultiplier` drives playbackRateSync. */
@@ -63,7 +64,10 @@ export class VoiceEnvelopes {
     this.tuningMultiplier = tuningMultiplier;
     this.pendingReleaseFrame = null;
     // Inactive slots keep the trigger pending, so one enabled later in the note starts fresh.
-    for (const slot of this.#envelopeSlots) slot.triggerPending = true;
+    for (const slot of this.#envelopeSlots) {
+      slot.triggerPending = true;
+      slot.retargetPending = false;
+    }
   }
 
   release(frame) {
@@ -93,6 +97,8 @@ export class VoiceEnvelopes {
     for (const slot of this.#envelopeSlots) {
       if (!slot.active) continue;
       const { envelope, config } = slot;
+      const base = config.base ?? 0;
+      const depth = config.depth ?? 1;
       // Loop sync fits the full buffer to one sample loop, restarting at each wrap.
       const loopSync =
         config.loopSync &&
@@ -111,7 +117,7 @@ export class VoiceEnvelopes {
 
       if (awaitingLoopEntry || awaitingLoopLength) {
         // Hold the opening value meanwhile.
-        slot.smoothed = config.shape.points[0].value;
+        slot.value = base + depth * config.shape.points[0].value;
       } else {
         // Each new segment uses current timing. Loop sync follows the playhead;
         // playbackRateSync follows the note's tuning multiplier.
@@ -126,15 +132,22 @@ export class VoiceEnvelopes {
               : 1);
         if (restart) {
           // A new note starts on the shape; only loop-sync smooths on from the old value.
-          if (slot.triggerPending) slot.smoothed = config.shape.points[0].value;
+          if (slot.triggerPending) slot.value = base + depth * config.shape.points[0].value;
           slot.triggerPending = false;
+          slot.retargetPending = false;
           envelope.trigger();
+        } else if (slot.retargetPending) {
+          slot.retargetPending = false;
+          envelope.retarget();
         }
         // A trigger clears release state, so an already-due note-off must follow it.
         if (released) envelope.release();
-        slot.smoothed = onePoleSmooth(slot.smoothed, envelope.next(), this.#smoothingCoefficient);
+        slot.value = onePoleSmooth(
+          slot.value,
+          base + depth * envelope.next(),
+          this.#smoothingCoefficient,
+        );
       }
-      slot.value = (config.base ?? 0) + (config.depth ?? 1) * slot.smoothed;
     }
   }
 }
