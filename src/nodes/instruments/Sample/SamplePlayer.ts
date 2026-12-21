@@ -38,7 +38,11 @@ import type { AudioDestination } from '@/nodes/LibAudioNode';
 import { registerNode, unregisterNode, NodeID } from '@/nodes/node-store';
 import { createMessageBus, MessageBus } from '@/events';
 import { CustomLibWaveform, WaveformOptions } from '@/utils/audiodata/generate/generateWaveform';
-import { VoiceEffects, type SampleVoiceChainNode } from './VoiceEffects';
+import {
+  DEFAULT_VOICE_SIGNAL_CHAIN,
+  VoiceEffects,
+  type SampleVoiceChainNode,
+} from './VoiceEffects';
 import type { SamplePlayerWorkletAudioParamKey } from '@/worklets/processors/play/sample-player-paramdescriptors';
 import { detectPitchPeriods } from '@/utils/audiodata/pitchDetection/pitchPeriods';
 import {
@@ -56,12 +60,12 @@ export type TimestretchMode = 'off' | 'period';
 /** Experimental: for comparing source interpolation by ear, may be removed. */
 export type InterpolationMode = 'linear' | 'hermite' | 'sinc';
 
-/** The processor node for `voiceCount` voices: per voice, stereo audio then its filter envelope in cents (for lpf.detune). */
+/** The processor node for `voiceCount` voices: one stereo output per voice. */
 const createSampleWorklet = (context: BaseAudioContext, voiceCount: number) =>
   new AudioWorkletNode(context, 'sample-player-processor', {
     numberOfInputs: 0,
-    numberOfOutputs: voiceCount * 2,
-    outputChannelCount: Array.from({ length: voiceCount }, () => [2, 1]).flat(),
+    numberOfOutputs: voiceCount,
+    outputChannelCount: Array.from({ length: voiceCount }, () => 2),
     processorOptions: { voiceCount },
   });
 
@@ -162,7 +166,7 @@ export class SamplePlayer {
   #pitchPeriodsSent = false;
   #preprocessAudio = true;
 
-  /** One processor renders every voice; each voice's effects take two of its outputs. */
+  /** One processor renders every voice; each voice's effects take its stereo output. */
   #worklet: AudioWorkletNode | null = null;
   #voices: Voice[] = [];
   #legato: LegatoSettings = { mode: 'off' };
@@ -264,6 +268,12 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
         this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
         this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
+        this.#post({
+          type: 'voice:setEffectChain',
+          value: this.#voiceSignalChain ?? DEFAULT_VOICE_SIGNAL_CHAIN,
+        });
+        this.#post({ type: 'voice:setHpfCutoff', value: this.#hpfCutoff, smoothingTime: 0 });
+        this.#post({ type: 'voice:setLpfCutoff', value: this.#lpfCutoff, smoothingTime: 0 });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -1490,8 +1500,9 @@ export class SamplePlayer {
 
   /** Envelope ids on the current voices; empty until the player is initialized. The filter one needs an lpf. */
   get envelopeIds(): readonly SampleEnvelopeId[] {
-    const effects = this.#voices[0]?.effects;
-    return effects ? getSampleEnvelopeIds(effects.getParam('lpf') !== null) : [];
+    if (!this.#voices.length) return [];
+    const chain = this.#voiceSignalChain ?? DEFAULT_VOICE_SIGNAL_CHAIN;
+    return getSampleEnvelopeIds(chain.includes('lpf'));
   }
 
   /**
@@ -1553,7 +1564,7 @@ export class SamplePlayer {
   setLpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
     this.#lpfCutoff = hz;
     if (preOrPostFx === 'pre' || preOrPostFx === 'all') {
-      this.#voices.forEach((v) => v.effects.setLpfCutoff(hz));
+      this.#post({ type: 'voice:setLpfCutoff', value: hz });
     }
     if (preOrPostFx === 'post' || preOrPostFx === 'all') {
       this.#outBus.setLpfCutoff(hz);
@@ -1563,7 +1574,7 @@ export class SamplePlayer {
   setHpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' = 'post') => {
     this.#hpfCutoff = hz;
     if (preOrPostFx === 'pre') {
-      this.#voices.forEach((v) => v.effects.setHpfCutoff(hz));
+      this.#post({ type: 'voice:setHpfCutoff', value: hz });
     } else if (preOrPostFx === 'post') {
       this.#outBus.setHpfCutoff(hz);
     }

@@ -255,20 +255,20 @@ describe('sample-player processor voices', () => {
 
     noteOn(60);
     const stereo = () => [new Float32Array(128), new Float32Array(128)];
-    const outputs = [stereo(), [new Float32Array(128)], stereo(), [new Float32Array(128)]];
+    const outputs = [stereo(), stereo()];
     processor.process([], outputs, makeParameters());
 
-    // One note: the first voice sounds on its outputs, the second stays silent.
+    // One note: the first voice sounds on its output, the second stays silent.
     expect(reports('voice:loaded')).toHaveLength(1);
     expect(reports('voice:loaded')[0]).not.toHaveProperty('voice');
     expect(reports('voice:started')).toEqual([expect.objectContaining({ voice: 0, midiNote: 60 })]);
     expect(outputs[0][0].some((sample) => sample !== 0)).toBe(true);
-    expect(outputs[2][0].every((sample) => sample === 0)).toBe(true);
+    expect(outputs[1][0].every((sample) => sample === 0)).toBe(true);
 
     noteOn(64);
     processor.process([], outputs, makeParameters());
     expect(reports('voice:started')[1]).toMatchObject({ voice: 1, midiNote: 64 });
-    expect(outputs[2][0].some((sample) => sample !== 0)).toBe(true);
+    expect(outputs[1][0].some((sample) => sample !== 0)).toBe(true);
 
     // A message with an index reaches only that voice.
     send({ type: 'voice:stop', voice: 1, timestamp: 0 });

@@ -363,30 +363,166 @@ it('a pan envelope adds to the pan param, clamped to hard right', () => {
   expect(left[64]).toBe(0);
 });
 
-it('a filter envelope renders cents to the control output and leaves the audio alone', () => {
+it('a filter envelope modulates the voice lowpass filter cutoff in cents', () => {
+  const audioSr = 48_000;
   const voice = new SamplePlayerVoice({
-    sampleRate: SR,
+    sampleRate: audioSr,
     random: () => 0.5,
     postMessage: () => {},
   });
-  voice.setBuffer([new Float32Array(SR).fill(0.5)]);
+  // High-frequency tone (4 kHz) heavily attenuated by a 200 Hz LPF unless the envelope opens it.
+  const tone = Float32Array.from(
+    { length: audioSr },
+    (_, i) => 0.5 * Math.sin((2 * Math.PI * 4000 * i) / audioSr),
+  );
+  voice.setBuffer([tone]);
+  voice.setEffectChain(['hpf', 'lpf']);
+  voice.setHpfCutoff(20, 0);
+  voice.setLpfCutoff(200, 0);
   const parameters = makeParameters({ trimEnd: 1 });
-  const render = () => {
-    const audio = new Float32Array(128);
-    const filter = new Float32Array(128);
-    voice.render([audio], parameters, 0, 0, filter);
-    return { audio, filter };
+
+  const renderRms = (blocks: number) => {
+    let sumSq = 0;
+    let count = 0;
+    for (let block = 0; block < blocks; block++) {
+      const audio = new Float32Array(128);
+      voice.render([audio], parameters, block * 128, (block * 128) / audioSr);
+      if (block >= 1) {
+        for (let i = 0; i < audio.length; i++) sumSq += audio[i] * audio[i];
+        count += audio.length;
+      }
+    }
+    return Math.sqrt(sumSq / count);
   };
 
   voice.start(1, 0);
-  const without = render();
-  expect(without.filter.every((value) => value === 0)).toBe(true); // inactive slot: 0 cents
+  const closedRms = renderRms(4);
+  expect(closedRms).toBeLessThan(0.02);
 
-  voice.setEnvelope('filter', { shape: adsr('sustain'), depth: 1200 });
+  // +6 octaves (7200 cents) opens 200 Hz to 12.8 kHz, letting the 4 kHz tone through.
+  voice.setEnvelope('filter', {
+    shape: {
+      points: [
+        { time: 0, value: 1 },
+        { time: 1, value: 1 },
+      ],
+      mode: { type: 'once' },
+      sustainPoint: 0,
+      releasePoint: 0,
+    },
+    depth: 7200,
+  });
   voice.start(2, 0);
-  const withFilter = render();
-  expect(withFilter.filter[10]).toBeGreaterThan(1000); // near the attack peak, in cents
-  expect(withFilter.audio).toEqual(without.audio);
+  const openRms = renderRms(4);
+  expect(openRms).toBeGreaterThan(0.25);
+});
+
+it('applies voice HPF and smooths mid-note cutoff changes', () => {
+  const audioSr = 48_000;
+  const voice = new SamplePlayerVoice({
+    sampleRate: audioSr,
+    random: () => 0.5,
+    postMessage: () => {},
+  });
+  // DC signal: bypassed voice passes 0.5, HPF blocks DC down toward 0.
+  voice.setBuffer([new Float32Array(audioSr).fill(0.5)]);
+  const parameters = makeParameters({ trimEnd: 1 });
+
+  voice.start(1, 0);
+  const dry = new Float32Array(128);
+  voice.render([dry], parameters, 0, 0);
+  expect(dry[127]).toBeCloseTo(0.5, 5);
+
+  voice.setEffectChain(['hpf']);
+  voice.setHpfCutoff(1000, 0);
+  voice.start(2, 0);
+  const wet = new Float32Array(128);
+  for (let b = 0; b < 8; b++) voice.render([wet], parameters, b * 128, (b * 128) / audioSr);
+  expect(Math.abs(wet[127])).toBeLessThan(0.01);
+
+  // Mid-note cutoff move with smoothing eases toward target rather than jumping in 1 frame.
+  voice.setEffectChain(['lpf']);
+  const tone = Float32Array.from(
+    { length: audioSr },
+    (_, i) => 0.5 * Math.sin((2 * Math.PI * 2000 * i) / audioSr),
+  );
+  voice.setBuffer([tone]);
+  voice.setLpfCutoff(100, 0);
+  voice.start(3, 0);
+  const block1 = new Float32Array(128);
+  voice.render([block1], parameters, 0, 0);
+  voice.setLpfCutoff(12000, 0.05);
+  const early = new Float32Array(128);
+  voice.render([early], parameters, 128, 128 / audioSr);
+  const late = new Float32Array(128);
+  for (let b = 2; b < 40; b++) voice.render([late], parameters, b * 128, (b * 128) / audioSr);
+
+  const rms = (buf: Float32Array) => Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length);
+  expect(rms(early)).toBeGreaterThan(rms(block1));
+  expect(rms(late)).toBeGreaterThan(rms(early) * 2);
+});
+
+it('fades residual filter energy smoothly to zero on stop and one-shot end', () => {
+  const audioSr = 48_000;
+  const maxStepAfterStop = (setupAndRender: (voice: SamplePlayerVoice) => Float32Array) => {
+    const voice = new SamplePlayerVoice({
+      sampleRate: audioSr,
+      random: () => 0.5,
+      postMessage: () => {},
+    });
+    voice.setEffectChain(['hpf', 'lpf']);
+    voice.setHpfCutoff(40, 0);
+    voice.setLpfCutoff(100, 0);
+    const out = setupAndRender(voice);
+    let maxStep = 0;
+    for (let i = 1; i < out.length; i++) {
+      maxStep = Math.max(maxStep, Math.abs(out[i] - out[i - 1]));
+    }
+    return { maxStep, endSample: out[out.length - 1], isPlaying: voice.isPlaying };
+  };
+
+  // Case 1: voice.stop() mid-note on a 100 Hz tone with LPF at 100 Hz.
+  const stopResult = maxStepAfterStop((voice) => {
+    const tone = Float32Array.from(
+      { length: audioSr },
+      (_, i) => 0.5 * Math.sin((2 * Math.PI * 100 * i) / audioSr),
+    );
+    voice.setBuffer([tone]);
+    const params = makeParameters({ trimEnd: 1 });
+    voice.start(1, 0);
+    const out = new Float32Array(128 * 10);
+    for (let b = 0; b < 10; b++) {
+      if (b === 5) voice.stop((b * 128) / audioSr);
+      const block = new Float32Array(128);
+      if (voice.canRender) voice.render([block], params, b * 128, (b * 128) / audioSr);
+      out.set(block, b * 128);
+    }
+    return out;
+  });
+  expect(stopResult.isPlaying).toBe(false);
+  expect(stopResult.endSample).toBe(0);
+  expect(stopResult.maxStep).toBeLessThan(0.02);
+
+  // Case 2: natural one-shot end on a short low-frequency sample.
+  const oneShotResult = maxStepAfterStop((voice) => {
+    const tone = Float32Array.from(
+      { length: 256 },
+      (_, i) => 0.5 * Math.sin((2 * Math.PI * 100 * i) / audioSr),
+    );
+    voice.setBuffer([tone]);
+    const params = makeParameters({ trimEnd: 256 / audioSr });
+    voice.start(1, 0);
+    const out = new Float32Array(128 * 6);
+    for (let b = 0; b < 6; b++) {
+      const block = new Float32Array(128);
+      if (voice.canRender) voice.render([block], params, b * 128, (b * 128) / audioSr);
+      out.set(block, b * 128);
+    }
+    return out;
+  });
+  expect(oneShotResult.isPlaying).toBe(false);
+  expect(oneShotResult.endSample).toBe(0);
+  expect(oneShotResult.maxStep).toBeLessThan(0.02);
 });
 
 it('takes rate and velocity from voice:start, so the first note is synced and scaled', () => {

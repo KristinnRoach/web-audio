@@ -37,7 +37,7 @@ export class VoiceEnvelopes {
     this.gain = new EnvelopeSlot(sampleRate);
     this.detune = new EnvelopeSlot(sampleRate);
     this.pan = new EnvelopeSlot(sampleRate);
-    // Not applied by the voice: rendered to a control output for the voice's filter.
+    // Modulates the voice's lowpass filter cutoff in cents.
     this.filter = new EnvelopeSlot(sampleRate);
     this.loopEnd = new EnvelopeSlot(sampleRate);
     this.#envelopeSlots = [this.gain, this.detune, this.pan, this.filter, this.loopEnd];

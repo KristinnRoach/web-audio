@@ -64,15 +64,13 @@ it('unregisters itself when wiring fails', async () => {
   expect(getNodesByType('sample-voice')).toHaveLength(before);
 });
 
-it('wires its two processor outputs and follows notes with transpose', async () => {
+it('wires its processor output and follows notes with transpose', async () => {
   const { VoiceEffects } = await import('./VoiceEffects');
   const worklet = { connect: vi.fn() };
   const voice = new VoiceEffects(context, worklet as never, 1, ['am', 'feedback', 'lpf']);
-  const { worklet: source, lpf } = voice.getGainStages();
-  expect(worklet.connect.mock.calls).toEqual([
-    [source, 2],
-    [(lpf as BiquadFilterNode).detune, 3],
-  ]);
+  const stages = voice.getGainStages();
+  expect(Object.keys(stages)).toEqual(['worklet', 'am', 'feedback', 'out']);
+  expect(worklet.connect.mock.calls).toEqual([[stages.worklet, 1]]);
 
   // No held note: only the offset is kept.
   voice.setTransposeSemitones(2, null);

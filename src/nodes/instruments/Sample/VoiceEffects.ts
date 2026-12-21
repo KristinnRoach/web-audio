@@ -1,17 +1,21 @@
 import { LibAudioNode, Destination, NodeType } from '@/nodes';
-import { DEFAULT } from '@/constants';
 import { registerNode, NodeID, unregisterNode } from '@/nodes/node-store';
 
 import { assert, DEFAULT_ROOT_MIDI_NOTE, mapToRange, transposeMidiNote } from '@/utils';
 import { HarmonicFeedback } from '@/nodes/effects/HarmonicFeedback';
-import { clampHz, durationToTimeConstant, maxSafeHz } from '@/nodes/params/audioparam-utils';
 import { LFO } from '@/nodes/modulators/LFO/LFO';
 import { CustomLibWaveform, WaveformOptions } from '@/utils/audiodata/generate/generateWaveform';
 import { samplerParams } from './sampler-params';
 
 export type SampleVoiceChainNode = 'feedback' | 'am' | 'hpf' | 'lpf';
+type MainThreadVoiceChainNode = 'feedback' | 'am';
 
-const DEFAULT_CHAIN_ORDER: readonly SampleVoiceChainNode[] = ['am', 'hpf', 'feedback', 'lpf'];
+export const DEFAULT_VOICE_SIGNAL_CHAIN: readonly SampleVoiceChainNode[] = [
+  'am',
+  'hpf',
+  'feedback',
+  'lpf',
+];
 
 /**
  * One voice's main-thread effect chain, fed by that voice's processor output.
@@ -35,24 +39,24 @@ export class VoiceEffects {
   /** Semitones added to the played MIDI note for the effects that track pitch; the processor applies its own. */
   #transposeSemitones = 0;
 
-  #internalSignalChain: readonly SampleVoiceChainNode[];
+  #internalSignalChain: readonly MainThreadVoiceChainNode[];
 
-  #hpf: BiquadFilterNode | null = null;
-  #lpf: BiquadFilterNode | null = null;
-
-  /** Wires voice `voiceIndex` of the player's processor through the chain. */
+  /** Wires voice `voiceIndex` of the player's processor through the remaining main-thread chain. */
   constructor(
     private context: BaseAudioContext,
     worklet: AudioWorkletNode,
     voiceIndex: number,
-    signalChain: readonly SampleVoiceChainNode[] = DEFAULT_CHAIN_ORDER,
+    signalChain: readonly SampleVoiceChainNode[] = DEFAULT_VOICE_SIGNAL_CHAIN,
   ) {
     if (new Set(signalChain).size !== signalChain.length) {
       throw new TypeError('Voice signal chain cannot contain duplicate nodes');
     }
 
     this.nodeId = registerNode(this.nodeType, this);
-    this.#internalSignalChain = [...signalChain];
+    // HPF and LPF run inside SamplePlayerProcessor; only remaining main-thread stages live here.
+    this.#internalSignalChain = signalChain.filter(
+      (node): node is MainThreadVoiceChainNode => node === 'am' || node === 'feedback',
+    );
 
     this.#outputNode = new GainNode(context, { gain: 1 });
     this.#source = new GainNode(context, { gain: 1 });
@@ -72,11 +76,9 @@ export class VoiceEffects {
    * connecting one's input straight to its output would bypass that path.
    */
   #chainStages(): { name: string; in: AudioNode; out: AudioNode }[] {
-    const map: Record<SampleVoiceChainNode, AudioNode | HarmonicFeedback | null> = {
+    const map: Record<MainThreadVoiceChainNode, AudioNode | HarmonicFeedback | null> = {
       feedback: this.#feedback,
       am: this.#am_gain,
-      hpf: this.#hpf,
-      lpf: this.#lpf,
     };
     return this.#internalSignalChain.map((name) => {
       const node = map[name];
@@ -94,10 +96,7 @@ export class VoiceEffects {
       { name: 'out', in: this.#outputNode as AudioNode, out: this.#outputNode as AudioNode },
     ];
     for (let i = 0; i < stages.length - 1; i++) stages[i].out.connect(stages[i + 1].in);
-    // Each voice has two outputs: its audio, then its filter envelope in cents.
-    worklet.connect(this.#source, voiceIndex * 2);
-    // Sums with lpf.detune's own value, so it stays 0 while the filter envelope is off.
-    if (this.#lpf) worklet.connect(this.#lpf.detune, voiceIndex * 2 + 1);
+    worklet.connect(this.#source, voiceIndex);
   }
 
   /**
@@ -112,7 +111,7 @@ export class VoiceEffects {
     };
   }
 
-  #chainIncludes(node: SampleVoiceChainNode) {
+  #chainIncludes(node: MainThreadVoiceChainNode) {
     return this.#internalSignalChain.includes(node);
   }
 
@@ -128,22 +127,6 @@ export class VoiceEffects {
       this.#am_lfo.setDepth(0);
       this.#am_lfo.setMusicalNote(this.#amMidiNote(DEFAULT_ROOT_MIDI_NOTE));
       this.#am_lfo.connect(this.#am_gain.gain);
-    }
-
-    if (this.#chainIncludes('hpf')) {
-      this.#hpf = new BiquadFilterNode(this.context, {
-        type: 'highpass',
-        frequency: samplerParams.highpassFilter.defaultValue,
-        Q: DEFAULT.HPF_Q,
-      });
-    }
-
-    if (this.#chainIncludes('lpf')) {
-      this.#lpf = new BiquadFilterNode(this.context, {
-        type: 'lowpass',
-        frequency: maxSafeHz(this.context.sampleRate),
-        Q: DEFAULT.LPF_Q,
-      });
     }
   }
 
@@ -268,55 +251,6 @@ export class VoiceEffects {
     return this.#feedback;
   }
 
-  /**
-   * @param options.smoothingTime Settle time in seconds. For the filter cutoffs this is
-   * converted to a `setTargetAtTime` time constant (smoothingTime / 3), so the cutoff is
-   * ~95% settled at `smoothingTime`. When omitted, DEFAULT.CUTOFF_SMOOTHING_SEC is used as
-   * the time constant itself, so the cutoff is ~95% settled after 3x that.
-   * @param options.cancelPrevious Clear automation already scheduled on the param.
-   * Defaults to true. Pass false to let a running envelope or LFO ramp survive.
-   */
-  setHpfCutoff(
-    hz: number,
-    atTime: number = this.context.currentTime,
-    options: { smoothingTime?: number; cancelPrevious?: boolean } = {},
-  ) {
-    if (this.#hpf) {
-      const timeConstant = durationToTimeConstant(
-        options.smoothingTime,
-        DEFAULT.CUTOFF_SMOOTHING_SEC,
-      );
-      if (options.cancelPrevious ?? true) this.#hpf.frequency.cancelScheduledValues(atTime);
-      this.#hpf.frequency.setTargetAtTime(
-        clampHz(hz, this.context.sampleRate),
-        atTime,
-        timeConstant,
-      );
-    }
-    return this;
-  }
-
-  /** Same options as `setHpfCutoff`. */
-  setLpfCutoff(
-    hz: number,
-    atTime: number = this.context.currentTime,
-    options: { smoothingTime?: number; cancelPrevious?: boolean } = {},
-  ) {
-    if (this.#lpf) {
-      const timeConstant = durationToTimeConstant(
-        options.smoothingTime,
-        DEFAULT.CUTOFF_SMOOTHING_SEC,
-      );
-      if (options.cancelPrevious ?? true) this.#lpf.frequency.cancelScheduledValues(atTime);
-      this.#lpf.frequency.setTargetAtTime(
-        clampHz(hz, this.context.sampleRate),
-        atTime,
-        timeConstant,
-      );
-    }
-    return this;
-  }
-
   /** `heldMidiNote` is null while the voice is free; a held note's LFO moves at once. */
   setAMModOctaveOffset(offset: number, heldMidiNote: number | null) {
     assert(
@@ -337,22 +271,5 @@ export class VoiceEffects {
     this.#am_lfo = null;
     this.#feedback?.dispose();
     unregisterNode(this.nodeId);
-  }
-
-  getParam(name: string): AudioParam | null {
-    switch (name) {
-      case 'highpass':
-      case 'hpf':
-        return this.#hpf?.frequency ?? null;
-      case 'lowpass':
-      case 'lpf':
-        return this.#lpf?.frequency ?? null;
-      case 'hpfQ':
-        return this.#hpf?.Q ?? null;
-      case 'lpfQ':
-        return this.#lpf?.Q ?? null;
-      default:
-        return null;
-    }
   }
 }

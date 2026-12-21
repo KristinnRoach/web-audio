@@ -1097,5 +1097,73 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setGrainSpread')).toEqual([
       { type: 'voice:setGrainSpread', value: samplerParams.grainSpread.defaultValue },
     ]);
+    expect(ofType('voice:setEffectChain')).toEqual([
+      { type: 'voice:setEffectChain', value: ['am', 'hpf', 'feedback', 'lpf'] },
+    ]);
+    expect(ofType('voice:setHpfCutoff')).toEqual([
+      {
+        type: 'voice:setHpfCutoff',
+        value: samplerParams.highpassFilter.defaultValue,
+        smoothingTime: 0,
+      },
+    ]);
+    expect(ofType('voice:setLpfCutoff')).toEqual([
+      {
+        type: 'voice:setLpfCutoff',
+        value: samplerParams.lowpassFilter.defaultValue,
+        smoothingTime: 0,
+      },
+    ]);
+  });
+
+  it('routes pre-FX filter cutoffs to the processor and derives filter envelope availability from voiceSignalChain', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('AudioContext', class {});
+    vi.stubGlobal('AudioWorkletNode', class {});
+    vi.stubGlobal(
+      'GainNode',
+      class {
+        connect() {}
+        disconnect() {}
+      },
+    );
+    const bus = { setLpfCutoff: vi.fn(), setHpfCutoff: vi.fn() };
+    const { SamplePlayer } = await import('./SamplePlayer');
+    const context = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      sampleRate: 48000,
+      destination: {},
+    }) as unknown as AudioContext;
+
+    player = new SamplePlayer({
+      context,
+      polyphony: 2,
+      voiceSignalChain: ['am', 'hpf', 'feedback'],
+    });
+    expect(player.envelopeIds).toEqual([]);
+    const { ofType } = await initTestPlayer(player, { bus });
+    expect(player.envelopeIds).toEqual(['amp', 'pitch', 'pan', 'loopEnd']);
+    expect(ofType('voice:setEffectChain')).toEqual([
+      { type: 'voice:setEffectChain', value: ['am', 'hpf', 'feedback'] },
+    ]);
+
+    player.setLpfCutoff(1200, 'pre');
+    expect(ofType('voice:setLpfCutoff').at(-1)).toEqual({
+      type: 'voice:setLpfCutoff',
+      value: 1200,
+    });
+    expect(bus.setLpfCutoff).not.toHaveBeenCalled();
+
+    player.setLpfCutoff(800, 'all');
+    expect(ofType('voice:setLpfCutoff').at(-1)).toEqual({ type: 'voice:setLpfCutoff', value: 800 });
+    expect(bus.setLpfCutoff).toHaveBeenCalledWith(800);
+
+    player.setHpfCutoff(250, 'pre');
+    expect(ofType('voice:setHpfCutoff').at(-1)).toEqual({ type: 'voice:setHpfCutoff', value: 250 });
+    expect(bus.setHpfCutoff).not.toHaveBeenCalled();
+
+    player.setHpfCutoff(300, 'post');
+    expect(ofType('voice:setHpfCutoff')).toHaveLength(2); // init + pre only
+    expect(bus.setHpfCutoff).toHaveBeenCalledWith(300);
   });
 });
