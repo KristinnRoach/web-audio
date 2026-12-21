@@ -1,6 +1,7 @@
 import { expect, it } from 'vite-plus/test';
 import { BreakpointEnvelope } from '../breakpoint-envelope.js';
 import { adsr } from './adsr';
+import { sampleEnvelopeShape } from '../../../../nodes/modulators/envelope';
 
 const SR = 1000;
 
@@ -68,4 +69,71 @@ it('loops the whole shape until release', () => {
   expect(out[10]).toBe(1);
   expect(out[40]).toBe(1); // second cycle's attack peak
   expect(env.done).toBe(false);
+});
+
+const tensionShape = (tension?: number) => ({
+  mode: { type: 'once' } as const,
+  sustainPoint: 0,
+  releasePoint: 0,
+  points: [
+    { time: 0, value: 0, tension },
+    { time: 0.01, value: 1, tension },
+    { time: 0.02, value: -1 },
+  ],
+});
+
+it('a segment bends by its tension, from zero and across it', () => {
+  const play = (tension?: number) => {
+    const env = new BreakpointEnvelope(SR);
+    env.shape = tensionShape(tension);
+    env.trigger();
+    return run(env, 21);
+  };
+  const expected = (k: number, t: number) => (1 - Math.exp(-k * t)) / (1 - Math.exp(-k));
+
+  const linear = play(0);
+  expect(linear[5]).toBeCloseTo(0.5);
+  expect(linear[15]).toBeCloseTo(0);
+
+  const eased = play(4);
+  expect(eased[0]).toBe(0);
+  expect(eased[5]).toBeCloseTo(expected(4, 0.5));
+  expect(eased[10]).toBe(1);
+  // Falling through zero keeps the same bend.
+  expect(eased[15]).toBeCloseTo(1 - 2 * expected(4, 0.5));
+  expect(eased[20]).toBe(-1);
+
+  expect(play(-4)[5]).toBeCloseTo(expected(-4, 0.5));
+  // Without a tension a segment is linear.
+  expect(play()).toEqual(linear);
+});
+
+it('sampleEnvelopeShape draws the curve the envelope plays', () => {
+  for (const tension of [undefined, 0, 4, -6]) {
+    const shape = tensionShape(tension);
+    const env = new BreakpointEnvelope(SR);
+    env.shape = shape;
+    env.trigger();
+    const played = run(env, 21);
+    // 10 frames per segment, so drawn point i lands on played frame i.
+    sampleEnvelopeShape(shape.points, 10).forEach(({ time, value }) =>
+      expect(played[Math.round(time * SR)]).toBeCloseTo(value),
+    );
+  }
+});
+
+it('retargeting to an unchanged shape stays on the same curve', () => {
+  for (const tension of [4, -4]) {
+    const play = (retarget: boolean) => {
+      const env = new BreakpointEnvelope(SR);
+      env.shape = tensionShape(tension);
+      env.trigger();
+      return Array.from({ length: 21 }, () => {
+        if (retarget) env.retarget();
+        return env.next();
+      });
+    };
+    const expected = play(false);
+    play(true).forEach((value, frame) => expect(value).toBeCloseTo(expected[frame], 10));
+  }
 });

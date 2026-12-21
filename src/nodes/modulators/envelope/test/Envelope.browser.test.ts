@@ -1,11 +1,11 @@
 import { expect, test } from 'vite-plus/test';
 import { Envelope } from '../Envelope';
-import type { EnvelopeShape } from '../envelope-shape';
+import type { CurveShape } from '../envelope-scheduling';
 
 const SAMPLE_RATE = 48000;
 
 /** Attack 0 -> 1 exponential over 20 ms, sustain at 1, linear release over 50 ms. */
-const exponentialAttack: EnvelopeShape = {
+const exponentialAttack: CurveShape = {
   points: [
     { time: 0, value: 0, curve: 'exponential' },
     { time: 0.02, value: 1 },
@@ -99,7 +99,7 @@ test('a sustain edit with a past timestamp starts its ramp now', async () => {
   });
 });
 
-const loopShape: EnvelopeShape = {
+const loopShape: CurveShape = {
   points: [
     { time: 0, value: 0, curve: 'exponential' },
     { time: 0.005, value: 1, curve: 'exponential' },
@@ -246,7 +246,7 @@ for (const command of ['release', 'stop'] as const) {
 
 // A translated loop range can change phase without changing duration. A linear
 // triangle gives an independent expected value for the bridge and its release.
-const triangleLoop: EnvelopeShape = {
+const triangleLoop: CurveShape = {
   points: [
     { time: 0, value: 0 },
     { time: 0.1, value: 1 },

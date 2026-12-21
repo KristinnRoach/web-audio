@@ -27,6 +27,7 @@ export type {
   TimestretchMode,
 } from './nodes/instruments/Sample/SamplePlayer';
 export type { EnvelopeShape, EnvelopeMode, EnvelopePoint } from './nodes/modulators/envelope';
+export { sampleEnvelopeShape } from './nodes/modulators/envelope';
 export type { EnvelopeConfig } from './nodes/instruments/Sample/envelope-config';
 export type { SampleEnvelopeId } from './nodes/instruments/Sample/sample-envelope-policy';
 

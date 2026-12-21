@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, test, vi } from 'vite-plus/test';
 import { Envelope } from '../Envelope';
 import { scheduleEnvelope, scheduleRelease } from '../envelope-scheduling';
-import type { EnvelopeShape } from '../envelope-shape';
+import type { CurveShape } from '../envelope-scheduling';
 import { createFakeParam } from './fakeParam';
 
 afterEach(() => vi.useRealTimers());
 
 test('schedules through sustain, then schedules the remaining points on release', () => {
   const param = createFakeParam();
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.1, value: 1, curve: 'exponential' },
@@ -50,7 +50,7 @@ test('schedules through sustain, then schedules the remaining points on release'
 
 test('treats point times as offsets from the first point, not as a pre-delay', () => {
   const param = createFakeParam();
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0.5, value: 0 },
       { time: 0.6, value: 1 },
@@ -76,7 +76,7 @@ test('treats point times as offsets from the first point, not as a pre-delay', (
 // throughout, zero at both ends. A zero target throws, a zero start silently holds.
 test('keeps an exponential segment off zero at both ends', () => {
   const param = createFakeParam();
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0, curve: 'exponential' },
       { time: 0.005, value: 1, curve: 'exponential' },
@@ -142,7 +142,7 @@ test('leaves values alone when no exponential segment touches them', () => {
 // param = base + depth * value, so the same shape drives a gain, a cutoff sweeping
 // up from a resting frequency, or a rate falling below one.
 test("places the shape on the parameter's range with base and depth", () => {
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.1, value: 1 },
@@ -197,7 +197,7 @@ test('anchors every rolling loop cycle to the original trigger time', () => {
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.1, value: 1 },
@@ -229,7 +229,7 @@ test('player release stops its loop and schedules the scaled release stage', () 
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.1, value: 1 },
@@ -266,7 +266,7 @@ test('opens every loop cycle on the trigger time plus a whole number of periods'
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0.5, value: 0 },
       { time: 0.6, value: 1 },
@@ -313,7 +313,7 @@ test('keeps loop cycles on the trigger grid over thousands of cycles', () => {
   const param = createFakeParam();
   const clock = { currentTime: 0.1 };
   const span = 0.007;
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0, curve: 'linear' },
       { time: span * 0.1, value: 1, curve: 'linear' },
@@ -354,7 +354,7 @@ test('never opens a loop cycle before the previous one has closed', () => {
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0, curve: 'linear' },
       { time: 0.02, value: 1, curve: 'exponential' },
@@ -398,7 +398,7 @@ test('release exits a whole-envelope loop and plays its release tail', () => {
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.2, value: 1 },
@@ -431,7 +431,7 @@ test('loop mode repeats the whole envelope', () => {
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.5, value: 1 },
@@ -454,7 +454,7 @@ test('loop mode repeats the whole envelope', () => {
 // envelope stretch with playback rate. It has to reach the release stage too.
 test('timeScale speeds up both the sustaining stage and the release', () => {
   const param = createFakeParam();
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.1, value: 1 },
@@ -491,7 +491,7 @@ test('timeScale speeds up both the sustaining stage and the release', () => {
 test('once mode plays through and still has a release tail', () => {
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.1, value: 1 },
@@ -528,7 +528,7 @@ test('opens a fromPoint run mid-shape and anchors its cycles on point 0', () => 
   vi.useFakeTimers();
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.2, value: 1 },
@@ -575,7 +575,7 @@ test('opens a fromPoint run mid-shape and anchors its cycles on point 0', () => 
 
 test('an envelope player owns its envelope shape', () => {
   const clock = { currentTime: 0 };
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.5, value: 1 },
@@ -608,7 +608,7 @@ test('an envelope player rejects an empty envelope', () => {
 
 test('a future pickup hands over no earlier than its scheduled opening', () => {
   vi.useFakeTimers();
-  const envelope: EnvelopeShape = {
+  const envelope: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 1, value: 1 },
@@ -631,7 +631,7 @@ test('a future pickup hands over no earlier than its scheduled opening', () => {
 });
 
 describe('Envelope lifecycle', () => {
-  const envelopeShape: EnvelopeShape = {
+  const envelopeShape: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 1, value: 1 },
@@ -725,7 +725,7 @@ describe('Envelope lifecycle', () => {
 
   it('snapshots the shape it is given, and plays a new one from the next trigger', () => {
     const param = createFakeParam();
-    const definition: EnvelopeShape = {
+    const definition: CurveShape = {
       points: [
         { time: 0, value: 0 },
         { time: 1, value: 1 },
@@ -777,7 +777,7 @@ describe('Envelope lifecycle', () => {
 });
 
 describe('re-triggering one player', () => {
-  const looping: EnvelopeShape = {
+  const looping: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 1, value: 1 },
@@ -788,7 +788,7 @@ describe('re-triggering one player', () => {
     mode: { type: 'loop' },
   };
   // Spans 0 to 1.5, with the release point at 1.
-  const oneShot: EnvelopeShape = {
+  const oneShot: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 0.5, value: 1 },
@@ -804,14 +804,14 @@ describe('re-triggering one player', () => {
     const { mode: _mode, ...noMode } = oneShot;
     const { sustainPoint: _sustain, ...noSustain } = oneShot;
     const { releasePoint: _release, ...noRelease } = oneShot;
+    expect(() => new Envelope({ currentTime: 0 }, createFakeParam(), noMode as CurveShape)).toThrow(
+      'Invalid envelope',
+    );
     expect(
-      () => new Envelope({ currentTime: 0 }, createFakeParam(), noMode as EnvelopeShape),
+      () => new Envelope({ currentTime: 0 }, createFakeParam(), noSustain as CurveShape),
     ).toThrow('Invalid envelope');
     expect(
-      () => new Envelope({ currentTime: 0 }, createFakeParam(), noSustain as EnvelopeShape),
-    ).toThrow('Invalid envelope');
-    expect(
-      () => new Envelope({ currentTime: 0 }, createFakeParam(), noRelease as EnvelopeShape),
+      () => new Envelope({ currentTime: 0 }, createFakeParam(), noRelease as CurveShape),
     ).toThrow('Invalid envelope');
   });
 
@@ -935,7 +935,7 @@ describe('re-triggering one player', () => {
 it('overrides ramp curves for one run, keeping steps and the stored shape', () => {
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const shape: EnvelopeShape = {
+  const shape: CurveShape = {
     points: [
       { time: 0, value: 0, curve: 'step' },
       { time: 1, value: 1, curve: 'exponential' },
@@ -958,7 +958,7 @@ it('overrides ramp curves for one run, keeping steps and the stored shape', () =
 it('ramps linearly where an exponential segment would cross zero', () => {
   const param = createFakeParam();
   const clock = { currentTime: 0 };
-  const shape: EnvelopeShape = {
+  const shape: CurveShape = {
     points: [
       { time: 0, value: -1, curve: 'exponential' },
       { time: 1, value: 1, curve: 'exponential' },
@@ -978,7 +978,7 @@ it('ramps linearly where an exponential segment would cross zero', () => {
 });
 
 test('signed depth schedules identically and invalid depth leaves an active run intact', () => {
-  const shape: EnvelopeShape = {
+  const shape: CurveShape = {
     points: [
       { time: 0, value: 0 },
       { time: 1, value: 1 },
@@ -1002,7 +1002,7 @@ test('signed depth schedules identically and invalid depth leaves an active run 
 
 describe('holds read the scheduled timeline', () => {
   /** Attack 0 -> 1 exponential over 10 ms, sustain at 1, linear release to 0. */
-  const exponentialAttack: EnvelopeShape = {
+  const exponentialAttack: CurveShape = {
     points: [
       { time: 0, value: 0, curve: 'exponential' },
       { time: 0.01, value: 1 },

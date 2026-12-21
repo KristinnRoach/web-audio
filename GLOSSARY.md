@@ -27,7 +27,9 @@ Shared units and movement terms across DSP code, docs and conversations.
 - **Transpose** (`transposeSemitones`): Semitones added to every played MIDI note: `transpose()` plus `fineTune()` cents / 100.
   - _Avoid_: "pitch offset".
 - **Jump**: An abrupt single-frame value change with no smoothing or glide.
-  - _Avoid_: bare "step" for DSP movement or abrupt jumps; reserve "step" for envelope `curve: 'step'` and future musical sequencer steps.
+  - _Avoid_: bare "step" for DSP movement or abrupt jumps; reserve "step" for future musical sequencer steps.
+- **Tension** (`tension`): How much an envelope segment bends on its way to the next point. 0 is a straight line, positive moves fast first and eases in, negative starts slow.
+  - _Avoid_: "curve", "linear" or "exponential" as a segment type.
 
 ## Sample player processor
 

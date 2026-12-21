@@ -13,7 +13,7 @@ const config: EnvelopeConfig = {
   shape: {
     points: [
       { time: 0, value: 0 },
-      { time: 1, value: 0.25 },
+      { time: 1, value: 0.25, tension: 4 },
       { time: 2, value: 0 },
     ],
     mode: { type: 'sustain' },
@@ -45,13 +45,12 @@ it('scales amplitude by depth and pitch and filter detune in cents, without chan
     expect(pitchBase(depth)).toBe(0);
     const pitch = resolveSampleEnvelopeForProcessor('pitch', { ...config, depth });
     expect(pitch.depth).toBe(1200 * depth);
-    expect(pitch.shape.points.every((point) => point.curve === 'linear')).toBe(true);
+    expect(pitch.shape).toEqual(config.shape);
     expect(resolveSampleEnvelopeForProcessor('filter', { ...config, depth }).depth).toBe(
       12000 * depth,
     );
   }
   expect(config.shape.points[1].value).toBe(0.25);
-  expect(config.shape.points[1].curve).toBeUndefined();
 });
 
 it('clones signed depth without adding legacy fields', () => {
