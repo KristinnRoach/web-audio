@@ -157,7 +157,9 @@ describe('spawned grains (grainMix)', () => {
     send({ type: 'voice:setPanDriftEnabled', value: false });
     send({ type: 'voice:setGrainMix', value: 0.5 });
     // Gaps of 5-15 ms against 100 ms grains: several overlap.
+    send({ type: 'voice:setGrainSize', value: 0.1 });
     send({ type: 'voice:setGrainDensity', value: 100 });
+    send({ type: 'voice:setGrainSpread', value: 0.7 });
     send({ type: 'voice:start', triggerId: 1 });
 
     const left = new Float32Array(6000);
@@ -270,6 +272,7 @@ describe('spawned grains (grainMix)', () => {
     const send = (data: object) => processor.port.onmessage?.({ data } as MessageEvent);
     send({ type: 'voice:setBuffer', buffer: [source], durationSeconds: 1 });
     send({ type: 'voice:setGrainMix', value: 0.5 });
+    send({ type: 'voice:setGrainShape', value: 0.5 });
     send({ type: 'voice:setGrainSpread', value: 0 });
     send({ type: 'voice:start', triggerId: 1 });
     const params = makeParameters({ loopStart: 0, loopEnd: 0.5, loopDurationDriftAmount: 0 });
@@ -459,7 +462,7 @@ describe('spawned grains (grainMix)', () => {
     expect(hann[1200] / hann[2400]).toBeCloseTo(0.5, 3);
   });
 
-  it('matches the main grain level at grainMix = 1 with default fades and spread', async () => {
+  it('matches the main grain level at grainMix = 1 with fades and spread', async () => {
     // Seeded noise, so grains at different starts and rates don't correlate. Low-passed
     // (~2 kHz), since interpolating between samples dulls white noise.
     let seed = 1;
@@ -476,6 +479,12 @@ describe('spawned grains (grainMix)', () => {
       send({ type: 'voice:setLoopEnabled', value: true });
       send({ type: 'voice:setPanDriftEnabled', value: false });
       send({ type: 'voice:setGrainMix', value: mix });
+      send({ type: 'voice:setGrainSize', value: 0.1 });
+      send({ type: 'voice:setGrainStartRandom', value: 0.1 });
+      send({ type: 'voice:setGrainDensity', value: 20 });
+      send({ type: 'voice:setGrainShape', value: 0.5 });
+      send({ type: 'voice:setGrainDetune', value: 12 });
+      send({ type: 'voice:setGrainSpread', value: 0.7 });
       send({ type: 'voice:start', triggerId: 1 });
       const left = new Float32Array(96_000);
       const right = new Float32Array(96_000);

@@ -16,7 +16,7 @@ export class PitchLoopGlide {
   lengthGliding = false;
   positionGliding = false;
 
-  constructor(sampleRate, lengthSeconds = 0.125, positionSeconds = 0) {
+  constructor(sampleRate, lengthSeconds = 0, positionSeconds = 0) {
     this.#sampleRate = sampleRate;
     this.#lengthCoefficient = onePoleSmoothingCoefficient(lengthSeconds, sampleRate);
     this.#positionCoefficient = onePoleSmoothingCoefficient(positionSeconds, sampleRate);
@@ -36,10 +36,12 @@ export class PitchLoopGlide {
   }
 
   setLengthGlide(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return;
     this.#lengthCoefficient = onePoleSmoothingCoefficient(seconds, this.#sampleRate);
   }
 
   setPositionGlide(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return;
     this.#positionCoefficient = onePoleSmoothingCoefficient(seconds, this.#sampleRate);
   }
 

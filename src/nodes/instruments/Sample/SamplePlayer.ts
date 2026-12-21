@@ -246,6 +246,8 @@ export class SamplePlayer {
         // first sample load, which sends them for 'period' mode.
         this.#post({ type: 'voice:setLoopEnabled', value: this.#loopEnabled });
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
+        this.#post({ type: 'voice:setLoopLengthGlide', value: this.#loopLengthGlide });
+        this.#post({ type: 'voice:setLoopPositionGlide', value: this.#loopPositionGlide });
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
         this.#setParam('loopDurationDriftAmount', this.#loopDurationDriftAmount);
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
@@ -502,8 +504,6 @@ export class SamplePlayer {
   #onProcessorReady() {
     // Fresh voices start on defaults, so hand them the owned state before they play.
     SAMPLE_ENVELOPE_IDS.forEach((id) => this.#postEnvelope(id, this.getEnvelope(id)));
-    this.#post({ type: 'voice:setLoopLengthGlide', value: this.#loopLengthGlide });
-    this.#post({ type: 'voice:setLoopPositionGlide', value: this.#loopPositionGlide });
     this.#post({ type: 'voice:reportPlayheadPosition', value: this.#positionTracking });
     this.#sendUpstreamMessage('sample-player:initialized', {});
   }

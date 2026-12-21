@@ -21,6 +21,9 @@ export async function createRenderScenario(scenario: RenderScenario, voice = 0) 
   send({ type: 'voice:setLoopEnabled', value: scenario !== 'stretch' });
   send({ type: 'voice:setLoopPingPong', value: scenario === 'ping-pong' });
   send({ type: 'voice:setPanDriftEnabled', value: false });
+  if (scenario === 'moving quantized loop') {
+    send({ type: 'voice:setLoopLengthGlide', value: 0.125 });
+  }
   if (scenario === 'stretch' || scenario === 'looped stretch') {
     send({
       type: 'voice:setPitchPeriods',

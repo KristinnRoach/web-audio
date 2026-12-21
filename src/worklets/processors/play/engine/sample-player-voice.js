@@ -58,18 +58,9 @@ const STOP_FADE_FRAMES = 64;
 const START_FADE_FRAMES = 16;
 // Pan drift smoothing, so channel gains don't jump and click on a new roll. Tune by ear.
 const PAN_DRIFT_SMOOTHING_SECONDS = 0.02;
-// Finite spawned grains (grainMix > 0): defaults for size, start random, density and shape.
-// Start random 1 shifts a grain's start up to ± half the region (loop region or trim range).
-// Shape 0 is a box, 1 a full Hann window; each fade lasts shape / 2.
-const SPAWNED_GRAIN_SECONDS = 0.1;
-const SPAWNED_GRAIN_START_RANDOM = 0.1; // ±5% of the region
-const SPAWNED_GRAIN_DENSITY = 20; // grains per second
-const SPAWNED_GRAIN_SHAPE = 0.5; // 25% fade in, 25% fade out
-// Spawned grain pitch (semitones), detune (± cents) and spread (± pan) defaults and limits.
+// Spawned grain pitch (semitones) and detune (± cents) limits; defaults come from SamplePlayer.
 const SPAWNED_GRAIN_MAX_PITCH_SEMITONES = 24;
-const SPAWNED_GRAIN_DETUNE_CENTS = 12;
 const SPAWNED_GRAIN_MAX_DETUNE_CENTS = 50;
-const SPAWNED_GRAIN_PAN_SPREAD = 0.7;
 // Spawn gap randomness: ± this fraction of the average gap, so the average rate is grainDensity.
 const SPAWN_GAP_RANDOM = 0.5;
 // Loop drift depth at loopDurationDriftAmount 1, in octaves of loop length. A pitch loop's
@@ -240,17 +231,19 @@ export class SamplePlayerVoice {
     this.interpolation = 'hermite';
     this.enableEdgeFades = true; // Fade a grain out at every edge
     // The main grain, outgoing crossfade grains, and finite spawned grains.
+    // Neutral starting values (positive placeholders for size/density); SamplePlayer sends
+    // samplerParams defaults at init().
     this.grains = new GrainPool();
     this.#grainMix = 0;
-    this.#grainSeconds = SPAWNED_GRAIN_SECONDS;
-    this.#grainStartRandom = SPAWNED_GRAIN_START_RANDOM;
-    this.#grainDensity = SPAWNED_GRAIN_DENSITY;
-    this.#grainShape = SPAWNED_GRAIN_SHAPE;
+    this.#grainSeconds = 0.1;
+    this.#grainStartRandom = 0;
+    this.#grainDensity = 1;
+    this.#grainShape = 0;
     this.#spawnCountdown = 0;
     this.#grainLoop = false;
     this.#grainPitchSemitones = 0;
-    this.#grainDetuneCents = SPAWNED_GRAIN_DETUNE_CENTS;
-    this.#grainSpread = SPAWNED_GRAIN_PAN_SPREAD;
+    this.#grainDetuneCents = 0;
+    this.#grainSpread = 0;
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
     this.#grainMixCoefficient = onePoleSmoothingCoefficient(
       GRAIN_MIX_SMOOTHING_SECONDS,
@@ -279,8 +272,8 @@ export class SamplePlayerVoice {
     this.timestretch = new PeriodLockStretcher(sampleRate);
 
     // Glide time constants for pitch loops, not arrival times (~95% after 3x).
-    // 0 = immediate. Initial values match samplerParams.loopLengthGlide / loopPositionGlide.
-    this.#pitchLoopGlide = new PitchLoopGlide(sampleRate, 0.125, 0);
+    // 0 = immediate; SamplePlayer sends samplerParams defaults at init().
+    this.#pitchLoopGlide = new PitchLoopGlide(sampleRate, 0, 0);
 
     this.#positionParams = {
       trimStartSamples: 0,
@@ -464,10 +457,12 @@ export class SamplePlayerVoice {
   }
 
   setKeytrackLoopAmount(amount) {
+    if (!Number.isFinite(amount)) return;
     this.#keytrackLoopAmount = Math.max(0, Math.min(1, amount));
   }
 
   setPlayheadRateMultiplier(multiplier) {
+    if (!Number.isFinite(multiplier)) return;
     this.#playheadRateMultiplier = Math.max(0, multiplier);
   }
 
@@ -479,7 +474,8 @@ export class SamplePlayerVoice {
 
   /** Main / spawned grain balance in [0, 1]: 0 = main grain only, 1 = spawned grains only. */
   setGrainMix(mix) {
-    this.#grainMix = Number.isFinite(mix) ? Math.max(0, Math.min(1, mix)) : 0;
+    if (!Number.isFinite(mix)) return;
+    this.#grainMix = Math.max(0, Math.min(1, mix));
   }
 
   // Equal-power crossfade between the main grain and spawned grains. Grains are scaled by
@@ -499,21 +495,21 @@ export class SamplePlayerVoice {
 
   /** Spawned grain length in seconds. */
   setGrainSize(seconds) {
-    this.#grainSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : SPAWNED_GRAIN_SECONDS;
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    this.#grainSeconds = seconds;
   }
 
   /** Spawned grain start random in [0, 1]: 1 = up to ± half the region from the playhead. */
   setGrainStartRandom(amount) {
-    this.#grainStartRandom = Number.isFinite(amount)
-      ? Math.max(0, Math.min(1, amount))
-      : SPAWNED_GRAIN_START_RANDOM;
+    if (!Number.isFinite(amount)) return;
+    this.#grainStartRandom = Math.max(0, Math.min(1, amount));
   }
 
   /** Spawned grains started per second, on average. At most MAX_SPAWNED_GRAINS overlap,
   // so the actual rate tops out at MAX_SPAWNED_GRAINS / grainSize. */
   setGrainDensity(perSecond) {
-    this.#grainDensity =
-      Number.isFinite(perSecond) && perSecond > 0 ? perSecond : SPAWNED_GRAIN_DENSITY;
+    if (!Number.isFinite(perSecond) || perSecond <= 0) return;
+    this.#grainDensity = perSecond;
     // Don't wait out a gap from a lower density.
     const maxGap = Math.round((1.5 * this.sampleRate) / this.#grainDensity);
     this.#spawnCountdown = Math.min(this.#spawnCountdown, maxGap);
@@ -521,9 +517,8 @@ export class SamplePlayerVoice {
 
   /** Spawned grain window in [0, 1]: 0 = box, 1 = full Hann; each fade lasts shape / 2. */
   setGrainShape(shape) {
-    this.#grainShape = Number.isFinite(shape)
-      ? Math.max(0, Math.min(1, shape))
-      : SPAWNED_GRAIN_SHAPE;
+    if (!Number.isFinite(shape)) return;
+    this.#grainShape = Math.max(0, Math.min(1, shape));
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
   }
 
@@ -537,26 +532,23 @@ export class SamplePlayerVoice {
 
   /** Spawned grain pitch offset in semitones (-24 to 24). */
   setGrainPitch(semitones) {
-    this.#grainPitchSemitones = Number.isFinite(semitones)
-      ? Math.max(
-          -SPAWNED_GRAIN_MAX_PITCH_SEMITONES,
-          Math.min(SPAWNED_GRAIN_MAX_PITCH_SEMITONES, semitones),
-        )
-      : 0;
+    if (!Number.isFinite(semitones)) return;
+    this.#grainPitchSemitones = Math.max(
+      -SPAWNED_GRAIN_MAX_PITCH_SEMITONES,
+      Math.min(SPAWNED_GRAIN_MAX_PITCH_SEMITONES, semitones),
+    );
   }
 
   /** Spawned grain detune: random within ± this many cents (0-50). */
   setGrainDetune(cents) {
-    this.#grainDetuneCents = Number.isFinite(cents)
-      ? Math.max(0, Math.min(SPAWNED_GRAIN_MAX_DETUNE_CENTS, cents))
-      : SPAWNED_GRAIN_DETUNE_CENTS;
+    if (!Number.isFinite(cents)) return;
+    this.#grainDetuneCents = Math.max(0, Math.min(SPAWNED_GRAIN_MAX_DETUNE_CENTS, cents));
   }
 
   /** Spawned grain stereo spread: random pan offset within ± this (0-1). */
   setGrainSpread(spread) {
-    this.#grainSpread = Number.isFinite(spread)
-      ? Math.max(0, Math.min(1, spread))
-      : SPAWNED_GRAIN_PAN_SPREAD;
+    if (!Number.isFinite(spread)) return;
+    this.#grainSpread = Math.max(0, Math.min(1, spread));
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
   }
 

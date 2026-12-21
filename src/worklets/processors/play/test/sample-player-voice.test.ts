@@ -177,6 +177,8 @@ it('reports spawned grains while position tracking is on, then one empty report'
   voice.setBuffer([new Float32Array(SR).fill(0.5)]);
   voice.reportPlayheadPosition = true;
   voice.setGrainMix(0.5);
+  voice.setGrainSize(0.1);
+  voice.setGrainDensity(20);
   voice.start(1, 0);
   const parameters = makeParameters();
   const output = new Float32Array(QUANTUM);
@@ -221,6 +223,8 @@ it('posts an unthrottled empty voice:grains report before voice:ended on stop an
     voice.setBuffer([new Float32Array(Math.round(SR * 0.25)).fill(0.5)]);
     voice.reportPlayheadPosition = true;
     voice.setGrainMix(0.5);
+    voice.setGrainSize(0.1);
+    voice.setGrainDensity(20);
     voice.start(7, 0);
     const parameters = makeParameters({ loopStart: 0, loopEnd: 0.25 });
     const output = new Float32Array(QUANTUM);
@@ -247,4 +251,56 @@ it('posts an unthrottled empty voice:grains report before voice:ended on stop an
 
   runCase((voice) => voice.stop(0));
   runCase(() => {}); // one-shot reaches trimEnd and waits for spawned grains to finish
+});
+
+it('ignores invalid setter values instead of resetting to defaults', () => {
+  const voice = new SamplePlayerVoice({ sampleRate: SR, random: () => 0.75, postMessage() {} });
+  voice.setBuffer([new Float32Array(SR).fill(0.5)]);
+  voice.setGrainMix(1);
+  voice.setGrainSize(0.2);
+  voice.setGrainDensity(50);
+  voice.setGrainStartRandom(0.5);
+  voice.setGrainShape(0.5);
+  voice.setGrainPitch(12);
+  voice.setGrainDetune(20);
+  voice.setGrainSpread(0.8);
+  voice.setPlayheadRateMultiplier(2);
+
+  // Invalid inputs must leave the previous settings intact.
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    voice.setGrainMix(bad);
+    voice.setGrainSize(bad);
+    voice.setGrainDensity(bad);
+    voice.setGrainStartRandom(bad);
+    voice.setGrainShape(bad);
+    voice.setGrainPitch(bad);
+    voice.setGrainDetune(bad);
+    voice.setGrainSpread(bad);
+    voice.setKeytrackLoopAmount(bad);
+    voice.setPlayheadRateMultiplier(bad);
+  }
+  voice.setGrainSize(0);
+  voice.setGrainSize(-0.1);
+  voice.setGrainDensity(0);
+  voice.setGrainDensity(-5);
+
+  voice.start(1, 0);
+  const left = new Float32Array(1200);
+  const right = new Float32Array(1200);
+  voice.render([left, right], makeParameters(), 0, 0);
+
+  // 50 grains/s with random 0.75 -> gap is 1.25 * (48000 / 50) = 1200 frames, so 2nd grain spawns.
+  expect(voice.grains.spawnedCount).toBe(1);
+  const grain = voice.grains.grain(0);
+  expect(grain.length).toBe(Math.round(0.2 * SR));
+  expect(grain.fadeLength).toBeCloseTo(grain.length * 0.25, 6);
+  expect(grain.start).toBeCloseTo(0.125 * SR, 4); // random 0.75 -> +0.25 * 0.5 * 1s
+  expect(grain.pan).toBeCloseTo(0.4, 6); // random 0.75 -> +0.5 * spread 0.8
+  expect(1200 * Math.log2(grain.rateMultiplier)).toBeCloseTo(1210, 6); // +12 st + 0.5 * 20 cents
+  expect(voice.playheadPosition).toBeCloseTo(2400, 4); // 1200 frames at 2x playhead rate
+  expect(left.every(Number.isFinite)).toBe(true);
+  expect(right.every(Number.isFinite)).toBe(true);
+  // One more frame completes the 1200-frame gap and spawns the second grain.
+  voice.render([new Float32Array(1), new Float32Array(1)], makeParameters(), 1200, 1200 / SR);
+  expect(voice.grains.spawnedCount).toBe(2);
 });
