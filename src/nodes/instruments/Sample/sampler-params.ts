@@ -322,7 +322,7 @@ export const samplerParams = defineSamplerParams({
     label: 'Loop Length Glide',
     min: 0,
     max: 0.5,
-    defaultValue: 0.125, // Keep equal to the processor's initial loopLengthGlide.
+    defaultValue: 0.125,
     step: 0.001,
     format: (v) => secondsOrMilliseconds(v, 1),
     apply: (p, v) => p.setLoopLengthGlide(v),
@@ -331,7 +331,7 @@ export const samplerParams = defineSamplerParams({
     label: 'Loop Position Glide',
     min: 0,
     max: 0.5,
-    defaultValue: 0, // Keep equal to the processor's initial loopPositionGlide.
+    defaultValue: 0,
     step: 0.001,
     format: (v) => secondsOrMilliseconds(v, 1),
     apply: (p, v) => p.setLoopPositionGlide(v),

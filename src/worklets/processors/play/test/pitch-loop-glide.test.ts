@@ -10,7 +10,7 @@ import {
 setupProcessorGlobals();
 
 describe('PitchLoopGlide', () => {
-  it('glides pitch loop length in log space and settles within 1.5 s at default 0.125 s', () => {
+  it('glides pitch loop length in log space and settles within 1.5 s at 0.125 s', () => {
     const glide = new PitchLoopGlide(TEST_SAMPLE_RATE, 0.125, 0);
     expect(glide.glideLength(200, 48000, true)).toBe(200);
     expect(glide.lengthGliding).toBe(false);
@@ -50,6 +50,30 @@ describe('PitchLoopGlide', () => {
     glide.glidePosition(100, 0, 47600, false, true);
     expect(glide.glidePosition(500, 0, 47600, false, true)).toBe(500);
     expect(glide.positionGliding).toBe(false);
+  });
+
+  it('starts neutral (immediate) and ignores invalid glide times', () => {
+    const glide = new PitchLoopGlide(TEST_SAMPLE_RATE);
+    expect(glide.glidesLength).toBe(false);
+    glide.glideLength(200, 48000, true);
+    expect(glide.glideLength(400, 48000, true)).toBe(400);
+
+    glide.setLengthGlide(0.05);
+    glide.setPositionGlide(0.05);
+    for (const bad of [NaN, Infinity, -Infinity, -0.1]) {
+      glide.setLengthGlide(bad);
+      glide.setPositionGlide(bad);
+    }
+    expect(glide.glidesLength).toBe(true);
+    glide.glideLength(200, 48000, true);
+    const nextLength = glide.glideLength(400, 48000, true);
+    expect(nextLength).toBeGreaterThan(200);
+    expect(nextLength).toBeLessThan(400);
+
+    glide.glidePosition(100, 0, 47600, true, true);
+    const nextStart = glide.glidePosition(500, 0, 47600, true, true);
+    expect(nextStart).toBeGreaterThan(100);
+    expect(nextStart).toBeLessThan(500);
   });
 });
 

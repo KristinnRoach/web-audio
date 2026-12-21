@@ -1059,4 +1059,43 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       { type: 'pool:noteOff', midiNote: 60, timestamp: 0.5 },
     ]);
   });
+
+  it('posts samplerParams grain and loop glide defaults during init', async () => {
+    const { samplerParams } = await import('./sampler-params');
+    const { ofType } = await setup();
+
+    expect(ofType('voice:setLoopLengthGlide')).toEqual([
+      { type: 'voice:setLoopLengthGlide', value: samplerParams.loopLengthGlide.defaultValue },
+    ]);
+    expect(ofType('voice:setLoopPositionGlide')).toEqual([
+      { type: 'voice:setLoopPositionGlide', value: samplerParams.loopPositionGlide.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainMix')).toEqual([
+      { type: 'voice:setGrainMix', value: samplerParams.grainMix.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainSize')).toEqual([
+      { type: 'voice:setGrainSize', value: samplerParams.grainSize.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainStartRandom')).toEqual([
+      { type: 'voice:setGrainStartRandom', value: samplerParams.grainStartRandom.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainDensity')).toEqual([
+      { type: 'voice:setGrainDensity', value: samplerParams.grainDensity.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainShape')).toEqual([
+      { type: 'voice:setGrainShape', value: samplerParams.grainShape.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainLoop')).toEqual([
+      { type: 'voice:setGrainLoop', value: samplerParams.grainLoop.defaultValue === 1 },
+    ]);
+    expect(ofType('voice:setGrainPitch')).toEqual([
+      { type: 'voice:setGrainPitch', value: samplerParams.grainPitch.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainDetune')).toEqual([
+      { type: 'voice:setGrainDetune', value: samplerParams.grainDetune.defaultValue },
+    ]);
+    expect(ofType('voice:setGrainSpread')).toEqual([
+      { type: 'voice:setGrainSpread', value: samplerParams.grainSpread.defaultValue },
+    ]);
+  });
 });

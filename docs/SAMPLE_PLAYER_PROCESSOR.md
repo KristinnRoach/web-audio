@@ -35,8 +35,8 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 | `voice:setPitchPeriods`           | `periods`, `hopSamples`                                                                                  | untagged | once per load while timestretch is `'period'`, or on switching to it                |
 | `voice:setLoopQuantizePeriods`    | `value: number[]` (seconds)                                                                              | untagged | `init()`, `setLoopPitchQuantization()`                                              |
 | `voice:setEnvelope`               | `target: 'gain' \| 'detune' \| 'pan' \| 'filter' \| 'loopEnd'`, `value`: resolved config or `null` (off) | untagged | processor `initialized`, `updateEnvelope()`; `filter` only when the chain has `lpf` |
-| `voice:setLoopLengthGlide`        | `value` (seconds)                                                                                        | untagged | processor `initialized`, `setLoopLengthGlide()`                                     |
-| `voice:setLoopPositionGlide`      | `value` (seconds)                                                                                        | untagged | processor `initialized`, `setLoopPositionGlide()`                                   |
+| `voice:setLoopLengthGlide`        | `value` (seconds)                                                                                        | untagged | `init()`, `setLoopLengthGlide()`                                                    |
+| `voice:setLoopPositionGlide`      | `value` (seconds)                                                                                        | untagged | `init()`, `setLoopPositionGlide()`                                                  |
 | `voice:reportPlayheadPosition`    | `value: boolean`                                                                                         | untagged | processor `initialized`, `enablePositionTracking()`                                 |
 | `voice:setLoopEnabled`            | `value: boolean`                                                                                         | untagged | `init()`, `setLoopEnabled()`, sustain pedal                                         |
 | `voice:setLoopPingPong`           | `value: boolean`                                                                                         | untagged | `setLoopPingPong()`                                                                 |
@@ -87,7 +87,7 @@ The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, 
 - The port is FIFO. `voice:setBuffer` is posted before any `pool:noteOn` meant for it, so the note never reaches a voice without its audio; `play()` checks only that a buffer was posted, not that `voice:loaded` came back.
 - `pool:allNotesOff` goes out before `voice:setBuffer`. Notes scheduled on the old buffer go with it.
 - `voice:setPitchPeriods` follows `voice:setBuffer`: a new buffer clears the periods.
-- Settings posted before `initialized` arrive are queued and applied in order; `initialized` only tells the player its voices are on defaults and need the player's envelopes, glides and position tracking.
+- Settings posted before `initialized` arrive are queued and applied in order; `initialized` only tells the player its voices are on defaults and need the player's envelopes and position tracking.
 - `voice:started` is posted before the voice's first `loop:range`/`trim:range`, so the main thread knows the note's `triggerId` before ranges for it arrive.
 
 ### Offline delivery
