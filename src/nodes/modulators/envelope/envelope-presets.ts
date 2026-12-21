@@ -7,8 +7,8 @@ function durationOf(duration: number) {
   return duration;
 }
 
-/** Bend of the amp preset's segments: a fast start that eases in, like an analog envelope. */
-const AMP_TENSION = 4;
+/** Bend of the presets' segments: a fast start that eases in, like an analog envelope. */
+const PRESET_TENSION = 4;
 
 export const envelopePresets = {
   amplitude(durationSeconds = 1): EnvelopeShape {
@@ -17,15 +17,15 @@ export const envelopePresets = {
       mode: { type: 'sustain' },
       sustainPoint: 3,
       points: [
-        { time: 0, value: 0, tension: AMP_TENSION },
+        { time: 0, value: 0, tension: PRESET_TENSION },
         {
           time: Math.min(0.005, 0.1 * duration),
           value: 1,
-          tension: AMP_TENSION,
+          tension: PRESET_TENSION,
         },
-        { time: 0.25 * duration, value: 0.75, tension: AMP_TENSION },
-        { time: 0.9 * duration, value: 0.5, tension: AMP_TENSION },
-        { time: duration, value: 0, tension: AMP_TENSION },
+        { time: 0.25 * duration, value: 0.75, tension: PRESET_TENSION },
+        { time: 0.9 * duration, value: 0.5, tension: PRESET_TENSION },
+        { time: duration, value: 0, tension: PRESET_TENSION },
       ],
       releasePoint: 3,
     };
@@ -37,10 +37,10 @@ export const envelopePresets = {
       mode: { type: 'once' },
       sustainPoint: 2,
       points: [
-        { time: 0, value: 0 },
-        { time: 0.02 * duration, value: 1 },
-        { time: 0.3 * duration, value: 0.2 },
-        { time: duration, value: 0 },
+        { time: 0, value: 0, tension: PRESET_TENSION },
+        { time: 0.02 * duration, value: 1, tension: PRESET_TENSION },
+        { time: 0.3 * duration, value: 0.2, tension: PRESET_TENSION },
+        { time: duration, value: 0, tension: PRESET_TENSION },
       ],
       releasePoint: 2,
     };
