@@ -137,3 +137,146 @@ it('retargeting to an unchanged shape stays on the same curve', () => {
     play(true).forEach((value, frame) => expect(value).toBeCloseTo(expected[frame], 10));
   }
 });
+
+it('resumes from sustain without a jump when mode switches to once or loop', () => {
+  for (const nextMode of ['once', 'loop'] as const) {
+    const env = new BreakpointEnvelope(SR);
+    env.shape = adsr('sustain');
+    env.trigger();
+    run(env, 30); // holding at index 2, value 0.5
+
+    env.shape = adsr(nextMode);
+    env.retarget();
+    const out = run(env, 35);
+    expect(out[0]).toBe(0.5);
+    expect(out[5]).toBeCloseTo(0.25);
+    expect(out[10]).toBe(0);
+    if (nextMode === 'once') {
+      expect(env.done).toBe(true);
+    } else {
+      expect(env.done).toBe(false);
+      expect(out[20]).toBe(1); // next cycle's attack peak
+    }
+  }
+});
+
+it('resumes from sustain when sustainPoint moves forward or backward', () => {
+  const fivePoints = (sustainPoint: number) => ({
+    mode: { type: 'sustain' } as const,
+    sustainPoint,
+    releasePoint: sustainPoint,
+    points: [
+      { time: 0, value: 0 },
+      { time: 0.01, value: 1 },
+      { time: 0.02, value: 0.6 },
+      { time: 0.03, value: 0.3 },
+      { time: 0.04, value: 0 },
+    ],
+  });
+
+  // Moving sustainPoint forward plays to the new sustainPoint and holds there.
+  const forward = new BreakpointEnvelope(SR);
+  forward.shape = fivePoints(1);
+  forward.trigger();
+  run(forward, 20); // holding at index 1, value 1
+  forward.shape = fivePoints(3);
+  forward.retarget();
+  const afterForward = run(forward, 40);
+  expect(afterForward[0]).toBe(1);
+  expect(afterForward[10]).toBeCloseTo(0.6);
+  expect(afterForward[20]).toBeCloseTo(0.3);
+  expect(afterForward[39]).toBeCloseTo(0.3);
+  expect(forward.done).toBe(false);
+
+  // Moving sustainPoint backward plays out to the last point and holds until release.
+  const backward = new BreakpointEnvelope(SR);
+  backward.shape = adsr('sustain');
+  backward.trigger();
+  run(backward, 30); // holding at index 2, value 0.5
+  backward.shape = { ...adsr('sustain'), sustainPoint: 1 };
+  backward.retarget();
+  const afterBackward = run(backward, 20);
+  expect(afterBackward[0]).toBe(0.5);
+  expect(afterBackward[10]).toBe(0);
+  expect(backward.done).toBe(false);
+  backward.release();
+  run(backward, 11);
+  expect(backward.done).toBe(true);
+});
+
+it('keeps index in bounds when points shrink while running or holding', () => {
+  const shortShape = (mode: 'once' | 'sustain' | 'loop') => ({
+    mode: { type: mode } as const,
+    sustainPoint: 1,
+    releasePoint: 1,
+    points: [
+      { time: 0, value: 0 },
+      { time: 0.01, value: 0.2 },
+    ],
+  });
+
+  // Mid-segment shrink: running segment 2 -> 3, points shrink to length 2.
+  const running = new BreakpointEnvelope(SR);
+  running.shape = adsr('once');
+  running.trigger();
+  const before = run(running, 25).at(-1)!; // halfway through segment 2 -> 3
+  running.shape = shortShape('once');
+  running.retarget();
+  expect(running.index).toBe(0);
+  const afterRun = run(running, 10);
+  expect(Math.abs(afterRun[0] - before)).toBeLessThan(0.1);
+  expect(afterRun[6]).toBeCloseTo(0.2);
+  expect(running.done).toBe(true);
+
+  // Holding shrink: holding at index 2, points shrink to length 2.
+  const holding = new BreakpointEnvelope(SR);
+  holding.shape = adsr('sustain');
+  holding.trigger();
+  run(holding, 30); // holding at index 2, value 0.5
+  holding.shape = shortShape('sustain');
+  holding.retarget();
+  expect(holding.index).toBe(1);
+  const held = run(holding, 100);
+  expect(held[1]).toBeLessThan(0.5);
+  expect(held[1]).toBeGreaterThan(0.45); // smoothed toward new sustain point value
+  expect(held[99]).toBeCloseTo(0.2, 3);
+  expect(holding.done).toBe(false);
+
+  // Switching to once after shrinking to the last point ends immediately, and release stays a no-op.
+  holding.shape = shortShape('once');
+  holding.retarget();
+  expect(holding.index).toBe(1);
+  expect(holding.done).toBe(true);
+  holding.release();
+  expect(holding.remaining).toBe(0);
+  expect(holding.done).toBe(true);
+
+  // Shrinking points while releasing keeps index in bounds and finishes cleanly.
+  const releasing = new BreakpointEnvelope(SR);
+  releasing.shape = adsr('sustain');
+  releasing.trigger();
+  run(releasing, 30);
+  releasing.release();
+  run(releasing, 5); // mid-release on segment 2 -> 3
+  releasing.shape = shortShape('sustain');
+  releasing.retarget();
+  expect(releasing.index).toBe(0);
+  run(releasing, 10);
+  expect(releasing.done).toBe(true);
+});
+
+it('retarget does not start an untriggered or finished envelope', () => {
+  const env = new BreakpointEnvelope(SR);
+  env.shape = adsr('once');
+  env.retarget();
+  expect(env.remaining).toBe(0);
+  expect(env.done).toBe(false);
+
+  env.trigger();
+  run(env, 40);
+  expect(env.done).toBe(true);
+  env.shape = adsr('loop');
+  env.retarget();
+  expect(env.remaining).toBe(0);
+  expect(env.done).toBe(true);
+});

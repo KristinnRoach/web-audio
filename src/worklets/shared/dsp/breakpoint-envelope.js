@@ -54,19 +54,32 @@ export class BreakpointEnvelope {
 
   /** Holds the current value, then plays the points after `releasePoint` at their spacing. */
   release() {
-    if (!this.shape || this.released) return;
+    if (!this.shape || this.released || this.done) return;
     this.released = true;
     this.#beginSegment(this.shape.releasePoint);
   }
 
   /**
-   * Aims the running segment at its end point's value in the current shape, keeping
-   * its remaining time and curve, so a value edit lands without a jump.
+   * Applies a new shape live without a jump: keeps `index` in bounds if `points` shrank,
+   * resumes from the current point if a held sustain no longer applies, and re-aims a
+   * running segment at its end point's value over its remaining frames.
    */
   retarget() {
-    const to = this.remaining > 0 && this.shape?.points[this.index + 1];
-    if (!to) return;
-    this.#startCurve(to.value, this.remaining);
+    const points = this.shape?.points;
+    if (!points?.length) return;
+    const last = points.length - 1;
+    this.index = Math.min(this.index, last);
+    if (this.#holding) {
+      if (!this.#shouldHold(this.index)) this.#beginSegment(this.index);
+      return;
+    }
+    if (this.remaining === 0) return;
+    if (last === 0) {
+      this.#beginSegment(0);
+      return;
+    }
+    if (this.index >= last) this.index = last - 1;
+    this.#startCurve(points[this.index + 1].value, this.remaining);
   }
 
   /** Value for the current sample, then advances one sample. */
@@ -87,29 +100,38 @@ export class BreakpointEnvelope {
     return value;
   }
 
-  #beginSegment(index) {
+  #shouldHold(index) {
     const { points, mode, sustainPoint } = this.shape;
+    return (
+      mode.type === 'sustain' &&
+      !this.released &&
+      (index === sustainPoint || index >= points.length - 1)
+    );
+  }
+
+  #beginSegment(index) {
+    const { points, mode } = this.shape;
     const last = points.length - 1;
-    this.index = index;
+    this.index = Math.min(index, last);
     this.remaining = 0;
     this.#holding = false;
 
-    if (index >= last) {
-      if (mode.type === 'loop' && !this.released) {
-        this.value = points[0].value;
-        return this.#beginSegment(0);
-      }
-      this.done = this.released || mode.type === 'once';
-      return;
-    }
     // Hold until release.
-    if (mode.type === 'sustain' && !this.released && index === sustainPoint) {
+    if (this.#shouldHold(this.index)) {
       this.#holding = true;
       return;
     }
+    if (this.index >= last) {
+      if (mode.type === 'loop' && !this.released && last > 0) {
+        this.value = points[0].value;
+        return this.#beginSegment(0);
+      }
+      this.done = this.released || mode.type === 'once' || last === 0;
+      return;
+    }
 
-    const from = points[index];
-    const to = points[index + 1];
+    const from = points[this.index];
+    const to = points[this.index + 1];
     const frames = Math.max(
       1,
       Math.round(((to.time - from.time) * this.#sampleRate) / this.timeScale),
