@@ -41,7 +41,6 @@ export class VoiceEnvelopes {
     this.filter = new EnvelopeSlot(sampleRate);
     this.loopEnd = new EnvelopeSlot(sampleRate);
     this.#envelopeSlots = [this.gain, this.detune, this.pan, this.filter, this.loopEnd];
-    this.pendingReleaseFrame = null;
     this.tuningMultiplier = 1;
   }
 
@@ -62,20 +61,11 @@ export class VoiceEnvelopes {
   /** Starts every active envelope on the next advance(); `tuningMultiplier` drives playbackRateSync. */
   trigger(tuningMultiplier = 1) {
     this.tuningMultiplier = tuningMultiplier;
-    this.pendingReleaseFrame = null;
     // Inactive slots keep the trigger pending, so one enabled later in the note starts fresh.
     for (const slot of this.#envelopeSlots) {
       slot.triggerPending = true;
       slot.retargetPending = false;
     }
-  }
-
-  release(frame) {
-    this.pendingReleaseFrame = frame;
-  }
-
-  get releasing() {
-    return this.pendingReleaseFrame !== null || this.gain.envelope.released;
   }
 
   /** The gain envelope has played out, so the note can end. */
@@ -88,12 +78,18 @@ export class VoiceEnvelopes {
    * (null before the note's first), `loopWrapped` true on the frame after a wrap.
    * `playheadRate` is the playhead's source samples per output frame (1 under period stretch).
    * `inLoop` is the voice's previous-frame state: loop on and the playhead in or past the
-   * loop. Only the loopEnd envelope waits for it.
+   * loop. Only the loopEnd envelope waits for it. `released` is true once the note has been
+   * released on the voice clock.
    */
-  advance(frame, playheadRate, loopEnabled, loopWrapped, loopRegion, bufferLength, inLoop) {
-    const released = this.pendingReleaseFrame !== null && frame >= this.pendingReleaseFrame;
-    if (released) this.pendingReleaseFrame = null;
-
+  advance(
+    playheadRate,
+    loopEnabled,
+    loopWrapped,
+    loopRegion,
+    bufferLength,
+    inLoop,
+    released = false,
+  ) {
     for (const slot of this.#envelopeSlots) {
       if (!slot.active) continue;
       const { envelope, config } = slot;

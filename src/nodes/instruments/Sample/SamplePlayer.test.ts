@@ -1070,6 +1070,12 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setLoopPositionGlide')).toEqual([
       { type: 'voice:setLoopPositionGlide', value: samplerParams.loopPositionGlide.defaultValue },
     ]);
+    expect(ofType('voice:setLoopUntilRelease')).toEqual([
+      {
+        type: 'voice:setLoopUntilRelease',
+        value: samplerParams.loopUntilRelease.defaultValue === 1,
+      },
+    ]);
     expect(ofType('voice:setGrainMix')).toEqual([
       { type: 'voice:setGrainMix', value: samplerParams.grainMix.defaultValue },
     ]);
@@ -1096,6 +1102,25 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     ]);
     expect(ofType('voice:setGrainSpread')).toEqual([
       { type: 'voice:setGrainSpread', value: samplerParams.grainSpread.defaultValue },
+    ]);
+  });
+
+  it('toggles loopUntilRelease via setter and samplerParams', async () => {
+    const { player, ofType, posted } = await setup();
+    expect(player.loopUntilRelease).toBe(false);
+
+    posted.length = 0;
+    player.setLoopUntilRelease(true);
+    expect(player.loopUntilRelease).toBe(true);
+    expect(ofType('voice:setLoopUntilRelease')).toEqual([
+      { type: 'voice:setLoopUntilRelease', value: true },
+    ]);
+
+    posted.length = 0;
+    player.applyParams({ loopUntilRelease: 0 });
+    expect(player.loopUntilRelease).toBe(false);
+    expect(ofType('voice:setLoopUntilRelease')).toEqual([
+      { type: 'voice:setLoopUntilRelease', value: false },
     ]);
   });
 });

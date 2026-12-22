@@ -160,6 +160,11 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         voice.startFromLoop = value;
         break;
 
+      // Exits the loop on note-off and plays through to the trim end.
+      case 'voice:setLoopUntilRelease':
+        voice.loopUntilRelease = Boolean(value);
+        break;
+
       case 'voice:reportPlayheadPosition':
         voice.reportPlayheadPosition = value;
         break;

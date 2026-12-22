@@ -346,6 +346,15 @@ export const samplerParams = defineSamplerParams({
     format: positionPercent('loopDurationDrift'),
     apply: (p, v) => p.setLoopDurationDriftAmount(v),
   },
+  loopUntilRelease: {
+    label: 'Loop Until Release',
+    min: 0,
+    max: 1,
+    defaultValue: 0,
+    step: 1,
+    format: (v) => (v >= 0.5 ? 'On' : 'Off'),
+    apply: (p, v) => p.setLoopUntilRelease(v >= 0.5),
+  },
   pitchKeytrack: {
     label: 'Pitch KeyTrack',
     min: -1,
