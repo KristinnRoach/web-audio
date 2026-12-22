@@ -12,6 +12,8 @@ const interpolation = process.env.SAMPLE_PLAYER_INTERPOLATION ?? 'hermite';
 const envelopes = !!process.env.SAMPLE_PLAYER_ENVELOPES;
 // Set to time per-voice HPF + LPF filters active on every voice.
 const filters = !!process.env.SAMPLE_PLAYER_FILTERS;
+// Set to time per-voice harmonic feedback active on every voice.
+const feedback = !!process.env.SAMPLE_PLAYER_FEEDBACK;
 const loopShape = {
   points: [
     { time: 0, value: 0 },
@@ -29,19 +31,40 @@ it.skipIf(!process.env.SAMPLE_PLAYER_TIMING).each(renderScenarios)(
     const voices = await Promise.all(
       Array.from({ length: 16 }, (_, i) => createRenderScenario(scenario, i)),
     );
+    const chain = [
+      ...(filters ? ['hpf'] : []),
+      ...(feedback ? ['feedback'] : []),
+      ...(filters ? ['lpf'] : []),
+    ];
     for (const { processor } of voices) {
       processor.port.onmessage?.({
         data: { type: 'voice:setInterpolation', value: interpolation },
       } as MessageEvent);
-      if (filters) {
+      if (chain.length > 0) {
         processor.port.onmessage?.({
-          data: { type: 'voice:setEffectChain', value: ['hpf', 'lpf'] },
+          data: { type: 'voice:setEffectChain', value: chain },
         } as MessageEvent);
+      }
+      if (filters) {
         processor.port.onmessage?.({
           data: { type: 'voice:setHpfCutoff', value: 40, smoothingTime: 0 },
         } as MessageEvent);
         processor.port.onmessage?.({
           data: { type: 'voice:setLpfCutoff', value: 4000, smoothingTime: 0 },
+        } as MessageEvent);
+      }
+      if (feedback) {
+        processor.port.onmessage?.({
+          data: { type: 'voice:setFeedbackAmount', value: 0.6 },
+        } as MessageEvent);
+        processor.port.onmessage?.({
+          data: { type: 'voice:setFeedbackDecay', value: 0.5 },
+        } as MessageEvent);
+        processor.port.onmessage?.({
+          data: { type: 'voice:setFeedbackLowpassCutoff', value: 6000, smoothingTime: 0 },
+        } as MessageEvent);
+        processor.port.onmessage?.({
+          data: { type: 'voice:setFeedbackPitchScale', value: 1, smoothingTime: 0 },
         } as MessageEvent);
       }
       if (!envelopes) continue;
@@ -75,6 +98,7 @@ it.skipIf(!process.env.SAMPLE_PLAYER_TIMING).each(renderScenarios)(
         interpolation,
         envelopes,
         filters,
+        feedback,
         voices: 16,
         sampleRate: TEST_SAMPLE_RATE,
         quantum: QUANTUM,

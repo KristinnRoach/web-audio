@@ -107,15 +107,23 @@ export class VoicePool {
     );
   }
 
+  /** The played MIDI note plus transpose, used by pitch-following voice effects (feedback, AM). */
+  #transposedMidiNote(midiNote) {
+    return midiNote + this.#transposeSemitones;
+  }
+
   /** `voice.start` options for a played MIDI note. `glideFromMidiNote` is a played MIDI note, or null. */
   startOptions({ midiNote, velocity, glideTime, glideFromMidiNote }) {
+    const playedMidiNote = midiNote ?? DEFAULT_ROOT_MIDI_NOTE;
     const glides = glideTime > 0 && glideFromMidiNote != null;
     return {
       velocity,
       // A start without a MIDI note (voice tests) plays the sample at its own pitch.
-      tuningMidiNote: this.#tuningMidiNote(midiNote ?? DEFAULT_ROOT_MIDI_NOTE),
+      tuningMidiNote: this.#tuningMidiNote(playedMidiNote),
+      transposedMidiNote: this.#transposedMidiNote(playedMidiNote),
       ...(glides && {
         glideFromTuningMidiNote: this.#tuningMidiNote(glideFromMidiNote),
+        glideFromTransposedMidiNote: this.#transposedMidiNote(glideFromMidiNote),
         glideSeconds: glideTime,
       }),
     };
@@ -125,23 +133,24 @@ export class VoicePool {
   setTransposeSemitones(semitones, time) {
     if (this.#transposeSemitones === semitones) return;
     this.#transposeSemitones = semitones;
-    this.#retuneAll(time);
+    this.#retuneAll(time, true);
   }
 
   /** Retunes every slot that has a note, at `time`. */
   setPitchKeytrack(depth, time) {
     if (this.#pitchKeytrack === depth) return;
     this.#pitchKeytrack = depth;
-    this.#retuneAll(time);
+    this.#retuneAll(time, false);
   }
 
-  #retuneAll(timestamp) {
+  #retuneAll(timestamp, updateTransposed) {
     for (const slot of this.allocator.voiceSlots) {
       if (slot.midiNote !== null) {
         slot.voice.setTuningMidiNote(
           timestamp,
           this.#tuningMidiNote(slot.midiNote),
           RETUNE_GLIDE_SECONDS,
+          updateTransposed ? this.#transposedMidiNote(slot.midiNote) : undefined,
         );
       }
     }
@@ -211,7 +220,12 @@ export class VoicePool {
   #retune(slot, { midiNote, timestamp }, glideTime, fallback) {
     slot.midiNote = midiNote;
     if (fallback) this.#glideOriginMidiNote = midiNote;
-    slot.voice.setTuningMidiNote(timestamp, this.#tuningMidiNote(midiNote), glideTime);
+    slot.voice.setTuningMidiNote(
+      timestamp,
+      this.#tuningMidiNote(midiNote),
+      glideTime,
+      this.#transposedMidiNote(midiNote),
+    );
     slot.postMessage({
       type: 'voice:retuned',
       midiNote,

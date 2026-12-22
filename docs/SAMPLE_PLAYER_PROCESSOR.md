@@ -1,6 +1,6 @@
 # SamplePlayer ↔ SamplePlayerProcessor
 
-The contract between `SamplePlayer` (main thread, `src/nodes/instruments/Sample/SamplePlayer.ts`) and its `SamplePlayerProcessor` (`src/worklets/processors/play/sample-player-processor.js`), as of [migration](SAMPLE_PLAYER_VOICE_MIGRATION.md) step 6 (filters). The processor holds the pitch settings and works out every note's tuning MIDI note; no main → processor message carries a rate.
+The contract between `SamplePlayer` (main thread, `src/nodes/instruments/Sample/SamplePlayer.ts`) and its `SamplePlayerProcessor` (`src/worklets/processors/play/sample-player-processor.js`), as of [migration](SAMPLE_PLAYER_VOICE_MIGRATION.md) step 6 (filters and feedback). The processor holds the pitch settings and works out every note's tuning MIDI note; no main → processor message carries a rate.
 
 This is an internal protocol. The processor registration name, worklet AudioParams, and port messages may change between releases. Apps should use `SamplePlayer` methods and events. Flag worklet changes in compatibility reviews only when they affect the public API or behavior.
 
@@ -57,9 +57,13 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 | `voice:setGrainPitch`             | `value` (-24..24 semitones)                                                                              | untagged | `init()`, `setGrainPitch()`                                                         |
 | `voice:setGrainDetune`            | `value` (0..50 ± cents)                                                                                  | untagged | `init()`, `setGrainDetune()`                                                        |
 | `voice:setGrainSpread`            | `value` (0..1 ± pan)                                                                                     | untagged | `init()`, `setGrainSpread()`                                                        |
-| `voice:setEffectChain`            | `value: SampleVoiceChainNode[]` (engine applies supported stages in order: `hpf`, `lpf`)                 | untagged | `init()`                                                                            |
+| `voice:setEffectChain`            | `value: SampleVoiceChainNode[]` (engine applies supported stages in order: `hpf`, `feedback`, `lpf`)     | untagged | `init()`                                                                            |
 | `voice:setHpfCutoff`              | `value` (Hz), optional `smoothingTime` (seconds; 0 jumps)                                                | untagged | `init()`, `setHpfCutoff()` (`pre`)                                                  |
 | `voice:setLpfCutoff`              | `value` (Hz), optional `smoothingTime` (seconds; 0 jumps)                                                | untagged | `init()`, `setLpfCutoff()` (`pre`, `all`)                                           |
+| `voice:setFeedbackAmount`         | `value` (0..1 macro; 0 bypasses)                                                                         | untagged | `init()`, `setFeedbackAmount()` (non-monophonic), `setFeedbackMode()`               |
+| `voice:setFeedbackDecay`          | `value` (0..1)                                                                                           | untagged | `init()`, `setFeedbackDecay()`                                                      |
+| `voice:setFeedbackLowpassCutoff`  | `value` (100..16000 Hz), optional `smoothingTime` (seconds; 0 jumps)                                     | untagged | `init()`, `setFeedbackLowpassCutoff()`                                              |
+| `voice:setFeedbackPitchScale`     | `value` (0.25..4 delay multiplier), optional `smoothingTime` (seconds; 0 jumps)                          | untagged | `init()`, `setFeedbackPitchScale()`                                                 |
 
 The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, `velocity`, `glideTime`, `glideFromMidiNote`) and `voice:stop` (`timestamp`), tagged or not. Nothing on the main thread sends them; they stay because the voice tests start and stop voices with them (and read the first voice through the processor's `voiceSlot`/`voice` fields). `voice:start` gets its tuning MIDI note from the pool like a `pool:noteOn`.
 
@@ -84,7 +88,7 @@ The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, 
 - `VoicePool` holds the transpose (`transposeSemitones`) and the pitch keytrack depth. A played MIDI note's tuning MIDI note is `DEFAULT_ROOT_MIDI_NOTE + transposeSemitones + keytrackSemitones(midiNote, pitchKeytrack)`: depth 1 plays the transposed MIDI note, 0 plays every note at the transposed root. The pool computes it for a started note and its glide origin, for legato and fallback retunes, and for a `voice:start`. The voice glides it in semitones (a one-pole with the glide time as time constant, like `setTargetAtTime` on detune), so glides up and down have the same shape, and plays it as `midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE)`, which the `playbackRate` param multiplies.
 - The glide origin is the last MIDI note applied, or the earlier held note a fallback returned to; 60 before the first note. `glideFromMidiNote` in `voice:started` is that played MIDI note, `null` without glide; `VoiceEffects` adds its transpose for the AM LFO.
 - A transpose or pitch keytrack change retunes voices that have a note at the processor's `currentTime` when handled, with a 0.001 s time constant.
-- `VoiceEffects` and `InstrumentBus` keep their own copies of the offset for their main-thread effects (feedback; AM LFO in `VoiceEffects`).
+- `VoiceEffects` and `InstrumentBus` keep their own copies of the offset for their remaining main-thread effects (`InstrumentBus` monophonic feedback; AM LFO in `VoiceEffects`). Per-voice feedback runs on the audio thread and follows `VoicePool`'s transposed MIDI note directly.
 
 ## Ordering the code relies on
 
@@ -121,7 +125,7 @@ After setup and scheduling, await `player.flushMessages()` before resuming. It p
 | piece          | holds                                                                                                    | does                                                                                                                                          |
 | -------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SamplePlayer` | the worklet, `voices[]` records, the buffer, legato and pitch settings, envelope configs, other settings | `init`, `loadAudio`, `dispose`; `play`, `release`, `releaseAll`; `#post` to and `#receive` from the processor; sets the worklet's AudioParams |
-| `VoiceEffects` | one voice's remaining main-thread chain (source → am, feedback in configured order → out), its transpose | built and wired in its constructor (output `i`); `connect`, `followNote`, `getGainStages`, `dispose`; AM depth, waveform and octave offset    |
+| `VoiceEffects` | one voice's remaining main-thread chain (source → am → out), its transpose                               | built and wired in its constructor (output `i`); `connect`, `followNote`, `getGainStages`, `dispose`; AM depth, waveform and octave offset    |
 
 ## Usage
 

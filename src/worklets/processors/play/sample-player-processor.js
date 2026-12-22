@@ -239,6 +239,22 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
       case 'voice:setLpfCutoff':
         voice.setLpfCutoff(value, data.smoothingTime);
         break;
+
+      case 'voice:setFeedbackAmount':
+        voice.setFeedbackAmount(value);
+        break;
+
+      case 'voice:setFeedbackDecay':
+        voice.setFeedbackDecay(value);
+        break;
+
+      case 'voice:setFeedbackLowpassCutoff':
+        voice.setFeedbackLowpassCutoff(value, data.smoothingTime);
+        break;
+
+      case 'voice:setFeedbackPitchScale':
+        voice.setFeedbackPitchScale(value, data.smoothingTime);
+        break;
     }
   }
 
