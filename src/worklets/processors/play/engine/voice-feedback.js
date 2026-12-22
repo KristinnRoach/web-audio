@@ -90,7 +90,7 @@ export class VoiceFeedback {
   }
 
   /** Macro amount in [0, 1]. Zero bypasses feedback and avoids buffer allocation until needed. */
-  setAmount(amount, isPlaying = false) {
+  setAmount(amount, isPlaying = false, allocate = true) {
     if (!Number.isFinite(amount)) return;
     const clamped = clamp(amount, 0, 1);
     const wasOff = this.#amountMacro <= 0;
@@ -106,7 +106,7 @@ export class VoiceFeedback {
       return;
     }
 
-    if (!this.#delay.initialized) {
+    if (allocate && !this.#delay.initialized) {
       this.#delay.initializeBuffers(2);
     }
     if (wasOff && isPlaying) {
@@ -114,6 +114,13 @@ export class VoiceFeedback {
       this.#decayActive = true;
       this.#decayFinished = false;
       this.#silentTailFrames = 0;
+    }
+  }
+
+  /** Allocates stereo delay buffers outside `render()` if feedback is already turned on. */
+  ensureBuffers() {
+    if (this.#amountMacro > 0 && !this.#delay.initialized) {
+      this.#delay.initializeBuffers(2);
     }
   }
 
@@ -144,6 +151,7 @@ export class VoiceFeedback {
     if (!isPlaying || smoothingTime <= 0) {
       this.#pitchScaleSmoothed = clamped;
       this.#pitchScaleCoeff = 1;
+      this.#updateDelayTime();
     } else {
       this.#pitchScaleCoeff = onePoleSmoothingCoefficient(smoothingTime, this.#sampleRate);
     }
@@ -151,7 +159,7 @@ export class VoiceFeedback {
 
   /** Starts a note: clears stale delay audio, resets decay, and sets pitch target/glide. */
   trigger(transposedMidiNote, glideFromTransposedMidiNote, glideSeconds = 0, wasPlaying = false) {
-    this.#delay.clear();
+    if (this.isActive) this.#delay.clear();
     this.#silentTailFrames = 0;
     this.#framePeak = 0;
 
@@ -179,6 +187,7 @@ export class VoiceFeedback {
     if (glideSeconds <= 0) {
       this.#noteMidiNote = transposedMidiNote;
       this.#noteMidiNoteCoeff = 1;
+      this.#updateDelayTime();
     } else {
       this.#noteMidiNoteCoeff = onePoleSmoothingCoefficient(glideSeconds, this.#sampleRate);
     }
@@ -208,6 +217,7 @@ export class VoiceFeedback {
   advanceFrame() {
     this.#framePeak = 0;
 
+    let delayDirty = false;
     if (this.#noteMidiNote !== this.#noteMidiNoteTarget) {
       this.#noteMidiNote = onePoleSmooth(
         this.#noteMidiNote,
@@ -215,6 +225,7 @@ export class VoiceFeedback {
         this.#noteMidiNoteCoeff,
         NOTE_SNAP_SEMITONES,
       );
+      delayDirty = true;
     }
     if (this.#pitchScaleSmoothed !== this.#pitchScaleTarget) {
       this.#pitchScaleSmoothed = onePoleSmooth(
@@ -223,6 +234,7 @@ export class VoiceFeedback {
         this.#pitchScaleCoeff,
         PARAM_SNAP_EPSILON,
       );
+      delayDirty = true;
     }
     if (this.#lowpassSmoothed !== this.#lowpassTarget) {
       this.#lowpassSmoothed = onePoleSmooth(
@@ -233,7 +245,9 @@ export class VoiceFeedback {
       );
     }
 
-    this.#updateDelayTime();
+    if (delayDirty) {
+      this.#updateDelayTime();
+    }
 
     if (!this.isActive) {
       this.#effectiveFeedbackAmount = 0;

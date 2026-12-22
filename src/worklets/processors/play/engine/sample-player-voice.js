@@ -661,6 +661,7 @@ export class SamplePlayerVoice {
     this.#hpf.reset();
     this.#lpf.reset();
     this.#feedback.reset();
+    if (this.#hasFeedback) this.#feedback.ensureBuffers();
   }
 
   /** Sets the highpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
@@ -693,7 +694,7 @@ export class SamplePlayerVoice {
 
   /** Sets per-voice harmonic feedback amount macro in [0, 1]. */
   setFeedbackAmount(amount) {
-    this.#feedback.setAmount(amount, this.isPlaying);
+    this.#feedback.setAmount(amount, this.isPlaying, this.#hasFeedback);
   }
 
   /** Sets per-voice harmonic feedback decay factor in [0, 1]. */
@@ -788,6 +789,7 @@ export class SamplePlayerVoice {
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
     this.#pendingRetunes.length = 0;
+    this.#pendingTransposedRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.#clearStop();
     this.#moveTo(0);

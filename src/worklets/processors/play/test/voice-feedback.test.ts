@@ -224,4 +224,42 @@ describe('SamplePlayerVoice feedback integration', () => {
     expect(bright).toBeGreaterThan(0.01);
     expect(dark).toBeLessThan(bright * 0.25);
   });
+
+  it('defers buffer allocation when feedback is absent from the chain and activates once added', () => {
+    const voice = new SamplePlayerVoice({
+      sampleRate: SR,
+      random: () => 0.5,
+      postMessage: () => {},
+    });
+    const burst = Float32Array.from(
+      { length: 64 },
+      (_, i) => 0.7 * Math.sin((2 * Math.PI * 440 * i) / SR),
+    );
+    voice.setBuffer([burst]);
+    voice.setEffectChain(['hpf', 'lpf']);
+    voice.setFeedbackAmount(0.6);
+    voice.setFeedbackDecay(0.3);
+    voice.setFeedbackPitchScale(1, 0);
+
+    const params = makeParameters({ trimEnd: 64 / SR });
+    voice.start(1, 0, { tuningMidiNote: 69, transposedMidiNote: 69 });
+    for (let b = 0; b < 4; b++) {
+      const out = new Float32Array(128);
+      if (voice.canRender) voice.render([out], params, b * 128, (b * 128) / SR);
+    }
+    // Without 'feedback' in the chain, the short one-shot finishes instead of ringing.
+    expect(voice.isPlaying).toBe(false);
+
+    // Adding 'feedback' to the chain allocates buffers for the already-configured amount.
+    voice.setEffectChain(['hpf', 'feedback', 'lpf']);
+    voice.start(2, 0, { tuningMidiNote: 69, transposedMidiNote: 69 });
+    let tailPeak = 0;
+    for (let b = 0; b < 6; b++) {
+      const out = new Float32Array(128);
+      if (voice.canRender) voice.render([out], params, b * 128, (b * 128) / SR);
+      if (b === 3) tailPeak = Math.max(...out.map(Math.abs));
+    }
+    expect(voice.isPlaying).toBe(true);
+    expect(tailPeak).toBeGreaterThan(0.05);
+  });
 });
