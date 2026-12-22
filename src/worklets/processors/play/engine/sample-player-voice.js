@@ -25,6 +25,9 @@ import {
   semitonesToMultiplier,
 } from '@/utils/music-theory/utils/core-utils.ts';
 import { ClampedSourceReader } from '@/worklets/shared/dsp/source-reader.js';
+import { SvfFilter } from '@/worklets/shared/dsp/svf-filter.js';
+import { CUTOFF_SMOOTHING_SEC, HPF_Q, LPF_Q } from '@/constants/defaults/BiquadFilter.ts';
+import { clampHz, maxSafeHz, MIN_HZ } from '@/nodes/params/audioparam-utils.ts';
 import { VoiceEnvelopes } from './voice-envelopes.js';
 import { readSource, SincKernel } from '@/worklets/shared/dsp/interpolation-kernels.js';
 import { driftLoopEnd, driftRollInterval, quantizeLoopLength } from './loop-length.js';
@@ -32,6 +35,13 @@ import { PitchLoopGlide } from './pitch-loop-glide.js';
 
 // Glides settle on their target within this many semitones (0.0001 cents).
 const TUNING_SNAP_SEMITONES = 1e-6;
+// Snap smoothed filter cutoffs once within this distance in Hz.
+const CUTOFF_SNAP_HZ = 1e-3;
+// Per-voice effect stage codes (ordered per voiceSignalChain; audio-thread stages only).
+const EFFECT_HPF = 1;
+const EFFECT_LPF = 2;
+const EFFECT_STAGE_CODES = { hpf: EFFECT_HPF, lpf: EFFECT_LPF };
+const MAX_EFFECT_STAGES = 4;
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
 // Loop jump and turn crossfade length in source samples (~5 ms at 48 kHz).
@@ -188,6 +198,18 @@ export class SamplePlayerVoice {
   #grainMixCoefficient;
   #loopShrinkLength;
   #stretching;
+  #effectChain;
+  #effectCount;
+  #hasHpf;
+  #hasLpf;
+  #hpf;
+  #lpf;
+  #hpfCutoffTarget;
+  #hpfCutoffSmoothed;
+  #hpfCutoffCoefficient;
+  #lpfCutoffTarget;
+  #lpfCutoffSmoothed;
+  #lpfCutoffCoefficient;
 
   /**
    * @param {Object} options
@@ -303,6 +325,22 @@ export class SamplePlayerVoice {
     this.#idleLoopInputs = [];
     this.#idleLoopKey = [];
 
+    // Neutral default: no effect stages active until configured (SamplePlayer posts its
+    // voiceSignalChain and samplerParams filter defaults at init()).
+    this.#effectChain = new Int8Array(MAX_EFFECT_STAGES);
+    this.#effectCount = 0;
+    this.#hasHpf = false;
+    this.#hasLpf = false;
+    const defaultMaxHz = maxSafeHz(sampleRate);
+    this.#hpf = new SvfFilter(sampleRate, 2, { cutoffHz: MIN_HZ, q: HPF_Q });
+    this.#lpf = new SvfFilter(sampleRate, 2, { cutoffHz: defaultMaxHz, q: LPF_Q });
+    this.#hpfCutoffTarget = MIN_HZ;
+    this.#hpfCutoffSmoothed = MIN_HZ;
+    this.#hpfCutoffCoefficient = onePoleSmoothingCoefficient(CUTOFF_SMOOTHING_SEC, sampleRate);
+    this.#lpfCutoffTarget = defaultMaxHz;
+    this.#lpfCutoffSmoothed = defaultMaxHz;
+    this.#lpfCutoffCoefficient = onePoleSmoothingCoefficient(CUTOFF_SMOOTHING_SEC, sampleRate);
+
     // Initialize all playback state
     this.reset();
   }
@@ -388,8 +426,15 @@ export class SamplePlayerVoice {
     this.#pendingRetunes.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
+    const wasPlaying = this.isPlaying;
     this.isPlaying = true;
     this.triggerId = triggerId;
+    this.#hpf.reset();
+    this.#lpf.reset();
+    if (!wasPlaying) {
+      this.#hpfCutoffSmoothed = this.#hpfCutoffTarget;
+      this.#lpfCutoffSmoothed = this.#lpfCutoffTarget;
+    }
     this.#resetNoteLoop();
     this.#postedRanges = {}; // each note posts its first resolved range
     this.#grainsPostTime = -1;
@@ -552,6 +597,52 @@ export class SamplePlayerVoice {
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
   }
 
+  /** Sets the ordered per-voice audio-thread effect stages (unknown/main-thread stages are ignored). */
+  setEffectChain(chain) {
+    this.#effectCount = 0;
+    this.#hasHpf = false;
+    this.#hasLpf = false;
+    if (chain) {
+      for (const name of chain) {
+        const code = EFFECT_STAGE_CODES[name];
+        if (!code || this.#effectCount >= MAX_EFFECT_STAGES) continue;
+        this.#effectChain[this.#effectCount++] = code;
+        if (code === EFFECT_HPF) this.#hasHpf = true;
+        else if (code === EFFECT_LPF) this.#hasLpf = true;
+      }
+    }
+    this.#hpf.reset();
+    this.#lpf.reset();
+  }
+
+  /** Sets the highpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
+  setHpfCutoff(hz, smoothingTime = CUTOFF_SMOOTHING_SEC) {
+    if (!Number.isFinite(hz)) return;
+    const clamped = clampHz(hz, this.sampleRate);
+    this.#hpfCutoffTarget = clamped;
+    if (!this.isPlaying || smoothingTime <= 0) {
+      this.#hpfCutoffSmoothed = clamped;
+      this.#hpfCutoffCoefficient = 1;
+      this.#hpf.setCutoff(clamped);
+    } else {
+      this.#hpfCutoffCoefficient = onePoleSmoothingCoefficient(smoothingTime, this.sampleRate);
+    }
+  }
+
+  /** Sets the lowpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
+  setLpfCutoff(hz, smoothingTime = CUTOFF_SMOOTHING_SEC) {
+    if (!Number.isFinite(hz)) return;
+    const clamped = clampHz(hz, this.sampleRate);
+    this.#lpfCutoffTarget = clamped;
+    if (!this.isPlaying || smoothingTime <= 0) {
+      this.#lpfCutoffSmoothed = clamped;
+      this.#lpfCutoffCoefficient = 1;
+      this.#lpf.setCutoff(clamped);
+    } else {
+      this.#lpfCutoffCoefficient = onePoleSmoothingCoefficient(smoothingTime, this.sampleRate);
+    }
+  }
+
   // ===== METHODS =====
 
   reset() {
@@ -567,6 +658,8 @@ export class SamplePlayerVoice {
     this.#resetNoteLoop();
     this.#moveTo(0);
     this.timestretch.reset();
+    this.#hpf.reset();
+    this.#lpf.reset();
   }
 
   // Loop state each note starts from.
@@ -1163,7 +1256,7 @@ export class SamplePlayerVoice {
    * `blockFrame`/`blockTime`. Check `canRender` first; while it is false, call
    * `reportIdle()` instead.
    */
-  render(outputChannels, parameters, blockFrame, blockTime, filterOutput) {
+  render(outputChannels, parameters, blockFrame, blockTime) {
     const { sampleRate } = this;
 
     // ===== Scheduled start =====
@@ -1270,7 +1363,6 @@ export class SamplePlayerVoice {
 
       let detune = this.#getSafeParam(parameters.detune, sample, isConstant.detune);
       if (envelopes.detune.active) detune += envelopes.detune.value;
-      if (filterOutput && envelopes.filter.active) filterOutput[sample] = envelopes.filter.value;
       const readRate = detune === 0 ? baseReadRate : baseReadRate * centsToMultiplier(detune);
 
       positionParams.loopStartSamples =
@@ -1376,9 +1468,12 @@ export class SamplePlayerVoice {
           playheadRate,
           readRate,
         );
-        if (this.grains.isSilent) return this.#halt();
-      } else if (this.grains.isSilent) {
-        return this.#halt();
+      }
+      if (this.grains.isSilent) {
+        if (this.#effectCount === 0) return this.#halt();
+        // Let the post-filter stop fade ramp any residual filter tail to zero, bringing
+        // any later scheduled stop forward to the source's natural end.
+        this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
       }
       // After #handleBoundary so voice/range reports match the region selected at this edge.
       this.isInPitchLoop = inLoop && loopRegion.isPitchLoop;
@@ -1441,13 +1536,49 @@ export class SamplePlayerVoice {
         this.#mainGrainMixGain,
         this.#grainMixGain,
       );
+      if (this.#effectCount > 0) {
+        if (this.#hasHpf) {
+          if (this.#hpfCutoffSmoothed !== this.#hpfCutoffTarget) {
+            this.#hpfCutoffSmoothed = onePoleSmooth(
+              this.#hpfCutoffSmoothed,
+              this.#hpfCutoffTarget,
+              this.#hpfCutoffCoefficient,
+              CUTOFF_SNAP_HZ,
+            );
+          }
+          this.#hpf.setCutoff(this.#hpfCutoffSmoothed);
+        }
+        if (this.#hasLpf) {
+          if (this.#lpfCutoffSmoothed !== this.#lpfCutoffTarget) {
+            this.#lpfCutoffSmoothed = onePoleSmooth(
+              this.#lpfCutoffSmoothed,
+              this.#lpfCutoffTarget,
+              this.#lpfCutoffCoefficient,
+              CUTOFF_SNAP_HZ,
+            );
+          }
+          const lpfHz = envelopes.filter.active
+            ? this.#lpfCutoffSmoothed * centsToMultiplier(envelopes.filter.value)
+            : this.#lpfCutoffSmoothed;
+          this.#lpf.setCutoff(lpfHz);
+        }
+      }
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
         // Safety check: ensure output channel exists
         if (!outputChannels[channel]) continue;
 
         const mixed = this.#mixInputs(channel, numChannels, readRate, effectivePan);
-        const finalSample = mixed * velocityGain * envelopeGain * masterGain * startGain * stopGain;
+        let finalSample = mixed * velocityGain * envelopeGain * masterGain;
+        for (let i = 0; i < this.#effectCount; i++) {
+          const stage = this.#effectChain[i];
+          if (stage === EFFECT_HPF) finalSample = this.#hpf.processHighpass(finalSample, channel);
+          else if (stage === EFFECT_LPF)
+            finalSample = this.#lpf.processLowpass(finalSample, channel);
+        }
+        // Apply note-boundary de-click ramps after voice effects so stops and one-shot
+        // ends don't hard-cut residual filter energy to zero.
+        finalSample = finalSample * startGain * stopGain;
 
         // Basic hard limiting
         outputChannels[channel][sample] = Math.max(

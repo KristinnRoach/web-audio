@@ -1,6 +1,6 @@
 # SamplePlayer ↔ SamplePlayerProcessor
 
-The contract between `SamplePlayer` (main thread, `src/nodes/instruments/Sample/SamplePlayer.ts`) and its `SamplePlayerProcessor` (`src/worklets/processors/play/sample-player-processor.js`), as of [migration](SAMPLE_PLAYER_VOICE_MIGRATION.md) step 4b. The processor holds the pitch settings and works out every note's tuning MIDI note; no main → processor message carries a rate.
+The contract between `SamplePlayer` (main thread, `src/nodes/instruments/Sample/SamplePlayer.ts`) and its `SamplePlayerProcessor` (`src/worklets/processors/play/sample-player-processor.js`), as of [migration](SAMPLE_PLAYER_VOICE_MIGRATION.md) step 6 (filters). The processor holds the pitch settings and works out every note's tuning MIDI note; no main → processor message carries a rate.
 
 This is an internal protocol. The processor registration name, worklet AudioParams, and port messages may change between releases. Apps should use `SamplePlayer` methods and events. Flag worklet changes in compatibility reviews only when they affect the public API or behavior.
 
@@ -8,8 +8,8 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 
 `createSampleWorklet(context, voiceCount)` in `SamplePlayer.ts`; `voiceCount` is the player's `polyphony` (default 16).
 
-- `processorOptions: { voiceCount }`, `numberOfInputs: 0`, `numberOfOutputs: voiceCount * 2`.
-- Output `2i`: voice `i`'s stereo audio. Output `2i + 1`: voice `i`'s filter envelope in cents (mono), connected to that voice's `lpf.detune`; silent when the envelope is off.
+- `processorOptions: { voiceCount }`, `numberOfInputs: 0`, `numberOfOutputs: voiceCount`.
+- Output `i`: voice `i`'s stereo audio. The filter envelope modulates the voice's internal lowpass cutoff in cents directly inside the processor.
 - AudioParams (`masterGain`, `pan`, `playbackRate`, `detune`, `loopStart`, `loopEnd`, `trimStart`, `trimEnd`, `loopDurationDriftAmount`) belong to the node and are shared by every voice. `SamplePlayer` sets them on its worklet: `trimStart`, `trimEnd`, `loopStart`, `loopEnd` (both at one event time when set together) and `loopDurationDriftAmount`; the pitch LFO drives `detune`.
 - `trimStart`, `trimEnd`, `loopStart` and `loopEnd` are a-rate. Trim and time loops resolve once per block; loops shorter than twice the pitch cutoff follow their points per output frame. Loop points never move trim; both loop types stay within trim, except that a keytracked time loop can end in silence past it. The loop type comes from the requested length: a pitch loop keeps its quantized length (up to the trim length) and clamps its position into trim; a time loop clamps to trim, or loops all of trim when too little of it is inside. Inverted trim points (`trimStart > trimEnd`) reverse playback, XORed with the playback direction control.
 
@@ -56,6 +56,9 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 | `voice:setGrainPitch`             | `value` (-24..24 semitones)                                                                              | untagged | `init()`, `setGrainPitch()`                                                         |
 | `voice:setGrainDetune`            | `value` (0..50 ± cents)                                                                                  | untagged | `init()`, `setGrainDetune()`                                                        |
 | `voice:setGrainSpread`            | `value` (0..1 ± pan)                                                                                     | untagged | `init()`, `setGrainSpread()`                                                        |
+| `voice:setEffectChain`            | `value: SampleVoiceChainNode[]` (engine applies supported stages in order: `hpf`, `lpf`)                 | untagged | `init()`                                                                            |
+| `voice:setHpfCutoff`              | `value` (Hz), optional `smoothingTime` (seconds; 0 jumps)                                                | untagged | `init()`, `setHpfCutoff()` (`pre`)                                                  |
+| `voice:setLpfCutoff`              | `value` (Hz), optional `smoothingTime` (seconds; 0 jumps)                                                | untagged | `init()`, `setLpfCutoff()` (`pre`, `all`)                                           |
 
 The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, `velocity`, `glideTime`, `glideFromMidiNote`) and `voice:stop` (`timestamp`), tagged or not. Nothing on the main thread sends them; they stay because the voice tests start and stop voices with them (and read the first voice through the processor's `voiceSlot`/`voice` fields). `voice:start` gets its tuning MIDI note from the pool like a `pool:noteOn`.
 
@@ -114,10 +117,10 @@ After setup and scheduling, await `player.flushMessages()` before resuming. It p
 
 ## Main-thread structure
 
-| piece          | holds                                                                                                    | does                                                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SamplePlayer` | the worklet, `voices[]` records, the buffer, legato and pitch settings, envelope configs, other settings | `init`, `loadAudio`, `dispose`; `play`, `release`, `releaseAll`; `#post` to and `#receive` from the processor; sets the worklet's AudioParams                             |
-| `VoiceEffects` | one voice's chain (source → am, hpf, feedback, lpf in configured order → out), its transpose             | built and wired in its constructor (outputs `2i` and `2i + 1`); `connect`, `followNote`, `getGainStages`, `dispose`; filter cutoffs, AM depth, waveform and octave offset |
+| piece          | holds                                                                                                    | does                                                                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SamplePlayer` | the worklet, `voices[]` records, the buffer, legato and pitch settings, envelope configs, other settings | `init`, `loadAudio`, `dispose`; `play`, `release`, `releaseAll`; `#post` to and `#receive` from the processor; sets the worklet's AudioParams |
+| `VoiceEffects` | one voice's remaining main-thread chain (source → am, feedback in configured order → out), its transpose | built and wired in its constructor (output `i`); `connect`, `followNote`, `getGainStages`, `dispose`; AM depth, waveform and octave offset    |
 
 ## Usage
 

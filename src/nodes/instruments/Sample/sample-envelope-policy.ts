@@ -64,7 +64,7 @@ export function createDefaultSampleEnvelopeConfig(
   };
 }
 
-/** Processor target; 'filter' goes out on the processor's second output to lpf.detune. */
+/** Processor target; 'filter' modulates the voice's lowpass filter cutoff in cents. */
 export function getSampleEnvelopeProcessorTarget(
   id: SampleEnvelopeId,
 ): 'gain' | 'detune' | 'pan' | 'filter' | 'loopEnd' {

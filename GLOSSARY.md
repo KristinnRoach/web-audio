@@ -38,7 +38,7 @@ Internal to the worklet (`src/worklets/processors/play/`). The public API is `Sa
 - **Processor**: The host-facing audio unit for one player. Handles commands and parameters from the runtime host, advances the pool, and drives block rendering for all voices. _(Here: `SamplePlayerProcessor`.)_
   - _Not to confuse with_: **node**, the main-thread side (`SamplePlayer` / `AudioWorkletNode`) that sends it messages and receives its reports.
 - **Voice**: Plays one note at a time (`SamplePlayerVoice`). Holds one voice's host-independent playback state and DSP rendering.
-  - _Not to confuse with_: **voice slot** (`VoiceSlot`), which tracks allocator state around a voice, or the **voice index** (the `voice` field on messages, which also picks output `2i` and `2i + 1`).
+  - _Not to confuse with_: **voice slot** (`VoiceSlot`), which tracks allocator state around a voice, or the **voice index** (the `voice` field on messages, which also picks output `i`).
   - _Avoid_: "voice engine" or bare "engine" for one voice.
 - **Voice slot**: `VoiceSlot`. One seat in the pool (`this.voiceSlots` on the processor). Tracks allocator state (`AVAILABLE` / `PLAYING` / `RELEASING`, `midiNote`, `triggerTimestamp`) and holds its `voice` (`SamplePlayerVoice`) and `postMessage` callback.
   - _Avoid_: bare "slot" outside `VoicePool` (use `voiceSlot` / `voiceSlots` for clarity).

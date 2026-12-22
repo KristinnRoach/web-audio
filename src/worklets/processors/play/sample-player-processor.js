@@ -5,8 +5,7 @@ import { VoicePool } from './engine/voice-pool.js';
 /**
  * One processor per player. It owns every voice: `processorOptions.voiceCount`
  * `VoiceSlot`s (each wrapping a `SamplePlayerVoice`) sharing one `VoicePool`
- * and one set of AudioParams. Voice `i` renders to output `2i` (stereo) and
- * `2i + 1` (its filter envelope in cents).
+ * and one set of AudioParams. Voice `i` renders to `outputs[i]` (stereo).
  *
  * Voice messages with a `voice` index go to that voice; untagged ones go to all.
  * Pool commands and flush are node-wide. Voice reports carry their index;
@@ -223,6 +222,18 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
       case 'voice:setGrainSpread':
         voice.setGrainSpread(value);
         break;
+
+      case 'voice:setEffectChain':
+        voice.setEffectChain(value);
+        break;
+
+      case 'voice:setHpfCutoff':
+        voice.setHpfCutoff(value, data.smoothingTime);
+        break;
+
+      case 'voice:setLpfCutoff':
+        voice.setLpfCutoff(value, data.smoothingTime);
+        break;
     }
   }
 
@@ -232,11 +243,10 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
     this.pool.advance(currentTime + (outputs[0]?.[0]?.length ?? 128) / sampleRate);
 
     this.voiceSlots.forEach(({ voice }, index) => {
-      const output = outputs[index * 2];
+      const output = outputs[index];
       if (!output) return;
       if (!voice.canRender) return voice.reportIdle(parameters, currentTime);
-      // Second output: the filter envelope in cents, silent (0) when inactive.
-      voice.render(output, parameters, currentFrame, currentTime, outputs[index * 2 + 1]?.[0]);
+      voice.render(output, parameters, currentFrame, currentTime);
     });
     return true;
   }
