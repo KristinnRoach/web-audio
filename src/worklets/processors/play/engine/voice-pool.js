@@ -150,14 +150,8 @@ export class VoicePool {
           timestamp,
           this.#tuningMidiNote(slot.midiNote),
           RETUNE_GLIDE_SECONDS,
+          updateTransposed ? this.#transposedMidiNote(slot.midiNote) : undefined,
         );
-        if (updateTransposed) {
-          slot.voice.setTransposedMidiNote?.(
-            timestamp,
-            this.#transposedMidiNote(slot.midiNote),
-            RETUNE_GLIDE_SECONDS,
-          );
-        }
       }
     }
   }
@@ -226,8 +220,12 @@ export class VoicePool {
   #retune(slot, { midiNote, timestamp }, glideTime, fallback) {
     slot.midiNote = midiNote;
     if (fallback) this.#glideOriginMidiNote = midiNote;
-    slot.voice.setTuningMidiNote(timestamp, this.#tuningMidiNote(midiNote), glideTime);
-    slot.voice.setTransposedMidiNote?.(timestamp, this.#transposedMidiNote(midiNote), glideTime);
+    slot.voice.setTuningMidiNote(
+      timestamp,
+      this.#tuningMidiNote(midiNote),
+      glideTime,
+      this.#transposedMidiNote(midiNote),
+    );
     slot.postMessage({
       type: 'voice:retuned',
       midiNote,

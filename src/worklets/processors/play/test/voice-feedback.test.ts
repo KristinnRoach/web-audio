@@ -44,7 +44,7 @@ describe('FeedbackDelay', () => {
     const first = delay.process(0.5, 0, 0.5, 2.5);
     const second = delay.process(0.25, 0, 0.5, 2.5);
     expect(second).toBe(first);
-    expect(first.delaySamples).toBe(delay.buffers[0].buffer.length - 1);
+    expect(first.delaySamples).toBe(delay.buffers[0].buffer.length);
     expect(Number.isFinite(first.outputSample)).toBe(true);
   });
 });

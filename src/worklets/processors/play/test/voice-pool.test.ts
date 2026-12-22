@@ -140,8 +140,8 @@ describe('VoicePool', () => {
     pool.advance(10);
 
     expect(slots[0].voice.setTuningMidiNote.mock.calls).toEqual([
-      [1, 64, 0.2],
-      [2, 60, 0.2],
+      [1, 64, 0.2, 64],
+      [2, 60, 0.2, 60],
     ]);
     expect(slots[0].post).toHaveBeenLastCalledWith(
       expect.objectContaining({ type: 'voice:retuned', midiNote: 60 }),
@@ -178,10 +178,10 @@ describe('VoicePool', () => {
     pool.setPitchKeytrack(1, 4);
 
     expect(held.mock.calls).toEqual([
-      [1, 84, 0.001],
-      [2, 72, 0.001],
-      [3, 48, 0.001],
-      [4, 60, 0.001],
+      [1, 84, 0.001, 84],
+      [2, 72, 0.001, undefined],
+      [3, 48, 0.001, 60],
+      [4, 60, 0.001, undefined],
     ]);
     expect(idle).not.toHaveBeenCalled();
   });

@@ -115,7 +115,7 @@ export class FeedbackDelay {
     if (!this.initialized) return inputSample;
 
     const buffer = this.buffers[channelIndex] || this.buffers[0];
-    const maxDelaySamples = buffer.buffer.length - 1;
+    const maxDelaySamples = buffer.buffer.length;
     const delaySamples = Math.max(
       1,
       Math.min(maxDelaySamples, Math.floor(this.sampleRate * delayTime)),

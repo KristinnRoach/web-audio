@@ -154,7 +154,6 @@ export class SamplePlayerVoice {
   #tuningCoefficient;
   #velocityGain;
   #pendingRetunes;
-  #pendingTransposedRetunes;
   #targetRegion;
   #playhead;
   #keytrackLoopAmount;
@@ -253,9 +252,8 @@ export class SamplePlayerVoice {
     this.#tuningMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
     this.#tuningCoefficient = 1;
     this.#velocityGain = 1;
-    // Retunes waiting for their frames (setTuningMidiNote / setTransposedMidiNote), in timestamp order.
+    // Retunes waiting for their frames (setTuningMidiNote), in timestamp order.
     this.#pendingRetunes = [];
-    this.#pendingTransposedRetunes = [];
 
     // Gain is unity unless its slot is active; detune adds to the param (see voice-envelopes.js).
     this.envelopes = new VoiceEnvelopes(sampleRate);
@@ -345,7 +343,7 @@ export class SamplePlayerVoice {
     const defaultMaxHz = maxSafeHz(sampleRate);
     this.#hpf = new SvfFilter(sampleRate, 2, { cutoffHz: MIN_HZ, q: HPF_Q });
     this.#lpf = new SvfFilter(sampleRate, 2, { cutoffHz: defaultMaxHz, q: LPF_Q });
-    this.#feedback = new VoiceFeedback(sampleRate);
+    this.#feedback = new VoiceFeedback(sampleRate, false);
     this.#hpfCutoffTarget = MIN_HZ;
     this.#hpfCutoffSmoothed = MIN_HZ;
     this.#hpfCutoffCoefficient = onePoleSmoothingCoefficient(CUTOFF_SMOOTHING_SEC, sampleRate);
@@ -438,7 +436,6 @@ export class SamplePlayerVoice {
     );
     this.#tuningCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
     this.#pendingRetunes.length = 0;
-    this.#pendingTransposedRetunes.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
     const wasPlaying = this.isPlaying;
@@ -474,24 +471,19 @@ export class SamplePlayerVoice {
     this.envelopes.trigger(midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE));
   }
 
-  /** Retunes the sounding note at `timestamp`, gliding in semitones with a `glideSeconds` time constant. */
-  setTuningMidiNote(timestamp, tuningMidiNote, glideSeconds = 0) {
+  /**
+   * Retunes the sounding note at `timestamp`, gliding in semitones with a `glideSeconds` time constant.
+   * When `transposedMidiNote` is given, pitch-following voice effects (feedback) retune with it.
+   */
+  setTuningMidiNote(timestamp, tuningMidiNote, glideSeconds = 0, transposedMidiNote) {
     this.#pendingRetunes.push({
       frame: timestamp ? Math.round(timestamp * this.sampleRate) : 0,
       tuningMidiNote,
       coefficient: onePoleSmoothingCoefficient(glideSeconds, this.sampleRate),
-    });
-    this.#pendingRetunes.sort((a, b) => a.frame - b.frame);
-  }
-
-  /** Retunes pitch-following voice effects (feedback, AM) to `transposedMidiNote` at `timestamp`. */
-  setTransposedMidiNote(timestamp, transposedMidiNote, glideSeconds = 0) {
-    this.#pendingTransposedRetunes.push({
-      frame: timestamp ? Math.round(timestamp * this.sampleRate) : 0,
       transposedMidiNote,
       glideSeconds,
     });
-    this.#pendingTransposedRetunes.sort((a, b) => a.frame - b.frame);
+    this.#pendingRetunes.sort((a, b) => a.frame - b.frame);
   }
 
   #setTuningMidiNote(tuningMidiNote) {
@@ -661,7 +653,7 @@ export class SamplePlayerVoice {
     this.#hpf.reset();
     this.#lpf.reset();
     this.#feedback.reset();
-    if (this.#hasFeedback) this.#feedback.ensureBuffers();
+    this.#feedback.setEnabled(this.#hasFeedback);
   }
 
   /** Sets the highpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
@@ -694,7 +686,7 @@ export class SamplePlayerVoice {
 
   /** Sets per-voice harmonic feedback amount macro in [0, 1]. */
   setFeedbackAmount(amount) {
-    this.#feedback.setAmount(amount, this.isPlaying, this.#hasFeedback);
+    this.#feedback.setAmount(amount, this.isPlaying);
   }
 
   /** Sets per-voice harmonic feedback decay factor in [0, 1]. */
@@ -717,7 +709,6 @@ export class SamplePlayerVoice {
   reset() {
     this.isPlaying = false;
     this.#pendingRetunes.length = 0;
-    this.#pendingTransposedRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.startFadeFrames = 0;
     this.#clearStop();
@@ -789,7 +780,6 @@ export class SamplePlayerVoice {
     this.#postMessage({ type: 'voice:ended', triggerId: this.triggerId });
     this.isPlaying = false;
     this.#pendingRetunes.length = 0;
-    this.#pendingTransposedRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.#clearStop();
     this.#moveTo(0);
@@ -1424,13 +1414,9 @@ export class SamplePlayerVoice {
           DEFAULT_ROOT_MIDI_NOTE,
         );
         this.#tuningCoefficient = retune.coefficient;
-      }
-      while (
-        this.#pendingTransposedRetunes.length > 0 &&
-        frame >= this.#pendingTransposedRetunes[0].frame
-      ) {
-        const retune = this.#pendingTransposedRetunes.shift();
-        this.#feedback.retune(retune.transposedMidiNote, retune.glideSeconds);
+        if (retune.transposedMidiNote !== undefined) {
+          this.#feedback.retune(retune.transposedMidiNote, retune.glideSeconds);
+        }
       }
       if (this.tuningMidiNote !== this.#tuningMidiNoteTarget) {
         this.#setTuningMidiNote(

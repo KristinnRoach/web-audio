@@ -43,6 +43,7 @@ function mapFeedbackMacro(amount) {
 export class VoiceFeedback {
   #sampleRate;
   #delay;
+  #enabled;
   #amountMacro = 0;
   #mappedAmount = 0;
   #decay = 1;
@@ -63,8 +64,9 @@ export class VoiceFeedback {
   #framePeak = 0;
   #silentTailFrames = 0;
 
-  constructor(sampleRate) {
+  constructor(sampleRate, enabled = true) {
     this.#sampleRate = sampleRate;
+    this.#enabled = Boolean(enabled);
     this.#delay = new FeedbackDelay(sampleRate);
     this.#delay.setAutoGain(true, AUTO_GAIN_STRENGTH);
     this.#lowpassCoeff = onePoleSmoothingCoefficient(LOWPASS_SMOOTHING_SEC, sampleRate);
@@ -76,9 +78,21 @@ export class VoiceFeedback {
     );
   }
 
-  /** True while delay buffers are allocated and macro amount is above zero. */
+  /** True while enabled in the chain, delay buffers are allocated, and macro amount is above zero. */
   get isActive() {
-    return this.#amountMacro > 0 && this.#delay.initialized;
+    return this.#enabled && this.#amountMacro > 0 && this.#delay.initialized;
+  }
+
+  /** Enables or disables this stage (matching the voice effect chain) and lazily allocates buffers when needed. */
+  setEnabled(enabled) {
+    this.#enabled = Boolean(enabled);
+    this.#ensureBuffers();
+  }
+
+  #ensureBuffers() {
+    if (this.#enabled && this.#amountMacro > 0 && !this.#delay.initialized) {
+      this.#delay.initializeBuffers(2);
+    }
   }
 
   get currentDelayTime() {
@@ -90,7 +104,7 @@ export class VoiceFeedback {
   }
 
   /** Macro amount in [0, 1]. Zero bypasses feedback and avoids buffer allocation until needed. */
-  setAmount(amount, isPlaying = false, allocate = true) {
+  setAmount(amount, isPlaying = false) {
     if (!Number.isFinite(amount)) return;
     const clamped = clamp(amount, 0, 1);
     const wasOff = this.#amountMacro <= 0;
@@ -106,21 +120,12 @@ export class VoiceFeedback {
       return;
     }
 
-    if (allocate && !this.#delay.initialized) {
-      this.#delay.initializeBuffers(2);
-    }
+    this.#ensureBuffers();
     if (wasOff && isPlaying) {
       this.#decayElapsedSeconds = 0;
       this.#decayActive = true;
       this.#decayFinished = false;
       this.#silentTailFrames = 0;
-    }
-  }
-
-  /** Allocates stereo delay buffers outside `render()` if feedback is already turned on. */
-  ensureBuffers() {
-    if (this.#amountMacro > 0 && !this.#delay.initialized) {
-      this.#delay.initializeBuffers(2);
     }
   }
 
