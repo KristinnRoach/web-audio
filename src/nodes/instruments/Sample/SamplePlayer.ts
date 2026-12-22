@@ -296,6 +296,12 @@ export class SamplePlayer {
           type: 'voice:setFeedbackAmount',
           value: this.#feedbackMode === 'monophonic' ? 0 : this.#feedbackAmount,
         });
+        this.#outBus.setFeedbackDecay(this.#feedbackDecay);
+        this.#outBus.setFeedbackLowpassCutoff(this.#feedbackLowpassCutoff);
+        this.#outBus.setFeedbackPitchScale(this.#feedbackPitchScale);
+        this.#outBus.setFeedbackAmount(
+          this.#feedbackMode === 'polyphonic' ? 0 : this.#feedbackAmount,
+        );
 
         // Connect audio chain
         this.#connectAudioChain();

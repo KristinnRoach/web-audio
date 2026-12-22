@@ -106,6 +106,10 @@ export async function initTestPlayer(
     connect() {},
     followNote() {},
     setTransposeSemitones() {},
+    setFeedbackAmount() {},
+    setFeedbackDecay() {},
+    setFeedbackLowpassCutoff() {},
+    setFeedbackPitchScale() {},
     dispose() {},
     ...bus,
   } as unknown as InstrumentBus);

@@ -1221,6 +1221,57 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     });
   });
 
+  it('replays pre-init feedback settings to both the bus and processor during init', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('AudioContext', class {});
+    vi.stubGlobal('AudioWorkletNode', class {});
+    vi.stubGlobal(
+      'GainNode',
+      class {
+        connect() {}
+        disconnect() {}
+      },
+    );
+    const bus = {
+      setFeedbackAmount: vi.fn(),
+      setFeedbackDecay: vi.fn(),
+      setFeedbackLowpassCutoff: vi.fn(),
+      setFeedbackPitchScale: vi.fn(),
+    };
+    const { SamplePlayer } = await import('./SamplePlayer');
+    const context = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      sampleRate: 48000,
+      destination: {},
+    }) as unknown as AudioContext;
+
+    player = new SamplePlayer({ context, polyphony: 2 });
+    player.setFeedbackAmount(0.7);
+    player.setFeedbackDecay(0.45);
+    player.setFeedbackLowpassCutoff(3200);
+    player.setFeedbackPitchScale(2);
+
+    const { ofType } = await initTestPlayer(player, { bus });
+
+    // Default monophonic mode sends stored amount to the bus and 0 to the processor.
+    expect(bus.setFeedbackAmount).toHaveBeenCalledWith(0.7);
+    expect(bus.setFeedbackDecay).toHaveBeenCalledWith(0.45);
+    expect(bus.setFeedbackLowpassCutoff).toHaveBeenCalledWith(3200);
+    expect(bus.setFeedbackPitchScale).toHaveBeenCalledWith(2);
+    expect(ofType('voice:setFeedbackAmount')).toEqual([
+      { type: 'voice:setFeedbackAmount', value: 0 },
+    ]);
+    expect(ofType('voice:setFeedbackDecay')).toEqual([
+      { type: 'voice:setFeedbackDecay', value: 0.45 },
+    ]);
+    expect(ofType('voice:setFeedbackLowpassCutoff')).toEqual([
+      { type: 'voice:setFeedbackLowpassCutoff', value: 3200, smoothingTime: 0 },
+    ]);
+    expect(ofType('voice:setFeedbackPitchScale')).toEqual([
+      { type: 'voice:setFeedbackPitchScale', value: 2, smoothingTime: 0 },
+    ]);
+  });
+
   it('routes pre-FX filter cutoffs to the processor and derives filter envelope availability from voiceSignalChain', async () => {
     vi.stubGlobal('window', {});
     vi.stubGlobal('AudioContext', class {});
