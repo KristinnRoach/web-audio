@@ -56,7 +56,6 @@ describe('VoiceFeedback', () => {
     fb.trigger(60, undefined, 0, false);
     fb.advanceFrame();
     expect(fb.processChannel(0.42, 0)).toBe(0.42);
-    expect(fb.updateTailSilence()).toBe(true);
   });
 
   it('tracks transposed MIDI note and pitch scale into delay time', () => {
@@ -100,7 +99,7 @@ describe('VoiceFeedback', () => {
     expect(fb.effectiveFeedbackAmount).toBe(0);
   });
 
-  it('keeps ringing after dry ends until the tail settles below threshold', () => {
+  it('echoes dry excitation while active and clears buffers when amount drops to 0', () => {
     const fb = new VoiceFeedback(SR);
     fb.setAmount(0.4);
     fb.setDecay(0);
@@ -113,37 +112,32 @@ describe('VoiceFeedback', () => {
       fb.processChannel(0.8 * Math.sin((2 * Math.PI * 440 * i) / SR), 0);
     }
 
-    let tailPeak = 0;
-    let silentDuringTail = false;
+    let echoPeak = 0;
     for (let i = 0; i < 120; i++) {
       fb.advanceFrame();
-      tailPeak = Math.max(tailPeak, Math.abs(fb.processChannel(0, 0)));
-      silentDuringTail = fb.updateTailSilence();
+      echoPeak = Math.max(echoPeak, Math.abs(fb.processChannel(0, 0)));
     }
-    expect(tailPeak).toBeGreaterThan(0.1);
-    expect(silentDuringTail).toBe(false);
+    expect(echoPeak).toBeGreaterThan(0.1);
 
-    // Turning amount to 0 clears buffers and reports silent immediately.
+    // Turning amount to 0 clears buffers and outputs silence immediately.
     fb.setAmount(0);
     fb.advanceFrame();
     expect(fb.processChannel(0, 0)).toBe(0);
-    expect(fb.updateTailSilence()).toBe(true);
   });
 });
 
 describe('SamplePlayerVoice feedback integration', () => {
-  it('rings a short one-shot tail past source end and fades cleanly on stop', () => {
+  it('echoes feedback while playing and fades out cleanly at source end', () => {
     const voice = new SamplePlayerVoice({
       sampleRate: SR,
       random: () => 0.5,
       postMessage: () => {},
     });
-    // Short 64-frame burst (1.3 ms) at 440 Hz.
-    const burst = Float32Array.from(
-      { length: 64 },
-      (_, i) => 0.7 * Math.sin((2 * Math.PI * 440 * i) / SR),
-    );
-    voice.setBuffer([burst]);
+    // 64-frame 440 Hz burst inside a 768-frame buffer (at root pitch, 6 blocks) so echoes
+    // ring before source end and fade cleanly via the post-effect stop fade once grains finish.
+    const sample = new Float32Array(768);
+    for (let i = 0; i < 64; i++) sample[i] = 0.7 * Math.sin((2 * Math.PI * 440 * i) / SR);
+    voice.setBuffer([sample]);
     voice.setEffectChain(['hpf', 'feedback', 'lpf']);
     voice.setHpfCutoff(40, 0);
     voice.setLpfCutoff(12000, 0);
@@ -152,48 +146,44 @@ describe('SamplePlayerVoice feedback integration', () => {
     voice.setFeedbackLowpassCutoff(8000, 0);
     voice.setFeedbackPitchScale(1, 0);
 
-    const params = makeParameters({ trimEnd: 64 / SR });
-    voice.start(1, 0, { tuningMidiNote: 69, transposedMidiNote: 69 });
+    const params = makeParameters({ trimEnd: sample.length / SR });
+    voice.start(1, 0, { tuningMidiNote: 60, transposedMidiNote: 69 });
 
-    // Render 6 blocks (768 frames, well past the 64-frame source).
+    // Render 9 blocks (1152 frames): echoes ring in blocks 2..5, then the trim edge fade and
+    // 64-frame post-effect stop fade finish cleanly.
     const blocks: Float32Array[] = [];
-    for (let b = 0; b < 6; b++) {
+    for (let b = 0; b < 9; b++) {
       const out = new Float32Array(128);
       if (voice.canRender) voice.render([out], params, b * 128, (b * 128) / SR);
       blocks.push(out);
     }
 
-    // Voice stays alive past source end and produces echoed energy in blocks 2..5.
-    expect(voice.isPlaying).toBe(true);
-    const tailPeak = Math.max(...blocks[3].map(Math.abs));
-    expect(tailPeak).toBeGreaterThan(0.05);
+    const echoPeak = Math.max(...blocks[3].map(Math.abs));
+    expect(echoPeak).toBeGreaterThan(0.05);
 
-    // Explicit stop fades the ringing feedback tail to zero without a hard click.
-    voice.stop((6 * 128) / SR);
-    const stopOut = new Float32Array(128 * 2);
-    for (let b = 6; b < 8; b++) {
-      const out = new Float32Array(128);
-      if (voice.canRender) voice.render([out], params, b * 128, (b * 128) / SR);
-      stopOut.set(out, (b - 6) * 128);
-    }
+    // Voice stops cleanly via the post-effect stop fade once source grains finish.
     expect(voice.isPlaying).toBe(false);
-    expect(stopOut[stopOut.length - 1]).toBe(0);
-    let maxStep = 0;
-    for (let i = 1; i < stopOut.length; i++) {
-      maxStep = Math.max(maxStep, Math.abs(stopOut[i] - stopOut[i - 1]));
+    const tail = new Float32Array(256);
+    tail.set(blocks[7], 0);
+    tail.set(blocks[8], 128);
+    expect(tail[tail.length - 1]).toBe(0);
+    let maxJump = 0;
+    for (let i = 1; i < tail.length; i++) {
+      maxJump = Math.max(maxJump, Math.abs(tail[i] - tail[i - 1]));
     }
-    expect(maxStep).toBeLessThan(0.1);
+    expect(maxJump).toBeLessThan(0.1);
   });
 
   it('runs feedback before LPF in the default hpf -> feedback -> lpf chain', () => {
-    const renderTailRms = (lpfHz: number) => {
+    const renderEchoRms = (lpfHz: number) => {
       const voice = new SamplePlayerVoice({
         sampleRate: SR,
         random: () => 0.5,
         postMessage: () => {},
       });
-      // Impulse excites broadband harmonics in a high-pitched comb delay (C6 = 1046.5 Hz).
-      const impulse = new Float32Array(64);
+      // Impulse excites broadband harmonics in a high-pitched comb delay (C6 = 1046.5 Hz, ~46 samples).
+      // Played at +24 st (readRate = 4), 3072 source samples span 768 output frames (6 blocks).
+      const impulse = new Float32Array(3072);
       impulse[16] = 0.9;
       voice.setBuffer([impulse]);
       voice.setEffectChain(['hpf', 'feedback', 'lpf']);
@@ -204,7 +194,7 @@ describe('SamplePlayerVoice feedback integration', () => {
       voice.setFeedbackLowpassCutoff(14000, 0);
       voice.setFeedbackPitchScale(1, 0);
 
-      const params = makeParameters({ trimEnd: 64 / SR });
+      const params = makeParameters({ trimEnd: impulse.length / SR });
       voice.start(1, 0, { tuningMidiNote: 84, transposedMidiNote: 84 });
       let sumSq = 0;
       let count = 0;
@@ -219,8 +209,8 @@ describe('SamplePlayerVoice feedback integration', () => {
       return Math.sqrt(sumSq / count);
     };
 
-    const bright = renderTailRms(16000);
-    const dark = renderTailRms(200);
+    const bright = renderEchoRms(16000);
+    const dark = renderEchoRms(200);
     expect(bright).toBeGreaterThan(0.01);
     expect(dark).toBeLessThan(bright * 0.25);
   });
@@ -231,35 +221,35 @@ describe('SamplePlayerVoice feedback integration', () => {
       random: () => 0.5,
       postMessage: () => {},
     });
-    const burst = Float32Array.from(
-      { length: 64 },
-      (_, i) => 0.7 * Math.sin((2 * Math.PI * 440 * i) / SR),
-    );
-    voice.setBuffer([burst]);
-    voice.setEffectChain(['hpf', 'lpf']);
+    const sample = new Float32Array(1024);
+    for (let i = 0; i < 64; i++) sample[i] = 0.7 * Math.sin((2 * Math.PI * 440 * i) / SR);
+    voice.setBuffer([sample]);
+    voice.setEffectChain(['lpf']);
     voice.setFeedbackAmount(0.6);
     voice.setFeedbackDecay(0.3);
     voice.setFeedbackPitchScale(1, 0);
 
-    const params = makeParameters({ trimEnd: 64 / SR });
-    voice.start(1, 0, { tuningMidiNote: 69, transposedMidiNote: 69 });
-    for (let b = 0; b < 4; b++) {
+    const params = makeParameters({ trimEnd: sample.length / SR });
+    voice.start(1, 0, { tuningMidiNote: 60, transposedMidiNote: 69 });
+    let withoutFeedbackPeak = 0;
+    for (let b = 0; b < 12; b++) {
       const out = new Float32Array(128);
       if (voice.canRender) voice.render([out], params, b * 128, (b * 128) / SR);
+      if (b === 3) withoutFeedbackPeak = Math.max(...out.map(Math.abs));
     }
-    // Without 'feedback' in the chain, the short one-shot finishes instead of ringing.
+    expect(withoutFeedbackPeak).toBeLessThan(1e-4);
     expect(voice.isPlaying).toBe(false);
 
     // Adding 'feedback' to the chain allocates buffers for the already-configured amount.
-    voice.setEffectChain(['hpf', 'feedback', 'lpf']);
-    voice.start(2, 0, { tuningMidiNote: 69, transposedMidiNote: 69 });
-    let tailPeak = 0;
-    for (let b = 0; b < 6; b++) {
+    voice.setEffectChain(['feedback', 'lpf']);
+    voice.start(2, 0, { tuningMidiNote: 60, transposedMidiNote: 69 });
+    let withFeedbackPeak = 0;
+    for (let b = 0; b < 12; b++) {
       const out = new Float32Array(128);
       if (voice.canRender) voice.render([out], params, b * 128, (b * 128) / SR);
-      if (b === 3) tailPeak = Math.max(...out.map(Math.abs));
+      if (b === 3) withFeedbackPeak = Math.max(...out.map(Math.abs));
     }
-    expect(voice.isPlaying).toBe(true);
-    expect(tailPeak).toBeGreaterThan(0.05);
+    expect(withFeedbackPeak).toBeGreaterThan(0.05);
+    expect(voice.isPlaying).toBe(false);
   });
 });

@@ -28,8 +28,6 @@ const PITCH_SCALE_SMOOTHING_SEC = 0.25;
 const DECAY_FLOOR = 0.01;
 const NOTE_SNAP_SEMITONES = 1e-6;
 const PARAM_SNAP_EPSILON = 1e-4;
-const TAIL_SILENCE_THRESHOLD = 1e-4;
-const TAIL_SILENCE_HOLD_SECONDS = 0.05;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -61,8 +59,6 @@ export class VoiceFeedback {
   #decayElapsedSeconds = 0;
   #currentDelayTime;
   #effectiveFeedbackAmount = 0;
-  #framePeak = 0;
-  #silentTailFrames = 0;
 
   constructor(sampleRate, enabled = true) {
     this.#sampleRate = sampleRate;
@@ -115,7 +111,6 @@ export class VoiceFeedback {
       this.#effectiveFeedbackAmount = 0;
       this.#decayActive = false;
       this.#decayFinished = false;
-      this.#silentTailFrames = 0;
       this.#delay.clear();
       return;
     }
@@ -125,7 +120,6 @@ export class VoiceFeedback {
       this.#decayElapsedSeconds = 0;
       this.#decayActive = true;
       this.#decayFinished = false;
-      this.#silentTailFrames = 0;
     }
   }
 
@@ -165,8 +159,6 @@ export class VoiceFeedback {
   /** Starts a note: clears stale delay audio, resets decay, and sets pitch target/glide. */
   trigger(transposedMidiNote, glideFromTransposedMidiNote, glideSeconds = 0, wasPlaying = false) {
     if (this.isActive) this.#delay.clear();
-    this.#silentTailFrames = 0;
-    this.#framePeak = 0;
 
     this.#noteMidiNoteTarget = transposedMidiNote;
     this.#noteMidiNote =
@@ -205,8 +197,6 @@ export class VoiceFeedback {
     this.#decayFinished = false;
     this.#decayElapsedSeconds = 0;
     this.#effectiveFeedbackAmount = 0;
-    this.#framePeak = 0;
-    this.#silentTailFrames = 0;
   }
 
   #updateDelayTime() {
@@ -220,8 +210,6 @@ export class VoiceFeedback {
 
   /** Advances per-frame pitch/param smoothing and decay once per output frame (shared across channels). */
   advanceFrame() {
-    this.#framePeak = 0;
-
     let delayDirty = false;
     if (this.#noteMidiNote !== this.#noteMidiNoteTarget) {
       this.#noteMidiNote = onePoleSmooth(
@@ -285,33 +273,12 @@ export class VoiceFeedback {
   /** Processes one sample on `channel`; bypasses when inactive. */
   processChannel(sample, channel) {
     if (!this.isActive) return sample;
-    const out = this.#delay.processSample(
+    return this.#delay.processSample(
       sample,
       channel,
       this.#effectiveFeedbackAmount,
       this.#currentDelayTime,
       this.#lowpassSmoothed,
     );
-    const abs = Math.abs(out);
-    if (abs > this.#framePeak) this.#framePeak = abs;
-    return out;
-  }
-
-  /**
-   * Call once per frame after `processChannel` when dry grains are silent.
-   * Returns true once the feedback tail has decayed below the silence threshold
-   * for at least one full delay period (minimum 50 ms).
-   */
-  updateTailSilence() {
-    if (!this.isActive) return true;
-    if (this.#framePeak < TAIL_SILENCE_THRESHOLD) {
-      this.#silentTailFrames++;
-    } else {
-      this.#silentTailFrames = 0;
-    }
-    const holdSeconds = this.#decayFinished
-      ? TAIL_SILENCE_HOLD_SECONDS
-      : Math.max(TAIL_SILENCE_HOLD_SECONDS, this.#currentDelayTime * 1.1);
-    return this.#silentTailFrames >= Math.ceil(holdSeconds * this.#sampleRate);
   }
 }

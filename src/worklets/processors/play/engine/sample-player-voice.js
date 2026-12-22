@@ -1560,14 +1560,11 @@ export class SamplePlayerVoice {
           loopActive,
         );
       }
-      const feedbackRinging = this.#hasFeedback && this.#feedback.isActive;
       if (this.grains.isSilent) {
         if (this.#effectCount === 0) return this.#halt();
-        if (!feedbackRinging) {
-          // Let the post-filter stop fade ramp any residual filter tail to zero, bringing
-          // any later scheduled stop forward to the source's natural end.
-          this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
-        }
+        // Let the post-effect stop fade ramp any residual filter/feedback energy to zero,
+        // bringing any later scheduled stop forward to the source's natural end.
+        this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
       }
       // After #handleBoundary so voice/range reports match the region selected at this edge.
       this.isInPitchLoop = inLoop && loopRegion.isPitchLoop;
@@ -1684,9 +1681,6 @@ export class SamplePlayerVoice {
           -1,
           Math.min(1, isFinite(finalSample) ? finalSample : 0),
         );
-      }
-      if (this.grains.isSilent && feedbackRinging && this.#feedback.updateTailSilence()) {
-        this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
       }
       this.grains.advance(readRate);
 
