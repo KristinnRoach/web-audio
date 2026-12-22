@@ -198,15 +198,15 @@ it.each(['once', 'loop'] as const)(
     const shape = adsr(mode);
     envelopes.set('gain', { shape, timeScale: 1 });
     envelopes.trigger();
-    const advance = (frame: number) => envelopes.advance(frame, 1, false, false, null, SR);
-    for (let frame = 0; frame < 5; frame++) advance(frame);
+    const advance = () => envelopes.advance(1, false, false, null, SR, false);
+    for (let frame = 0; frame < 5; frame++) advance();
 
     envelopes.set('gain', { shape, timeScale: 2 });
-    for (let frame = 5; frame < 10; frame++) advance(frame);
+    for (let frame = 5; frame < 10; frame++) advance();
     const envelope = envelopes.gain.envelope;
     expect(envelope.value).toBe(1); // original 10 ms attack finishes on time
     expect(envelope.remaining).toBe(5); // next 10 ms segment now takes 5 ms
-    for (let frame = 10; frame < 20; frame++) advance(frame);
+    for (let frame = 10; frame < 20; frame++) advance();
     expect(envelope.done).toBe(mode === 'once');
     if (mode === 'loop') {
       expect(envelope.index).toBe(0);
@@ -220,15 +220,15 @@ it('updates timing with playback sync and gives loop sync precedence', () => {
   const shape = adsr('loop');
   envelopes.set('gain', { shape, playbackRateSync: true });
   envelopes.trigger(2);
-  envelopes.advance(0, 3, true, false, { length: 250 }, SR);
+  envelopes.advance(3, true, false, { length: 250 }, SR, false);
   expect(envelopes.gain.envelope.timeScale).toBe(2);
 
   envelopes.set('gain', { shape, timeScale: 2, playbackRateSync: true });
-  envelopes.advance(1, 3, true, false, { length: 250 }, SR);
+  envelopes.advance(3, true, false, { length: 250 }, SR, false);
   expect(envelopes.gain.envelope.timeScale).toBe(4);
 
   envelopes.set('gain', { shape, timeScale: 2, playbackRateSync: true, loopSync: true });
-  envelopes.advance(2, 3, true, false, { length: 250 }, SR);
+  envelopes.advance(3, true, false, { length: 250 }, SR, false);
   expect(envelopes.gain.envelope.timeScale).toBe(24);
 });
 
@@ -641,26 +641,26 @@ it('smooths live depth and base edits without lagging a fresh note opening frame
     sustainPoint: 1,
     releasePoint: 1,
   };
-  const advance = (frame: number) => {
-    envelopes.advance(frame, 1, false, false, null, rate, false);
+  const advance = () => {
+    envelopes.advance(1, false, false, null, rate, false);
     return envelopes.detune.value;
   };
 
   // Fresh note lands immediately on base + depth * points[0].value.
   envelopes.set('detune', { shape: flat, base: 100, depth: 200 });
   envelopes.trigger();
-  expect(advance(0)).toBe(200);
+  expect(advance()).toBe(200);
 
   // Live depth edit eases smoothly toward the new target instead of jumping.
   envelopes.set('detune', { shape: flat, base: 100, depth: 1200 });
-  const depthValues = Array.from({ length: 480 }, (_, i) => advance(i + 1));
+  const depthValues = Array.from({ length: 480 }, () => advance());
   expect(depthValues[0]).toBeGreaterThan(200);
   expect(depthValues[0]).toBeLessThan(220);
   expect(depthValues.at(-1)).toBeCloseTo(700, 1);
 
   // Live base edit eases smoothly as well.
   envelopes.set('detune', { shape: flat, base: -300, depth: 1200 });
-  const baseValues = Array.from({ length: 480 }, (_, i) => advance(i + 481));
+  const baseValues = Array.from({ length: 480 }, () => advance());
   expect(baseValues[0]).toBeLessThan(700);
   expect(baseValues[0]).toBeGreaterThan(685);
   expect(baseValues.at(-1)).toBeCloseTo(300, 1);
@@ -668,23 +668,21 @@ it('smooths live depth and base edits without lagging a fresh note opening frame
   // Re-triggering a new note still starts on its opening value without lag from the old value.
   envelopes.set('detune', { shape: flat, base: 500, depth: 800 });
   envelopes.trigger();
-  expect(advance(961)).toBe(900);
+  expect(advance()).toBe(900);
 });
 
 it('resumes a held envelope with updated timing when mode switches via set', () => {
   const envelopes = new VoiceEnvelopes(SR);
   envelopes.set('gain', { shape: adsr('sustain'), timeScale: 1 });
   envelopes.trigger();
-  for (let frame = 0; frame < 40; frame++)
-    envelopes.advance(frame, 1, false, false, null, SR, false);
+  for (let frame = 0; frame < 40; frame++) envelopes.advance(1, false, false, null, SR, false);
   expect(envelopes.gainDone).toBe(false);
 
   // Switching to once and doubling timeScale together applies the new timing to the resumed tail.
   envelopes.set('gain', { shape: adsr('once'), timeScale: 2 });
-  envelopes.advance(40, 1, false, false, null, SR, false);
+  envelopes.advance(1, false, false, null, SR, false);
   expect(envelopes.gain.envelope.remaining).toBe(4); // 5 ms tail after 1 frame advanced
-  for (let frame = 41; frame < 46; frame++)
-    envelopes.advance(frame, 1, false, false, null, SR, false);
+  for (let frame = 41; frame < 46; frame++) envelopes.advance(1, false, false, null, SR, false);
   expect(envelopes.gainDone).toBe(true);
 });
 
@@ -704,11 +702,11 @@ it('smooths across a loop-sync wrap instead of jumping to point 0', () => {
   envelopes.trigger();
   const loopRegion = { length: rate / 2 };
   for (let frame = 0; frame < 12_000; frame++)
-    envelopes.advance(frame, 1, true, false, loopRegion, rate, true);
+    envelopes.advance(1, true, false, loopRegion, rate, true);
   const beforeWrap = envelopes.gain.value;
   expect(beforeWrap).toBeGreaterThan(0.4);
 
-  envelopes.advance(12_000, 1, true, true, loopRegion, rate, true);
+  envelopes.advance(1, true, true, loopRegion, rate, true);
   expect(envelopes.gain.value).toBeLessThan(beforeWrap);
   expect(envelopes.gain.value).toBeGreaterThan(beforeWrap - 0.05);
 });

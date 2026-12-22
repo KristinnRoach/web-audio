@@ -118,6 +118,7 @@ export class SamplePlayer {
 
   #loopEnabled = false;
   #startFromLoop = false;
+  #loopUntilRelease = samplerParams.loopUntilRelease.defaultValue === 1;
   #loopLocked = false;
   #holdEnabled = false;
   #holdLocked = false;
@@ -250,6 +251,7 @@ export class SamplePlayer {
         // first sample load, which sends them for 'period' mode.
         this.#post({ type: 'voice:setLoopEnabled', value: this.#loopEnabled });
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
+        this.#post({ type: 'voice:setLoopUntilRelease', value: this.#loopUntilRelease });
         this.#post({ type: 'voice:setLoopLengthGlide', value: this.#loopLengthGlide });
         this.#post({ type: 'voice:setLoopPositionGlide', value: this.#loopPositionGlide });
         this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
@@ -1154,6 +1156,16 @@ export class SamplePlayer {
     return this;
   }
 
+  /**
+   * When enabled, releasing a note exits the loop at its boundary and continues
+   * playing through to the trim end instead of looping through the release tail.
+   */
+  setLoopUntilRelease(enabled: boolean): this {
+    this.#loopUntilRelease = Boolean(enabled);
+    this.#post({ type: 'voice:setLoopUntilRelease', value: this.#loopUntilRelease });
+    return this;
+  }
+
   setLoopDurationDriftAmount(amount: number): this {
     this.#setParam('loopDurationDriftAmount', amount);
     this.#loopDurationDriftAmount = amount;
@@ -1700,6 +1712,11 @@ export class SamplePlayer {
   /** Whether notes start at the loop instead of the trim start while looping is on. */
   get startFromLoop(): boolean {
     return this.#startFromLoop;
+  }
+
+  /** Whether releasing a note exits the loop at its boundary and plays through to the trim end. */
+  get loopUntilRelease(): boolean {
+    return this.#loopUntilRelease;
   }
 
   get loopStart(): number {

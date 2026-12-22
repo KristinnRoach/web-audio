@@ -179,6 +179,8 @@ export class SamplePlayerVoice {
   #currentLoopDrift; // octaves
   #currentPanDrift;
   #smoothedPanDrift;
+  #released;
+  #loopReleased;
   #stopFadeFrames;
   #constantFlags;
   #grainMix;
@@ -229,6 +231,8 @@ export class SamplePlayerVoice {
     this.playbackDirection = 'forward';
     // Note-on starts at the loop instead of trim while looping is on.
     this.startFromLoop = false;
+    // Note-off exits the loop at its boundary and continues to the trim end.
+    this.loopUntilRelease = false;
     this.#panDriftEnabled = true;
     this.#panDriftCoefficient = onePoleSmoothingCoefficient(
       PAN_DRIFT_SMOOTHING_SECONDS,
@@ -468,20 +472,34 @@ export class SamplePlayerVoice {
     this.tuningMultiplier = midiNoteToRateMultiplier(tuningMidiNote, DEFAULT_ROOT_MIDI_NOTE);
   }
 
+  get #isReleasing() {
+    return this.#released || this.pendingReleaseFrame !== null;
+  }
+
   /** Routes an envelope config to its target, or clears it with null. */
   setEnvelope(target, config) {
-    // Without a gain envelope a pending or running release would never end the note.
+    // Without a gain envelope (or a loop-exit tail), a pending or running release would never end the note.
     const endsRelease = target === 'gain' && !config && this.envelopes.gain.active;
-    if (endsRelease && this.isPlaying && this.envelopes.releasing) this.stop(0);
+    const exitsToTail =
+      this.#loopReleased ||
+      (this.pendingReleaseFrame !== null && this.loopUntilRelease && this.loopEnabled);
+    if (endsRelease && this.isPlaying && this.#isReleasing && !exitsToTail) this.stop(0);
     this.envelopes.set(target, config);
   }
 
-  /** Releases the envelopes at `timestamp`; the note ends when the gain tail does. */
+  /**
+   * Releases the note at `timestamp`: starts envelope release and, when `loopUntilRelease`
+   * is enabled, exits the loop at its boundary so playback continues to the trim end.
+   */
   release(timestamp) {
-    if (!this.envelopes.gain.active) return this.stop(timestamp);
     const frame = timestamp ? Math.round(timestamp * this.sampleRate) : 0;
     if (this.pendingStartFrame && frame <= this.pendingStartFrame) return this.stop(timestamp);
-    this.envelopes.release(frame);
+    if (!this.envelopes.gain.active && !(this.loopUntilRelease && this.loopEnabled)) {
+      return this.stop(timestamp);
+    }
+    if (!this.#released) {
+      this.pendingReleaseFrame = Math.min(this.pendingReleaseFrame ?? Infinity, frame);
+    }
   }
 
   get panDriftEnabled() {
@@ -702,7 +720,9 @@ export class SamplePlayerVoice {
   }
 
   #clearStop() {
-    this.envelopes.pendingReleaseFrame = null;
+    this.pendingReleaseFrame = null;
+    this.#released = false;
+    this.#loopReleased = false;
     this.pendingStopFrame = null;
     this.#stopFadeFrames = 0;
   }
@@ -735,6 +755,7 @@ export class SamplePlayerVoice {
     timestretchActive,
     playheadRate,
     readRate,
+    loopActive,
   ) {
     const playhead = this.#playhead;
     const direction = playhead.direction(approachDirection);
@@ -742,7 +763,7 @@ export class SamplePlayerVoice {
     const edge = playhead.handleBoundary(
       approachDirection,
       playheadRate,
-      this.loopEnabled,
+      loopActive,
       this.loopPingPong,
       targetRegion,
       trimRange,
@@ -975,6 +996,7 @@ export class SamplePlayerVoice {
     readRate = 1,
     applyGlide = true,
     loopEndOffsetSamples = 0,
+    loopActive = this.loopEnabled,
   ) {
     const { startSamples: trimStart, endSamples: trimEnd } = trimRange;
     const trimLength = trimEnd - trimStart;
@@ -1004,7 +1026,7 @@ export class SamplePlayerVoice {
         this.#loopQuantizePeriods,
       );
       const glidedBase = applyGlide
-        ? this.#pitchLoopGlide.glideLength(baseTarget, trimLength, this.loopEnabled)
+        ? this.#pitchLoopGlide.glideLength(baseTarget, trimLength, loopActive)
         : Math.min(baseTarget, trimLength);
       const modDelta = calcLoopEnd - calcLoopStart - baseLength;
       const fittedLength = Math.min(
@@ -1044,7 +1066,7 @@ export class SamplePlayerVoice {
           clampedStart,
           trimStart,
           maxStart,
-          this.loopEnabled,
+          loopActive,
           lengthUnchanged,
         );
       } else {
@@ -1099,6 +1121,7 @@ export class SamplePlayerVoice {
       isPitchLoop,
       driftAmount,
       trimEnd,
+      loopActive,
     );
 
     // Snap the end last: drift moves the wrap point, so snapping before drift
@@ -1155,8 +1178,16 @@ export class SamplePlayerVoice {
    * @param {number} baseDuration - Loop duration in samples, before zero-crossing snaps
    * @returns {number} - Drifted loop end in samples
    */
-  #applyLoopDrift(loopStart, loopEnd, baseDuration, isPitchLoop, driftAmount, playbackEnd) {
-    if (driftAmount <= 0 || !this.loopEnabled) {
+  #applyLoopDrift(
+    loopStart,
+    loopEnd,
+    baseDuration,
+    isPitchLoop,
+    driftAmount,
+    playbackEnd,
+    loopActive = this.loopEnabled,
+  ) {
+    if (driftAmount <= 0 || !loopActive) {
       this.#currentPanDrift = 0;
       return loopEnd;
     }
@@ -1312,15 +1343,25 @@ export class SamplePlayerVoice {
     const grainMixTarget = this.#grainMixTarget();
 
     for (let sample = startOffset; sample < outputChannels[0].length; sample++) {
+      const frame = blockFrame + sample;
+      if (this.pendingReleaseFrame !== null && frame >= this.pendingReleaseFrame) {
+        this.pendingReleaseFrame = null;
+        this.#released = true;
+        if (this.loopUntilRelease && this.loopEnabled) this.#loopReleased = true;
+        else if (!this.envelopes.gain.active && this.pendingStopFrame === null) {
+          this.pendingStopFrame = frame;
+        }
+      }
+      const loopActive = this.loopEnabled && !this.#loopReleased;
+
       const startGain =
         this.startFadeFrames < START_FADE_FRAMES ? this.startFadeFrames++ / START_FADE_FRAMES : 1;
       let stopGain = 1;
-      if (this.pendingStopFrame !== null && blockFrame + sample >= this.pendingStopFrame) {
+      if (this.pendingStopFrame !== null && frame >= this.pendingStopFrame) {
         stopGain = 1 - ++this.#stopFadeFrames / STOP_FADE_FRAMES;
         if (stopGain <= 0) return this.#halt();
       }
 
-      const frame = blockFrame + sample;
       while (this.#pendingRetunes.length > 0 && frame >= this.#pendingRetunes[0].frame) {
         const retune = this.#pendingRetunes.shift();
         this.#tuningMidiNoteTarget = retune.tuningMidiNote;
@@ -1348,17 +1389,17 @@ export class SamplePlayerVoice {
       // loop-synced envelopes on the first frame of the new pass.
       const envelopes = this.envelopes;
       envelopes.advance(
-        blockFrame + sample,
         this.#previousPlayheadRate,
-        this.loopEnabled,
+        loopActive,
         this.loopWrapped,
         this.loopRegion,
         this.buffer[0].length,
         this.#inLoop,
+        this.#released,
       );
       if (envelopes.gainDone && this.pendingStopFrame === null) {
         // The stop fade covers a tail that doesn't end at zero.
-        this.pendingStopFrame = blockFrame + sample;
+        this.pendingStopFrame = frame;
       }
 
       let detune = this.#getSafeParam(parameters.detune, sample, isConstant.detune);
@@ -1385,7 +1426,7 @@ export class SamplePlayerVoice {
       const followsPointsPerFrame =
         targetRegion?.length < 2 * this.pitchCutoff ||
         Math.abs(effectiveLoopEndSamples - positionParams.loopStartSamples) < 2 * this.pitchCutoff;
-      const driftPending = driftAmount > 0 && this.loopEnabled && this.#driftPending;
+      const driftPending = driftAmount > 0 && loopActive && this.#driftPending;
       if (
         !targetRegion ||
         (rangeInputsChanged && followsPointsPerFrame) ||
@@ -1399,6 +1440,7 @@ export class SamplePlayerVoice {
           readRate,
           true,
           loopEndOffsetSamples,
+          loopActive,
         );
         previousReadRate = readRate;
       }
@@ -1406,7 +1448,7 @@ export class SamplePlayerVoice {
       // Both directions play the source samples [startSamples, endSamples).
       if (this.#needsStartPosition) {
         this.#needsStartPosition = false;
-        const fromLoop = this.startFromLoop && this.loopEnabled;
+        const fromLoop = this.startFromLoop && loopActive;
         const first = fromLoop ? targetRegion.start : trimRange.startSamples;
         const last = fromLoop ? Math.min(targetRegion.end - 1, lastPosition) : lastPosition;
         mainGrain.position = approachDirection < 0 ? last : first;
@@ -1428,17 +1470,18 @@ export class SamplePlayerVoice {
       // the playhead must also have reached it.
       if (
         playing &&
-        this.loopEnabled &&
+        loopActive &&
         !(canStretch && isApproaching(playhead.position, approachDirection, targetRegion))
       ) {
         playhead.enterLoop(mainGrain.position, approachDirection, targetRegion);
       }
-      const inLoop = this.loopEnabled && playhead.inLoop;
+      const inLoop = loopActive && playhead.inLoop;
       this.#inLoop = inLoop;
       // Use the target region until loop entry, then follow the active region.
       const loopRegion = inLoop ? playhead.activeRegion : targetRegion;
       this.loopRegion = loopRegion;
 
+      if (!loopActive) this.#currentPanDrift = 0;
       this.#smoothedPanDrift = onePoleSmooth(
         this.#smoothedPanDrift,
         this.#currentPanDrift,
@@ -1456,7 +1499,7 @@ export class SamplePlayerVoice {
       if (playing) {
         playhead.pullEndIn(
           playhead.direction(approachDirection),
-          this.loopEnabled,
+          loopActive,
           trimRange,
           this.#loopShrinkLength,
         );
@@ -1467,6 +1510,7 @@ export class SamplePlayerVoice {
           timestretchActive,
           playheadRate,
           readRate,
+          loopActive,
         );
       }
       if (this.grains.isSilent) {
