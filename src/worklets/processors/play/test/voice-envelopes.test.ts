@@ -503,7 +503,7 @@ it('fades residual filter energy smoothly to zero on stop and one-shot end', () 
   expect(stopResult.endSample).toBe(0);
   expect(stopResult.maxStep).toBeLessThan(0.02);
 
-  // Case 2: natural one-shot end on a short low-frequency sample.
+  // Case 2: natural one-shot end on a short low-frequency sample, even with a later stop scheduled.
   const oneShotResult = maxStepAfterStop((voice) => {
     const tone = Float32Array.from(
       { length: 256 },
@@ -512,6 +512,7 @@ it('fades residual filter energy smoothly to zero on stop and one-shot end', () 
     voice.setBuffer([tone]);
     const params = makeParameters({ trimEnd: 256 / audioSr });
     voice.start(1, 0);
+    voice.stop(1);
     const out = new Float32Array(128 * 6);
     for (let b = 0; b < 6; b++) {
       const block = new Float32Array(128);

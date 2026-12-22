@@ -1471,8 +1471,9 @@ export class SamplePlayerVoice {
       }
       if (this.grains.isSilent) {
         if (this.#effectCount === 0) return this.#halt();
-        // Let the post-filter stop fade ramp any residual filter tail to zero.
-        if (this.pendingStopFrame === null) this.pendingStopFrame = frame;
+        // Let the post-filter stop fade ramp any residual filter tail to zero, bringing
+        // any later scheduled stop forward to the source's natural end.
+        this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
       }
       // After #handleBoundary so voice/range reports match the region selected at this edge.
       this.isInPitchLoop = inLoop && loopRegion.isPitchLoop;
