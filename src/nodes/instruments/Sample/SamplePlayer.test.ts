@@ -1120,6 +1120,105 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
         smoothingTime: 0,
       },
     ]);
+    expect(ofType('voice:setFeedbackDecay')).toEqual([
+      { type: 'voice:setFeedbackDecay', value: samplerParams.feedbackDecay.defaultValue },
+    ]);
+    expect(ofType('voice:setFeedbackLowpassCutoff')).toEqual([
+      {
+        type: 'voice:setFeedbackLowpassCutoff',
+        value: samplerParams.feedbackLpf.defaultValue,
+        smoothingTime: 0,
+      },
+    ]);
+    expect(ofType('voice:setFeedbackPitchScale')).toEqual([
+      {
+        type: 'voice:setFeedbackPitchScale',
+        value: samplerParams.feedbackPitch.defaultValue,
+        smoothingTime: 0,
+      },
+    ]);
+    expect(ofType('voice:setFeedbackAmount')).toEqual([
+      { type: 'voice:setFeedbackAmount', value: 0 },
+    ]);
+  });
+
+  it('routes feedback controls and mode switches between bus and processor', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('AudioContext', class {});
+    vi.stubGlobal('AudioWorkletNode', class {});
+    vi.stubGlobal(
+      'GainNode',
+      class {
+        connect() {}
+        disconnect() {}
+      },
+    );
+    const bus = {
+      setFeedbackAmount: vi.fn(),
+      setFeedbackDecay: vi.fn(),
+      setFeedbackLowpassCutoff: vi.fn(),
+      setFeedbackPitchScale: vi.fn(),
+    };
+    const { SamplePlayer } = await import('./SamplePlayer');
+    const context = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      sampleRate: 48000,
+      destination: {},
+    }) as unknown as AudioContext;
+
+    player = new SamplePlayer({ context, polyphony: 2 });
+    const { ofType } = await initTestPlayer(player, { bus });
+
+    // Default monophonic mode sends amount only to the bus.
+    player.setFeedbackAmount(0.6);
+    expect(bus.setFeedbackAmount).toHaveBeenLastCalledWith(0.6);
+    expect(ofType('voice:setFeedbackAmount')).toEqual([
+      { type: 'voice:setFeedbackAmount', value: 0 },
+    ]);
+
+    // Switching to polyphonic transfers the stored amount to the processor and zeroes the bus.
+    player.setFeedbackMode('polyphonic');
+    expect(bus.setFeedbackAmount).toHaveBeenLastCalledWith(0);
+    expect(ofType('voice:setFeedbackAmount').at(-1)).toEqual({
+      type: 'voice:setFeedbackAmount',
+      value: 0.6,
+    });
+
+    // Double-trouble sends to both.
+    player.setFeedbackMode('double-trouble');
+    expect(bus.setFeedbackAmount).toHaveBeenLastCalledWith(0.6);
+    expect(ofType('voice:setFeedbackAmount').at(-1)).toEqual({
+      type: 'voice:setFeedbackAmount',
+      value: 0.6,
+    });
+
+    // Switching back to monophonic preserves amount on the bus and zeroes voices.
+    player.setFeedbackMode('monophonic');
+    expect(bus.setFeedbackAmount).toHaveBeenLastCalledWith(0.6);
+    expect(ofType('voice:setFeedbackAmount').at(-1)).toEqual({
+      type: 'voice:setFeedbackAmount',
+      value: 0,
+    });
+
+    // Shared feedback parameters forward to both bus and processor.
+    player.setFeedbackDecay(0.4);
+    player.setFeedbackLowpassCutoff(4000);
+    player.setFeedbackPitchScale(2);
+    expect(bus.setFeedbackDecay).toHaveBeenCalledWith(0.4);
+    expect(bus.setFeedbackLowpassCutoff).toHaveBeenCalledWith(4000);
+    expect(bus.setFeedbackPitchScale).toHaveBeenCalledWith(2);
+    expect(ofType('voice:setFeedbackDecay').at(-1)).toEqual({
+      type: 'voice:setFeedbackDecay',
+      value: 0.4,
+    });
+    expect(ofType('voice:setFeedbackLowpassCutoff').at(-1)).toEqual({
+      type: 'voice:setFeedbackLowpassCutoff',
+      value: 4000,
+    });
+    expect(ofType('voice:setFeedbackPitchScale').at(-1)).toEqual({
+      type: 'voice:setFeedbackPitchScale',
+      value: 2,
+    });
   });
 
   it('routes pre-FX filter cutoffs to the processor and derives filter envelope availability from voiceSignalChain', async () => {

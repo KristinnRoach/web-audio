@@ -5,7 +5,19 @@ import { DelayBuffer } from './DelayBuffer';
 
 const AUTO_GAIN_THRESHOLD = 0.8;
 const SAFETY_GAIN_COMPENSATION = 0.2;
+const SOFT_LIMITER = {
+  enabled: true, // limiter enabled
+  outputRange: { min: -0.99, max: 0.99 },
+  type: 'soft', // soft clip
+};
+
 export class FeedbackDelay {
+  #lastLowpassFreq = -1;
+  #lowpassAlpha = 0;
+  #lastHighpassFreq = -1;
+  #highpassAlpha = 0;
+  #result = { outputSample: 0, feedbackSample: 0, delaySamples: 0 };
+
   constructor(sampleRate) {
     this.sampleRate = sampleRate;
     this.buffers = [];
@@ -42,12 +54,14 @@ export class FeedbackDelay {
       return input;
     }
 
-    const omega = (2 * Math.PI * cutoffFreq) / this.sampleRate;
-    const alpha = Math.max(
-      0,
-      Math.min(0.99, Math.sin(omega) / (Math.sin(omega) + Math.cos(omega))),
-    );
+    if (cutoffFreq !== this.#lastLowpassFreq) {
+      const omega = (2 * Math.PI * cutoffFreq) / this.sampleRate;
+      const sin = Math.sin(omega);
+      this.#lowpassAlpha = Math.max(0, Math.min(0.99, sin / (sin + Math.cos(omega))));
+      this.#lastLowpassFreq = cutoffFreq;
+    }
 
+    const alpha = this.#lowpassAlpha;
     this.lowpassStates[channelIndex] =
       alpha * input + (1 - alpha) * this.lowpassStates[channelIndex];
 
@@ -58,12 +72,14 @@ export class FeedbackDelay {
   highpass(input, cutoffFreq, channelIndex) {
     if (cutoffFreq < 5) return input;
 
-    const omega = (2 * Math.PI * cutoffFreq) / this.sampleRate;
-    const alpha = Math.max(
-      0,
-      Math.min(0.99, Math.sin(omega) / (Math.sin(omega) + Math.cos(omega))),
-    );
+    if (cutoffFreq !== this.#lastHighpassFreq) {
+      const omega = (2 * Math.PI * cutoffFreq) / this.sampleRate;
+      const sin = Math.sin(omega);
+      this.#highpassAlpha = Math.max(0, Math.min(0.99, sin / (sin + Math.cos(omega))));
+      this.#lastHighpassFreq = cutoffFreq;
+    }
 
+    const alpha = this.#highpassAlpha;
     // Highpass = input - lowpass
     // This is more stable than the direct implementation
     const lowpassOutput = alpha * input + (1 - alpha) * this.highpassStates[channelIndex];
@@ -73,6 +89,19 @@ export class FeedbackDelay {
     this.highpassStates[channelIndex] = lowpassOutput;
 
     return highpassOutput;
+  }
+
+  /** Zeroes delay lines and filter states in place without reallocating buffers. */
+  clear() {
+    if (!this.initialized) return;
+    for (let c = 0; c < this.buffers.length; c++) {
+      this.buffers[c].buffer.fill(0);
+      this.buffers[c].writePtr = 0;
+      this.buffers[c].readPtr = 0;
+      this.lowpassStates[c] = 0;
+      this.highpassStates[c] = 0;
+      this.highpassInputStates[c] = 0;
+    }
   }
 
   process(
@@ -86,7 +115,11 @@ export class FeedbackDelay {
     if (!this.initialized) return inputSample;
 
     const buffer = this.buffers[channelIndex] || this.buffers[0];
-    const delaySamples = Math.floor(this.sampleRate * delayTime);
+    const maxDelaySamples = buffer.buffer.length - 1;
+    const delaySamples = Math.max(
+      1,
+      Math.min(maxDelaySamples, Math.floor(this.sampleRate * delayTime)),
+    );
     const delayedSample = buffer.read();
 
     let filteredDelay = this.highpass(delayedSample, highpassFreq, channelIndex);
@@ -96,18 +129,41 @@ export class FeedbackDelay {
 
     let outputSample = feedbackSample;
 
-    const compressedFeedback = compressSingleSample(feedbackSample, 0.5, 4.0, {
-      enabled: true, // limiter enabled
-      outputRange: { min: -0.99, max: 0.99 },
-      type: 'soft', // soft clip
-    });
+    const compressedFeedback = compressSingleSample(feedbackSample, 0.5, 4.0, SOFT_LIMITER);
 
     if (this.autoGainEnabled && feedbackAmount > AUTO_GAIN_THRESHOLD) {
       const safetyReduction = 1 - (feedbackAmount - AUTO_GAIN_THRESHOLD) * this.gainCompensation;
       outputSample = compressedFeedback * safetyReduction;
     }
 
-    return { outputSample, feedbackSample: compressedFeedback, delaySamples };
+    const result = this.#result;
+    result.outputSample = outputSample;
+    result.feedbackSample = compressedFeedback;
+    result.delaySamples = delaySamples;
+    return result;
+  }
+
+  /** Zero-allocation single-sample process + buffer update; returns the output sample directly. */
+  processSample(
+    inputSample,
+    channelIndex,
+    feedbackAmount,
+    delayTime,
+    lowpassFreq = 10000,
+    highpassFreq = 100,
+  ) {
+    if (!this.initialized) return inputSample;
+
+    const processed = this.process(
+      inputSample,
+      channelIndex,
+      feedbackAmount,
+      delayTime,
+      lowpassFreq,
+      highpassFreq,
+    );
+    this.updateBuffer(channelIndex, processed.feedbackSample, processed.delaySamples);
+    return processed.outputSample;
   }
 
   updateBuffer(channelIndex, sample, delaySamples) {

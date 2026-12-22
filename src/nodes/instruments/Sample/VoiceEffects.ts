@@ -2,13 +2,12 @@ import { LibAudioNode, Destination, NodeType } from '@/nodes';
 import { registerNode, NodeID, unregisterNode } from '@/nodes/node-store';
 
 import { assert, DEFAULT_ROOT_MIDI_NOTE, mapToRange, transposeMidiNote } from '@/utils';
-import { HarmonicFeedback } from '@/nodes/effects/HarmonicFeedback';
 import { LFO } from '@/nodes/modulators/LFO/LFO';
 import { CustomLibWaveform, WaveformOptions } from '@/utils/audiodata/generate/generateWaveform';
 import { samplerParams } from './sampler-params';
 
 export type SampleVoiceChainNode = 'feedback' | 'am' | 'hpf' | 'lpf';
-type MainThreadVoiceChainNode = 'feedback' | 'am';
+type MainThreadVoiceChainNode = 'am';
 
 export const DEFAULT_VOICE_SIGNAL_CHAIN: readonly SampleVoiceChainNode[] = [
   'am',
@@ -19,7 +18,7 @@ export const DEFAULT_VOICE_SIGNAL_CHAIN: readonly SampleVoiceChainNode[] = [
 
 /**
  * One voice's main-thread effect chain, fed by that voice's processor output.
- * `SamplePlayer` owns the voice; feedback and the AM LFO follow the notes it hands over.
+ * `SamplePlayer` owns the voice; the AM LFO follows the notes it hands over.
  */
 export class VoiceEffects {
   readonly nodeId: NodeID;
@@ -34,9 +33,8 @@ export class VoiceEffects {
   #am_lfo: LFO | null = null;
   #am_lfo_semitone_offset: number = samplerParams.amModOctaveOffset.defaultValue * 12;
   #am_gain: GainNode | null = null;
-  #feedback: HarmonicFeedback | null = null;
 
-  /** Semitones added to the played MIDI note for the effects that track pitch; the processor applies its own. */
+  /** Semitones added to the played MIDI note for the AM LFO; the processor applies its own. */
   #transposeSemitones = 0;
 
   #internalSignalChain: readonly MainThreadVoiceChainNode[];
@@ -53,9 +51,9 @@ export class VoiceEffects {
     }
 
     this.nodeId = registerNode(this.nodeType, this);
-    // HPF and LPF run inside SamplePlayerProcessor; only remaining main-thread stages live here.
+    // HPF, LPF, and feedback run inside SamplePlayerProcessor; only AM still lives here.
     this.#internalSignalChain = signalChain.filter(
-      (node): node is MainThreadVoiceChainNode => node === 'am' || node === 'feedback',
+      (node): node is MainThreadVoiceChainNode => node === 'am',
     );
 
     this.#outputNode = new GainNode(context, { gain: 1 });
@@ -70,22 +68,15 @@ export class VoiceEffects {
     }
   }
 
-  /**
-   * Each chain entry as the pair of nodes the signal enters and leaves by.
-   * Nodes with an internal path (HarmonicFeedback) expose different faces;
-   * connecting one's input straight to its output would bypass that path.
-   */
+  /** Each remaining main-thread chain entry as the pair of nodes the signal enters and leaves by. */
   #chainStages(): { name: string; in: AudioNode; out: AudioNode }[] {
-    const map: Record<MainThreadVoiceChainNode, AudioNode | HarmonicFeedback | null> = {
-      feedback: this.#feedback,
+    const map: Record<MainThreadVoiceChainNode, AudioNode | null> = {
       am: this.#am_gain,
     };
     return this.#internalSignalChain.map((name) => {
       const node = map[name];
       assert(node, `VoiceEffects: "${name}" not initialized!`);
-      return node instanceof HarmonicFeedback
-        ? { name, in: node.input, out: node.output }
-        : { name, in: node, out: node };
+      return { name, in: node, out: node };
     });
   }
 
@@ -116,10 +107,6 @@ export class VoiceEffects {
   }
 
   #initInternalSignalChainNodes() {
-    if (this.#chainIncludes('feedback')) {
-      this.#feedback = new HarmonicFeedback(this.context);
-    }
-
     if (this.#chainIncludes('am')) {
       this.#am_gain = new GainNode(this.context, { gain: 1 });
       this.#am_lfo = new LFO(this.context);
@@ -130,7 +117,7 @@ export class VoiceEffects {
     }
   }
 
-  /** Retunes the held note's feedback and AM LFO; `heldMidiNote` is null while the voice is free. */
+  /** Retunes the held note's AM LFO; `heldMidiNote` is null while the voice is free. */
   setTransposeSemitones(semitones: number, heldMidiNote: number | null) {
     if (this.#transposeSemitones === semitones) return;
     this.#transposeSemitones = semitones;
@@ -144,9 +131,8 @@ export class VoiceEffects {
   }
 
   /**
-   * Moves feedback and the AM LFO to a played MIDI note; they add the transpose.
-   * A new note restarts feedback decay and the LFO may glide from `glideFromMidiNote`.
-   * With `retuned`, the sounding note only changes pitch.
+   * Moves the AM LFO to a played MIDI note (adding transpose and octave offset).
+   * A new note may glide from `glideFromMidiNote`; `retuned` moves the sounding note.
    */
   followNote(
     midiNote: number,
@@ -158,19 +144,11 @@ export class VoiceEffects {
     },
   ) {
     const { timestamp, glideTime, retuned = false, glideFromMidiNote = null } = options;
-    const transposedMidiNote = transposeMidiNote(midiNote, this.#transposeSemitones);
     const amMidiNote = this.#amMidiNote(midiNote);
     if (retuned) {
-      this.#feedback?.setPitch(transposedMidiNote, 0, timestamp, glideTime);
       this.#am_lfo?.setMusicalNote(amMidiNote, { timestamp, glideTime });
       return;
     }
-
-    this.#feedback?.trigger(transposedMidiNote, {
-      secondsFromNow: Math.max(0, timestamp - this.context.currentTime),
-      glideTime,
-      triggerDecay: true,
-    });
 
     this.#am_lfo?.setMusicalNote(amMidiNote, {
       divisor: 1,
@@ -247,10 +225,6 @@ export class VoiceEffects {
     return this;
   }
 
-  get feedback() {
-    return this.#feedback;
-  }
-
   /** `heldMidiNote` is null while the voice is free; a held note's LFO moves at once. */
   setAMModOctaveOffset(offset: number, heldMidiNote: number | null) {
     assert(
@@ -269,7 +243,6 @@ export class VoiceEffects {
     this.disconnect();
     this.#am_lfo?.dispose();
     this.#am_lfo = null;
-    this.#feedback?.dispose();
     unregisterNode(this.nodeId);
   }
 }

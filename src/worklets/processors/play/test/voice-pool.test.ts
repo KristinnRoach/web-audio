@@ -105,7 +105,9 @@ describe('VoicePool', () => {
     expect(voice.start).toHaveBeenLastCalledWith(60, 0, {
       velocity: undefined,
       tuningMidiNote: 72,
+      transposedMidiNote: 72,
       glideFromTuningMidiNote: 72,
+      glideFromTransposedMidiNote: 72,
       glideSeconds: 0.1,
     });
     slot.markAvailable();
@@ -113,11 +115,13 @@ describe('VoicePool', () => {
     pool.setPitchKeytrack(0, 1);
     noteOn(72, 1, 0.1);
     pool.advance(2);
-    // Keytrack 0 still transposes, and the glide between equal notes is a no-op.
+    // Keytrack 0 holds tuning at the transposed root while transposedMidiNote still tracks the key.
     expect(voice.start.mock.lastCall?.[2]).toEqual({
       velocity: undefined,
       tuningMidiNote: 72,
+      transposedMidiNote: 84,
       glideFromTuningMidiNote: 72,
+      glideFromTransposedMidiNote: 72,
       glideSeconds: 0.1,
     });
     // The node still hears where the note glides from, for its effects.

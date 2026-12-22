@@ -29,6 +29,7 @@ import { SvfFilter } from '@/worklets/shared/dsp/svf-filter.js';
 import { CUTOFF_SMOOTHING_SEC, HPF_Q, LPF_Q } from '@/constants/defaults/BiquadFilter.ts';
 import { clampHz, maxSafeHz, MIN_HZ } from '@/nodes/params/audioparam-utils.ts';
 import { VoiceEnvelopes } from './voice-envelopes.js';
+import { VoiceFeedback } from './voice-feedback.js';
 import { readSource, SincKernel } from '@/worklets/shared/dsp/interpolation-kernels.js';
 import { driftLoopEnd, driftRollInterval, quantizeLoopLength } from './loop-length.js';
 import { PitchLoopGlide } from './pitch-loop-glide.js';
@@ -40,7 +41,8 @@ const CUTOFF_SNAP_HZ = 1e-3;
 // Per-voice effect stage codes (ordered per voiceSignalChain; audio-thread stages only).
 const EFFECT_HPF = 1;
 const EFFECT_LPF = 2;
-const EFFECT_STAGE_CODES = { hpf: EFFECT_HPF, lpf: EFFECT_LPF };
+const EFFECT_FEEDBACK = 3;
+const EFFECT_STAGE_CODES = { hpf: EFFECT_HPF, lpf: EFFECT_LPF, feedback: EFFECT_FEEDBACK };
 const MAX_EFFECT_STAGES = 4;
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
@@ -152,6 +154,7 @@ export class SamplePlayerVoice {
   #tuningCoefficient;
   #velocityGain;
   #pendingRetunes;
+  #pendingTransposedRetunes;
   #targetRegion;
   #playhead;
   #keytrackLoopAmount;
@@ -204,8 +207,10 @@ export class SamplePlayerVoice {
   #effectCount;
   #hasHpf;
   #hasLpf;
+  #hasFeedback;
   #hpf;
   #lpf;
+  #feedback;
   #hpfCutoffTarget;
   #hpfCutoffSmoothed;
   #hpfCutoffCoefficient;
@@ -248,8 +253,9 @@ export class SamplePlayerVoice {
     this.#tuningMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
     this.#tuningCoefficient = 1;
     this.#velocityGain = 1;
-    // Retunes waiting for their frames (setTuningMidiNote), in timestamp order.
+    // Retunes waiting for their frames (setTuningMidiNote / setTransposedMidiNote), in timestamp order.
     this.#pendingRetunes = [];
+    this.#pendingTransposedRetunes = [];
 
     // Gain is unity unless its slot is active; detune adds to the param (see voice-envelopes.js).
     this.envelopes = new VoiceEnvelopes(sampleRate);
@@ -335,9 +341,11 @@ export class SamplePlayerVoice {
     this.#effectCount = 0;
     this.#hasHpf = false;
     this.#hasLpf = false;
+    this.#hasFeedback = false;
     const defaultMaxHz = maxSafeHz(sampleRate);
     this.#hpf = new SvfFilter(sampleRate, 2, { cutoffHz: MIN_HZ, q: HPF_Q });
     this.#lpf = new SvfFilter(sampleRate, 2, { cutoffHz: defaultMaxHz, q: LPF_Q });
+    this.#feedback = new VoiceFeedback(sampleRate);
     this.#hpfCutoffTarget = MIN_HZ;
     this.#hpfCutoffSmoothed = MIN_HZ;
     this.#hpfCutoffCoefficient = onePoleSmoothingCoefficient(CUTOFF_SMOOTHING_SEC, sampleRate);
@@ -416,8 +424,10 @@ export class SamplePlayerVoice {
   start(triggerId, timestamp, options = {}) {
     const {
       tuningMidiNote = DEFAULT_ROOT_MIDI_NOTE,
+      transposedMidiNote = tuningMidiNote,
       velocity = 127,
       glideFromTuningMidiNote,
+      glideFromTransposedMidiNote = glideFromTuningMidiNote,
       glideSeconds = 0,
     } = options;
     this.#tuningMidiNoteTarget = tuningMidiNote;
@@ -428,6 +438,7 @@ export class SamplePlayerVoice {
     );
     this.#tuningCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
     this.#pendingRetunes.length = 0;
+    this.#pendingTransposedRetunes.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
     const wasPlaying = this.isPlaying;
@@ -435,6 +446,12 @@ export class SamplePlayerVoice {
     this.triggerId = triggerId;
     this.#hpf.reset();
     this.#lpf.reset();
+    this.#feedback.trigger(
+      transposedMidiNote,
+      glideFromTransposedMidiNote,
+      glideSeconds,
+      wasPlaying,
+    );
     if (!wasPlaying) {
       this.#hpfCutoffSmoothed = this.#hpfCutoffTarget;
       this.#lpfCutoffSmoothed = this.#lpfCutoffTarget;
@@ -465,6 +482,16 @@ export class SamplePlayerVoice {
       coefficient: onePoleSmoothingCoefficient(glideSeconds, this.sampleRate),
     });
     this.#pendingRetunes.sort((a, b) => a.frame - b.frame);
+  }
+
+  /** Retunes pitch-following voice effects (feedback, AM) to `transposedMidiNote` at `timestamp`. */
+  setTransposedMidiNote(timestamp, transposedMidiNote, glideSeconds = 0) {
+    this.#pendingTransposedRetunes.push({
+      frame: timestamp ? Math.round(timestamp * this.sampleRate) : 0,
+      transposedMidiNote,
+      glideSeconds,
+    });
+    this.#pendingTransposedRetunes.sort((a, b) => a.frame - b.frame);
   }
 
   #setTuningMidiNote(tuningMidiNote) {
@@ -620,6 +647,7 @@ export class SamplePlayerVoice {
     this.#effectCount = 0;
     this.#hasHpf = false;
     this.#hasLpf = false;
+    this.#hasFeedback = false;
     if (chain) {
       for (const name of chain) {
         const code = EFFECT_STAGE_CODES[name];
@@ -627,10 +655,12 @@ export class SamplePlayerVoice {
         this.#effectChain[this.#effectCount++] = code;
         if (code === EFFECT_HPF) this.#hasHpf = true;
         else if (code === EFFECT_LPF) this.#hasLpf = true;
+        else if (code === EFFECT_FEEDBACK) this.#hasFeedback = true;
       }
     }
     this.#hpf.reset();
     this.#lpf.reset();
+    this.#feedback.reset();
   }
 
   /** Sets the highpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
@@ -661,11 +691,32 @@ export class SamplePlayerVoice {
     }
   }
 
+  /** Sets per-voice harmonic feedback amount macro in [0, 1]. */
+  setFeedbackAmount(amount) {
+    this.#feedback.setAmount(amount, this.isPlaying);
+  }
+
+  /** Sets per-voice harmonic feedback decay factor in [0, 1]. */
+  setFeedbackDecay(value) {
+    this.#feedback.setDecay(value);
+  }
+
+  /** Sets per-voice harmonic feedback lowpass cutoff in Hz (100–16000). */
+  setFeedbackLowpassCutoff(hz, smoothingTime) {
+    this.#feedback.setLowpassCutoff(hz, smoothingTime, this.isPlaying);
+  }
+
+  /** Sets per-voice harmonic feedback delay multiplier in [0.25, 4]. */
+  setFeedbackPitchScale(scale, smoothingTime) {
+    this.#feedback.setPitchScale(scale, smoothingTime, this.isPlaying);
+  }
+
   // ===== METHODS =====
 
   reset() {
     this.isPlaying = false;
     this.#pendingRetunes.length = 0;
+    this.#pendingTransposedRetunes.length = 0;
     this.pendingStartFrame = 0;
     this.startFadeFrames = 0;
     this.#clearStop();
@@ -678,6 +729,7 @@ export class SamplePlayerVoice {
     this.timestretch.reset();
     this.#hpf.reset();
     this.#lpf.reset();
+    this.#feedback.reset();
   }
 
   // Loop state each note starts from.
@@ -1371,6 +1423,13 @@ export class SamplePlayerVoice {
         );
         this.#tuningCoefficient = retune.coefficient;
       }
+      while (
+        this.#pendingTransposedRetunes.length > 0 &&
+        frame >= this.#pendingTransposedRetunes[0].frame
+      ) {
+        const retune = this.#pendingTransposedRetunes.shift();
+        this.#feedback.retune(retune.transposedMidiNote, retune.glideSeconds);
+      }
       if (this.tuningMidiNote !== this.#tuningMidiNoteTarget) {
         this.#setTuningMidiNote(
           onePoleSmooth(
@@ -1513,11 +1572,14 @@ export class SamplePlayerVoice {
           loopActive,
         );
       }
+      const feedbackRinging = this.#hasFeedback && this.#feedback.isActive;
       if (this.grains.isSilent) {
         if (this.#effectCount === 0) return this.#halt();
-        // Let the post-filter stop fade ramp any residual filter tail to zero, bringing
-        // any later scheduled stop forward to the source's natural end.
-        this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
+        if (!feedbackRinging) {
+          // Let the post-filter stop fade ramp any residual filter tail to zero, bringing
+          // any later scheduled stop forward to the source's natural end.
+          this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
+        }
       }
       // After #handleBoundary so voice/range reports match the region selected at this edge.
       this.isInPitchLoop = inLoop && loopRegion.isPitchLoop;
@@ -1606,6 +1668,9 @@ export class SamplePlayerVoice {
             : this.#lpfCutoffSmoothed;
           this.#lpf.setCutoff(lpfHz);
         }
+        if (this.#hasFeedback) {
+          this.#feedback.advanceFrame();
+        }
       }
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
@@ -1619,6 +1684,8 @@ export class SamplePlayerVoice {
           if (stage === EFFECT_HPF) finalSample = this.#hpf.processHighpass(finalSample, channel);
           else if (stage === EFFECT_LPF)
             finalSample = this.#lpf.processLowpass(finalSample, channel);
+          else if (stage === EFFECT_FEEDBACK)
+            finalSample = this.#feedback.processChannel(finalSample, channel);
         }
         // Apply note-boundary de-click ramps after voice effects so stops and one-shot
         // ends don't hard-cut residual filter energy to zero.
@@ -1629,6 +1696,9 @@ export class SamplePlayerVoice {
           -1,
           Math.min(1, isFinite(finalSample) ? finalSample : 0),
         );
+      }
+      if (this.grains.isSilent && feedbackRinging && this.#feedback.updateTailSilence()) {
+        this.pendingStopFrame = Math.min(this.pendingStopFrame ?? Infinity, frame);
       }
       this.grains.advance(readRate);
 

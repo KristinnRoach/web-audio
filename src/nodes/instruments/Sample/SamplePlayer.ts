@@ -154,6 +154,11 @@ export class SamplePlayer {
   #grainSpread: number = samplerParams.grainSpread.defaultValue;
   #hpfCutoff: number = samplerParams.highpassFilter.defaultValue;
   #lpfCutoff: number = samplerParams.lowpassFilter.defaultValue;
+  #feedbackAmount: number = samplerParams.feedback.defaultValue;
+  #feedbackDecay: number = samplerParams.feedbackDecay.defaultValue;
+  #feedbackLowpassCutoff: number = samplerParams.feedbackLpf.defaultValue;
+  #feedbackPitchScale: number = samplerParams.feedbackPitch.defaultValue;
+  #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
 
   #syncGainLFOToMidiNote = false;
   #syncPitchLFOToMidiNote = false;
@@ -276,6 +281,21 @@ export class SamplePlayer {
         });
         this.#post({ type: 'voice:setHpfCutoff', value: this.#hpfCutoff, smoothingTime: 0 });
         this.#post({ type: 'voice:setLpfCutoff', value: this.#lpfCutoff, smoothingTime: 0 });
+        this.#post({ type: 'voice:setFeedbackDecay', value: this.#feedbackDecay });
+        this.#post({
+          type: 'voice:setFeedbackLowpassCutoff',
+          value: this.#feedbackLowpassCutoff,
+          smoothingTime: 0,
+        });
+        this.#post({
+          type: 'voice:setFeedbackPitchScale',
+          value: this.#feedbackPitchScale,
+          smoothingTime: 0,
+        });
+        this.#post({
+          type: 'voice:setFeedbackAmount',
+          value: this.#feedbackMode === 'monophonic' ? 0 : this.#feedbackAmount,
+        });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -1597,64 +1617,43 @@ export class SamplePlayer {
   };
 
   setFeedbackDecay(value: number) {
-    this.#outBus.setFeedbackDecay(value);
-    this.#voices.forEach((voice) => {
-      voice.effects.feedback?.setDecay(value);
-    });
+    this.#feedbackDecay = value;
+    this.#outBus?.setFeedbackDecay(value);
+    this.#post({ type: 'voice:setFeedbackDecay', value });
   }
 
   setFeedbackLowpassCutoff(freqHz: number) {
-    this.#outBus.setFeedbackLowpassCutoff(freqHz);
-
-    this.#voices.forEach((voice) => {
-      voice.effects.feedback?.setLowpassCutoff(freqHz);
-    });
+    this.#feedbackLowpassCutoff = freqHz;
+    this.#outBus?.setFeedbackLowpassCutoff(freqHz);
+    this.#post({ type: 'voice:setFeedbackLowpassCutoff', value: freqHz });
   }
 
   // === FEEDBACK ===
 
   setFeedbackAmount = (amount: number) => {
     amount = clamp(amount, 0, 1);
+    this.#feedbackAmount = amount;
     if (this.#feedbackMode === 'monophonic' || this.#feedbackMode === 'double-trouble') {
-      this.#outBus.setFeedbackAmount(amount);
+      this.#outBus?.setFeedbackAmount(amount);
     }
 
     if (this.#feedbackMode === 'polyphonic' || this.#feedbackMode === 'double-trouble') {
-      this.#voices.forEach((voice) => {
-        voice.effects.feedback?.setAmountMacro(amount);
-      });
+      this.#post({ type: 'voice:setFeedbackAmount', value: amount });
     }
   };
 
-  #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
-
   setFeedbackMode(mode: 'monophonic' | 'polyphonic' | 'double-trouble') {
     this.#feedbackMode = mode;
-
-    if (mode === 'monophonic') {
-      let currAmount = this.#voices[0].effects.feedback?.currentAmount ?? 0;
-      this.#voices.forEach((voice) => {
-        voice.effects.feedback?.setAmountMacro(0);
-      });
-      this.#outBus.setFeedbackAmount(currAmount);
-    } else if (mode === 'polyphonic') {
-      const monoFx = this.#outBus.getFeedback();
-      const currAmount = monoFx.currentAmount;
-
-      this.#outBus.setFeedbackAmount(0);
-
-      this.#voices.forEach((voice) => {
-        voice.effects.feedback?.setAmountMacro(currAmount);
-      });
-    }
+    const monoAmount = mode === 'polyphonic' ? 0 : this.#feedbackAmount;
+    const polyAmount = mode === 'monophonic' ? 0 : this.#feedbackAmount;
+    this.#outBus?.setFeedbackAmount(monoAmount);
+    this.#post({ type: 'voice:setFeedbackAmount', value: polyAmount });
   }
 
   setFeedbackPitchScale(value: number) {
-    this.#outBus.setFeedbackPitchScale(value);
-
-    this.#voices.forEach((voice) => {
-      voice.effects.feedback?.setDelayMultiplier(value);
-    });
+    this.#feedbackPitchScale = value;
+    this.#outBus?.setFeedbackPitchScale(value);
+    this.#post({ type: 'voice:setFeedbackPitchScale', value });
   }
 
   /* === PUBLIC GETTERS === */

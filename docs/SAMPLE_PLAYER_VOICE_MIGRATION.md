@@ -19,8 +19,8 @@ Steps 1–5 (including 4a and 4b) are merged. Each remaining step is one or more
 - [x] 5. Pitch settings on the audio thread; it computes every note's rate ([#189](https://github.com/KristinnRoach/web-audio/pull/189)).
 - [x] 4b. Voice state mirror into plain records on `SamplePlayer`; `SampleVoice` keeps only its effect chain and is renamed `VoiceEffects` ([#190](https://github.com/KristinnRoach/web-audio/pull/190)).
 - [ ] 6. Port per-voice effects (`VoiceEffects`) into the engine, one PR each:
-  - [x] Filters (HPF/LPF in the voice engine; dropped `outputs[2i + 1]`). _(Interim: engine filters run before remaining main-thread `am`/`feedback` until those stages move into the engine.)_
-  - [ ] Feedback.
+  - [x] Filters (HPF/LPF in the voice engine; dropped `outputs[2i + 1]`).
+  - [x] Feedback (per-voice harmonic feedback reusing `FeedbackDelay.js`; restores `hpf → feedback → lpf` order in the engine). _(Interim: remaining main-thread `am` still runs after engine stages until ported.)_
   - [ ] AM.
 - [ ] 7. Mix voices in the processor; single stereo output. Delete `VoiceEffects`.
 
@@ -30,7 +30,7 @@ Steps 1–5 (including 4a and 4b) are merged. Each remaining step is one or more
 - Step 4a (done): `SampleVoicePool`, the same setting posted once per voice, a second `pool:allNotesOff` on each load.
 - Step 4b (done): the one-voice processor a lone `SampleVoice` made, its standalone note path (`trigger`, `release`, `stop`, `voice:release`) and its message bus.
 - Step 5 (done): fallback rate round trip (`pitchId`, `noteId`), shared-pitch shortcut in `noteOn`.
-- Step 6: per-voice `BiquadFilterNode`s, `outputs[2i + 1]` filter-envelope control outputs, and `VoiceEffects.getParam` (filters, done); AM and feedback following note reports on the main thread.
+- Step 6: per-voice `BiquadFilterNode`s, `outputs[2i + 1]` filter-envelope control outputs, and `VoiceEffects.getParam` (filters, done); per-voice `HarmonicFeedback` nodes and main-thread feedback note-following (feedback, done); AM following note reports on the main thread.
 
 ## Open
 
