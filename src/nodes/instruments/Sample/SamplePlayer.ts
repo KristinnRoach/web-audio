@@ -616,7 +616,7 @@ export class SamplePlayer {
       );
     }
     this.#amWaveform = resolved;
-    this.#amDutyCycle = resolved === 'pulse' ? customWaveOptions.dutyCycle : undefined;
+    this.#amDutyCycle = resolved === 'pulse' ? (customWaveOptions.dutyCycle ?? 0.5) : undefined;
     this.#post({
       type: 'voice:setAmWaveform',
       value: resolved,

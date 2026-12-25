@@ -22,7 +22,7 @@ Steps 1–5 (including 4a and 4b) are merged. Each remaining step is one or more
   - [x] Filters (HPF/LPF in the voice engine; dropped `outputs[2i + 1]`).
   - [x] Feedback (per-voice harmonic feedback reusing `FeedbackDelay.js`; restores `hpf → feedback → lpf` order in the engine).
   - [x] AM (per-voice PolyBLEP oscillator in `shared/dsp/oscillator.js` + `VoiceAm`; restores `am → hpf → feedback → lpf` order in the engine and removes main-thread AM note-following).
-- [ ] 7. Mix voices in the processor; single stereo output. Delete `VoiceEffects`.
+- [ ] 7. Mix voices in the processor; single stereo output. Delete `VoiceEffects` (move duplicate `voiceSignalChain` rejection from `VoiceEffects.ts` into `SamplePlayer` first).
 
 ## Removed along the way
 

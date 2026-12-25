@@ -1393,7 +1393,15 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       value: 'sawtooth',
     });
 
-    // Unsupported waveforms warn and fall back to pulse.
+    // Selecting pulse without a dutyCycle resets to 0.5 instead of keeping the earlier 0.25.
+    player.setModulationWaveform('AM', 'pulse');
+    expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
+      type: 'voice:setAmWaveform',
+      value: 'pulse',
+      dutyCycle: 0.5,
+    });
+
+    // Unsupported waveforms warn and fall back to pulse (default dutyCycle 0.5).
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       player.setModulationWaveform('AM', 'supersaw');
@@ -1401,6 +1409,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
         type: 'voice:setAmWaveform',
         value: 'pulse',
+        dutyCycle: 0.5,
       });
     } finally {
       warn.mockRestore();
