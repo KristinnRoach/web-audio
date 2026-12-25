@@ -14,6 +14,8 @@ const envelopes = !!process.env.SAMPLE_PLAYER_ENVELOPES;
 const filters = !!process.env.SAMPLE_PLAYER_FILTERS;
 // Set to time per-voice harmonic feedback active on every voice.
 const feedback = !!process.env.SAMPLE_PLAYER_FEEDBACK;
+// Set to time per-voice AM active on every voice.
+const am = !!process.env.SAMPLE_PLAYER_AM;
 const loopShape = {
   points: [
     { time: 0, value: 0 },
@@ -32,6 +34,7 @@ it.skipIf(!process.env.SAMPLE_PLAYER_TIMING).each(renderScenarios)(
       Array.from({ length: 16 }, (_, i) => createRenderScenario(scenario, i)),
     );
     const chain = [
+      ...(am ? ['am'] : []),
       ...(filters ? ['hpf'] : []),
       ...(feedback ? ['feedback'] : []),
       ...(filters ? ['lpf'] : []),
@@ -67,6 +70,17 @@ it.skipIf(!process.env.SAMPLE_PLAYER_TIMING).each(renderScenarios)(
           data: { type: 'voice:setFeedbackPitchScale', value: 1, smoothingTime: 0 },
         } as MessageEvent);
       }
+      if (am) {
+        processor.port.onmessage?.({
+          data: { type: 'voice:setAmWaveform', value: 'pulse' },
+        } as MessageEvent);
+        processor.port.onmessage?.({
+          data: { type: 'voice:setAmOctaveOffset', value: 1, smoothingTime: 0 },
+        } as MessageEvent);
+        processor.port.onmessage?.({
+          data: { type: 'voice:setAmDepth', value: 0.7, smoothingTime: 0 },
+        } as MessageEvent);
+      }
       if (!envelopes) continue;
       for (const target of ['gain', 'detune', 'pan', 'filter']) {
         processor.port.onmessage?.({
@@ -99,6 +113,7 @@ it.skipIf(!process.env.SAMPLE_PLAYER_TIMING).each(renderScenarios)(
         envelopes,
         filters,
         feedback,
+        am,
         voices: 16,
         sampleRate: TEST_SAMPLE_RATE,
         quantum: QUANTUM,

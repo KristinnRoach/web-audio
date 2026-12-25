@@ -4,7 +4,7 @@ import { copyChannelData } from '@/utils/audiodata/copyChannelData';
 import { Message, MessageHandler } from '@/events';
 import { trimAudioBuffer, type FadeMs } from '@/utils/audiodata/process/trimBuffer';
 import { resampleAudioBuffer } from '@/utils/audiodata/convert/resampleAudioBuffer';
-import { clamp, assert } from '@/utils';
+import { clamp, assert, mapToRange } from '@/utils';
 
 import {
   preProcessAudioBuffer,
@@ -55,6 +55,15 @@ import {
 } from './sample-envelope-policy';
 
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
+
+type AmWaveform = 'sine' | 'triangle' | 'sawtooth' | 'square' | 'pulse';
+const SUPPORTED_AM_WAVEFORMS: ReadonlySet<string> = new Set<AmWaveform>([
+  'sine',
+  'triangle',
+  'sawtooth',
+  'square',
+  'pulse',
+]);
 
 export type TimestretchMode = 'off' | 'period';
 /** Experimental: for comparing source interpolation by ear, may be removed. */
@@ -159,6 +168,10 @@ export class SamplePlayer {
   #feedbackLowpassCutoff: number = samplerParams.feedbackLpf.defaultValue;
   #feedbackPitchScale: number = samplerParams.feedbackPitch.defaultValue;
   #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
+  #amDepth: number = samplerParams.amMod.defaultValue;
+  #amOctaveOffset: number = samplerParams.amModOctaveOffset.defaultValue;
+  #amWaveform: AmWaveform = 'pulse';
+  #amDutyCycle?: number;
 
   #syncGainLFOToMidiNote = false;
   #syncPitchLFOToMidiNote = false;
@@ -241,9 +254,6 @@ export class SamplePlayer {
 
         this.#post({ type: 'pool:setLegato', value: this.#legato });
         this.#post({ type: 'pool:setTransposeSemitones', value: this.#transposeSemitones });
-        this.#voices.forEach((voice) =>
-          voice.effects.setTransposeSemitones(this.#transposeSemitones, null),
-        );
         this.#outBus.setTransposeSemitones(this.#transposeSemitones, null);
         this.#post({ type: 'pool:setPitchKeytrack', value: this.#pitchKeytrack });
         if (this.#interpolationMode !== null) {
@@ -302,6 +312,17 @@ export class SamplePlayer {
         this.#outBus.setFeedbackAmount(
           this.#feedbackMode === 'polyphonic' ? 0 : this.#feedbackAmount,
         );
+        this.#post({
+          type: 'voice:setAmWaveform',
+          value: this.#amWaveform,
+          ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
+        });
+        this.#post({
+          type: 'voice:setAmOctaveOffset',
+          value: this.#amOctaveOffset,
+          smoothingTime: 0,
+        });
+        this.#post({ type: 'voice:setAmDepth', value: this.#amDepth, smoothingTime: 0 });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -463,7 +484,7 @@ export class SamplePlayer {
     const voiceId = voice.effects.nodeId;
 
     switch (type) {
-      // The pool picked this voice on the audio thread; its effects follow from here.
+      // The pool picked this voice on the audio thread; bus and synced LFOs follow from here.
       case 'voice:started': {
         // Stolen: the note it held ends without a report of its own.
         if (voice.midiNote !== null) this.#voiceStopped(voice);
@@ -478,18 +499,12 @@ export class SamplePlayer {
           glideFromMidiNote,
           glideTime,
         });
-        voice.effects.followNote(midiNote, { timestamp, glideTime, glideFromMidiNote });
         return;
       }
 
       case 'voice:retuned':
         if (voice.midiNote === null) return;
         voice.midiNote = report.midiNote;
-        voice.effects.followNote(report.midiNote, {
-          timestamp: report.timestamp,
-          glideTime: report.glideTime,
-          retuned: true,
-        });
         this.#followNote(report, true);
         return this.#emitFrom(voice, type, { voiceId, ...report });
 
@@ -559,20 +574,54 @@ export class SamplePlayer {
 
   /* === LFOs === */
 
-  setModulationDepth = (modType: 'AM' | 'FM', depth: number) =>
-    this.#voices.forEach((v) => v.effects.setModulationDepth(modType, depth));
+  setModulationDepth = (modType: 'AM' | 'FM', depth: number) => {
+    if (modType === 'FM') {
+      console.warn('SamplePlayer: FM modulation not implemented yet');
+      return;
+    }
+    const safeDepth = mapToRange(depth, 0, 1, 0, 1, {
+      warn: true,
+      name: 'SamplePlayer.setModulationDepth',
+    });
+    this.#amDepth = safeDepth;
+    this.#post({ type: 'voice:setAmDepth', value: safeDepth });
+  };
 
-  setAMModOctaveOffset = (offset: number) =>
-    this.#voices.forEach((v) => v.effects.setAMModOctaveOffset(offset, v.midiNote));
+  setAMModOctaveOffset = (offset: number) => {
+    assert(
+      offset >= samplerParams.amModOctaveOffset.min &&
+        offset <= samplerParams.amModOctaveOffset.max,
+      `AM modulation octave offset must be between ${samplerParams.amModOctaveOffset.min} and ${samplerParams.amModOctaveOffset.max}`,
+    );
+    this.#amOctaveOffset = offset;
+    this.#post({ type: 'voice:setAmOctaveOffset', value: offset });
+  };
 
   setModulationWaveform(
     modType: 'AM' | 'FM' = 'AM',
     waveform: CustomLibWaveform | OscillatorType | PeriodicWave = 'triangle',
     customWaveOptions: WaveformOptions = {},
   ) {
-    this.#voices.forEach((v) =>
-      v.effects.setModulationWaveform(modType, waveform, customWaveOptions),
-    );
+    if (modType === 'FM') {
+      console.info('SamplePlayer: FM modulation not implemented yet');
+      return;
+    }
+    let resolved: AmWaveform = 'pulse';
+    if (typeof waveform === 'string' && SUPPORTED_AM_WAVEFORMS.has(waveform)) {
+      resolved = waveform as AmWaveform;
+    } else {
+      const label = typeof waveform === 'string' ? `"${waveform}"` : 'PeriodicWave';
+      console.warn(
+        `SamplePlayer: AM waveform ${label} is not supported in the voice engine; falling back to "pulse".`,
+      );
+    }
+    this.#amWaveform = resolved;
+    this.#amDutyCycle = resolved === 'pulse' ? customWaveOptions.dutyCycle : undefined;
+    this.#post({
+      type: 'voice:setAmWaveform',
+      value: resolved,
+      ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
+    });
   }
 
   syncLFOsToNoteFreq(lfoId: 'gain-lfo' | 'pitch-lfo', enabled: boolean) {
@@ -852,7 +901,6 @@ export class SamplePlayer {
   #applyTranspose(): this {
     const semitones = this.#transposeSemitones;
     this.#post({ type: 'pool:setTransposeSemitones', value: semitones });
-    this.#voices.forEach((voice) => voice.effects.setTransposeSemitones(semitones, voice.midiNote));
     const lastMidiNote = this.#lastPlayedMidiNote;
     if (lastMidiNote !== null) this.#syncLFOsToMidiNote(transposeMidiNote(lastMidiNote, semitones));
     this.#outBus?.setTransposeSemitones(semitones, lastMidiNote);

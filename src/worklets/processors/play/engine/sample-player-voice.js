@@ -30,6 +30,7 @@ import { CUTOFF_SMOOTHING_SEC, HPF_Q, LPF_Q } from '@/constants/defaults/BiquadF
 import { clampHz, maxSafeHz, MIN_HZ } from '@/nodes/params/audioparam-utils.ts';
 import { VoiceEnvelopes } from './voice-envelopes.js';
 import { VoiceFeedback } from './voice-feedback.js';
+import { VoiceAm } from './voice-am.js';
 import { readSource, SincKernel } from '@/worklets/shared/dsp/interpolation-kernels.js';
 import { driftLoopEnd, driftRollInterval, quantizeLoopLength } from './loop-length.js';
 import { PitchLoopGlide } from './pitch-loop-glide.js';
@@ -38,11 +39,17 @@ import { PitchLoopGlide } from './pitch-loop-glide.js';
 const TUNING_SNAP_SEMITONES = 1e-6;
 // Snap smoothed filter cutoffs once within this distance in Hz.
 const CUTOFF_SNAP_HZ = 1e-3;
-// Per-voice effect stage codes (ordered per voiceSignalChain; audio-thread stages only).
+// Per-voice effect stage codes (ordered per voiceSignalChain).
 const EFFECT_HPF = 1;
 const EFFECT_LPF = 2;
 const EFFECT_FEEDBACK = 3;
-const EFFECT_STAGE_CODES = { hpf: EFFECT_HPF, lpf: EFFECT_LPF, feedback: EFFECT_FEEDBACK };
+const EFFECT_AM = 4;
+const EFFECT_STAGE_CODES = {
+  hpf: EFFECT_HPF,
+  lpf: EFFECT_LPF,
+  feedback: EFFECT_FEEDBACK,
+  am: EFFECT_AM,
+};
 const MAX_EFFECT_STAGES = 4;
 
 const DEFAULT_PITCH_CUTOFF_SECONDS = 1 / 32.703;
@@ -207,9 +214,11 @@ export class SamplePlayerVoice {
   #hasHpf;
   #hasLpf;
   #hasFeedback;
+  #hasAm;
   #hpf;
   #lpf;
   #feedback;
+  #am;
   #hpfCutoffTarget;
   #hpfCutoffSmoothed;
   #hpfCutoffCoefficient;
@@ -340,10 +349,12 @@ export class SamplePlayerVoice {
     this.#hasHpf = false;
     this.#hasLpf = false;
     this.#hasFeedback = false;
+    this.#hasAm = false;
     const defaultMaxHz = maxSafeHz(sampleRate);
     this.#hpf = new SvfFilter(sampleRate, 2, { cutoffHz: MIN_HZ, q: HPF_Q });
     this.#lpf = new SvfFilter(sampleRate, 2, { cutoffHz: defaultMaxHz, q: LPF_Q });
     this.#feedback = new VoiceFeedback(sampleRate, false);
+    this.#am = new VoiceAm(sampleRate, false);
     this.#hpfCutoffTarget = MIN_HZ;
     this.#hpfCutoffSmoothed = MIN_HZ;
     this.#hpfCutoffCoefficient = onePoleSmoothingCoefficient(CUTOFF_SMOOTHING_SEC, sampleRate);
@@ -449,6 +460,7 @@ export class SamplePlayerVoice {
       glideSeconds,
       wasPlaying,
     );
+    this.#am.trigger(transposedMidiNote, glideFromTransposedMidiNote, glideSeconds, wasPlaying);
     if (!wasPlaying) {
       this.#hpfCutoffSmoothed = this.#hpfCutoffTarget;
       this.#lpfCutoffSmoothed = this.#lpfCutoffTarget;
@@ -473,7 +485,7 @@ export class SamplePlayerVoice {
 
   /**
    * Retunes the sounding note at `timestamp`, gliding in semitones with a `glideSeconds` time constant.
-   * When `transposedMidiNote` is given, pitch-following voice effects (feedback) retune with it.
+   * When `transposedMidiNote` is given, pitch-following voice effects (feedback, AM) retune with it.
    */
   setTuningMidiNote(timestamp, tuningMidiNote, glideSeconds = 0, transposedMidiNote) {
     this.#pendingRetunes.push({
@@ -634,12 +646,13 @@ export class SamplePlayerVoice {
     this.#spawnedGrainPower = spawnedGrainPower(this.#grainShape, this.#grainSpread);
   }
 
-  /** Sets the ordered per-voice audio-thread effect stages (unknown/main-thread stages are ignored). */
+  /** Sets the ordered per-voice audio-thread effect stages (unknown stages are ignored). */
   setEffectChain(chain) {
     this.#effectCount = 0;
     this.#hasHpf = false;
     this.#hasLpf = false;
     this.#hasFeedback = false;
+    this.#hasAm = false;
     if (chain) {
       for (const name of chain) {
         const code = EFFECT_STAGE_CODES[name];
@@ -648,12 +661,15 @@ export class SamplePlayerVoice {
         if (code === EFFECT_HPF) this.#hasHpf = true;
         else if (code === EFFECT_LPF) this.#hasLpf = true;
         else if (code === EFFECT_FEEDBACK) this.#hasFeedback = true;
+        else if (code === EFFECT_AM) this.#hasAm = true;
       }
     }
     this.#hpf.reset();
     this.#lpf.reset();
     this.#feedback.reset();
     this.#feedback.setEnabled(this.#hasFeedback);
+    this.#am.reset();
+    this.#am.setEnabled(this.#hasAm);
   }
 
   /** Sets the highpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
@@ -704,6 +720,21 @@ export class SamplePlayerVoice {
     this.#feedback.setPitchScale(scale, smoothingTime, this.isPlaying);
   }
 
+  /** Sets per-voice AM depth in [0, 1] (mapped to [0, 0.95]; 0 bypasses). */
+  setAmDepth(depth, smoothingTime) {
+    this.#am.setDepth(depth, smoothingTime, this.isPlaying);
+  }
+
+  /** Sets per-voice AM octave offset (-4 to 3). */
+  setAmOctaveOffset(octaves, smoothingTime) {
+    this.#am.setOctaveOffset(octaves, smoothingTime, this.isPlaying);
+  }
+
+  /** Sets per-voice AM oscillator waveform and optional pulse duty cycle. */
+  setAmWaveform(waveform, dutyCycle) {
+    this.#am.setWaveform(waveform, dutyCycle);
+  }
+
   // ===== METHODS =====
 
   reset() {
@@ -722,6 +753,7 @@ export class SamplePlayerVoice {
     this.#hpf.reset();
     this.#lpf.reset();
     this.#feedback.reset();
+    this.#am.reset();
   }
 
   // Loop state each note starts from.
@@ -1416,6 +1448,7 @@ export class SamplePlayerVoice {
         this.#tuningCoefficient = retune.coefficient;
         if (retune.transposedMidiNote !== undefined) {
           this.#feedback.retune(retune.transposedMidiNote, retune.glideSeconds);
+          this.#am.retune(retune.transposedMidiNote, retune.glideSeconds);
         }
       }
       if (this.tuningMidiNote !== this.#tuningMidiNoteTarget) {
@@ -1656,6 +1689,9 @@ export class SamplePlayerVoice {
         if (this.#hasFeedback) {
           this.#feedback.advanceFrame();
         }
+        if (this.#hasAm) {
+          this.#am.advanceFrame();
+        }
       }
       // Generate output for each channel
       for (let channel = 0; channel < numChannels; channel++) {
@@ -1666,7 +1702,9 @@ export class SamplePlayerVoice {
         let finalSample = mixed * velocityGain * envelopeGain * masterGain;
         for (let i = 0; i < this.#effectCount; i++) {
           const stage = this.#effectChain[i];
-          if (stage === EFFECT_HPF) finalSample = this.#hpf.processHighpass(finalSample, channel);
+          if (stage === EFFECT_AM) finalSample = this.#am.processChannel(finalSample);
+          else if (stage === EFFECT_HPF)
+            finalSample = this.#hpf.processHighpass(finalSample, channel);
           else if (stage === EFFECT_LPF)
             finalSample = this.#lpf.processLowpass(finalSample, channel);
           else if (stage === EFFECT_FEEDBACK)
