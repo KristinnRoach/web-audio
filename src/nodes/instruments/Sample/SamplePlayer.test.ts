@@ -50,8 +50,6 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
   expect(player.getLoopPitchPeriods()).toEqual(
     [60, 48, 36, 24, 12].map((i) => expect.closeTo(NOTE_PERIODS[i], 6)),
   );
-  const { VoiceEffects } = await import('./VoiceEffects');
-  const setTransposeSemitones = vi.spyOn(VoiceEffects.prototype, 'setTransposeSemitones');
   player.setLoopPitchQuantization({ scale: [2], lowestOctave: 0, highestOctave: 5 });
 
   const { report, ofType } = await initTestPlayer(player);
@@ -84,7 +82,6 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
     // The transpose carries quantized loops; rebuilding the periods too would shift them twice.
     player.transpose(2);
     expect(periodsPosted()).toHaveLength(2);
-    expect(setTransposeSemitones).toHaveBeenLastCalledWith(2, null);
     expect(ofType('pool:setTransposeSemitones').at(-1)).toEqual({
       type: 'pool:setTransposeSemitones',
       value: 2,
@@ -93,9 +90,15 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
 
     // Fine tune sums with transpose instead of replacing it.
     player.fineTune(-50);
-    expect(setTransposeSemitones).toHaveBeenLastCalledWith(1.5, null);
+    expect(ofType('pool:setTransposeSemitones').at(-1)).toEqual({
+      type: 'pool:setTransposeSemitones',
+      value: 1.5,
+    });
     player.transpose(-1);
-    expect(setTransposeSemitones).toHaveBeenLastCalledWith(-1.5, null);
+    expect(ofType('pool:setTransposeSemitones').at(-1)).toEqual({
+      type: 'pool:setTransposeSemitones',
+      value: -1.5,
+    });
 
     // Synced LFOs follow voices reported by the processor;
     // play() without a sounding voice (e.g. no sample loaded or future-scheduled) does not move them.
@@ -157,7 +160,6 @@ it('sends loop quantize periods on quantization updates but not on transpose', a
   } finally {
     player.dispose();
     expect(() => player.setLoopEnabled(false)).not.toThrow();
-    setTransposeSemitones.mockRestore();
     vi.unstubAllGlobals();
   }
 });
@@ -174,8 +176,6 @@ it('replays settings made before init to the processor and voices', async () => 
     },
   );
   const { SamplePlayer } = await import('./SamplePlayer');
-  const { VoiceEffects } = await import('./VoiceEffects');
-  const setTransposeSemitones = vi.spyOn(VoiceEffects.prototype, 'setTransposeSemitones');
   const context = Object.assign(new EventTarget(), { currentTime: 0 });
   const player = new SamplePlayer({ context: context as unknown as AudioContext, polyphony: 2 });
 
@@ -194,16 +194,11 @@ it('replays settings made before init to the processor and voices', async () => 
     expect(ofType('voice:setTimestretchMode')).toEqual([
       { type: 'voice:setTimestretchMode', value: 'period' },
     ]);
-    expect(setTransposeSemitones.mock.calls).toEqual([
-      [1.5, null],
-      [1.5, null],
-    ]);
     expect(ofType('pool:setTransposeSemitones')).toEqual([
       { type: 'pool:setTransposeSemitones', value: 1.5 },
     ]);
   } finally {
     player.dispose();
-    setTransposeSemitones.mockRestore();
     vi.unstubAllGlobals();
   }
 });
@@ -982,13 +977,21 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(loop()).toHaveLength(count);
   });
 
-  it('applies a transpose set before init to the processor and the voice effects', async () => {
-    const { player, ofType } = await setup((player) => player.transpose(12));
+  it('applies a transpose set before init to the processor and voice start options', async () => {
+    const { player, slots, ofType } = await setup((player) => player.transpose(12));
     expect(ofType('pool:setTransposeSemitones')[0].value).toBe(12);
+    expect(ofType('voice:setAmOctaveOffset')[0]).toEqual({
+      type: 'voice:setAmOctaveOffset',
+      value: 1,
+    });
+    const start = vi.spyOn(slots[0].voice, 'start');
     player.play(60);
-    // The AM LFO sits an octave above the sounding note by default.
-    const amNotes = getTestLFOs().flatMap((lfo) => lfo.setMusicalNote.mock.calls.map(([n]) => n));
-    expect(amNotes).toContain(84);
+    // VoicePool forwards transposedMidiNote = 72 to voice effects (feedback, AM).
+    expect(start).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      expect.objectContaining({ tuningMidiNote: 72, transposedMidiNote: 72 }),
+    );
   });
 
   it('schedules both loop edges at one event time even if the audio clock advances', async () => {
@@ -1340,5 +1343,78 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setLoopUntilRelease')).toEqual([
       { type: 'voice:setLoopUntilRelease', value: false },
     ]);
+  });
+
+  it('replays pre-init AM settings and routes AM controls to the processor', async () => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('AudioContext', class {});
+    vi.stubGlobal('AudioWorkletNode', class {});
+    vi.stubGlobal(
+      'GainNode',
+      class {
+        connect() {}
+        disconnect() {}
+      },
+    );
+    const { SamplePlayer } = await import('./SamplePlayer');
+    const context = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      sampleRate: 48000,
+      destination: {},
+    }) as unknown as AudioContext;
+
+    player = new SamplePlayer({ context, polyphony: 2 });
+    player.setModulationDepth('AM', 0.6);
+    player.setAMModOctaveOffset(-2);
+    player.setModulationWaveform('AM', 'pulse', { dutyCycle: 0.25 });
+
+    const { ofType } = await initTestPlayer(player);
+    expect(ofType('voice:setAmDepth')).toEqual([{ type: 'voice:setAmDepth', value: 0.6 }]);
+    expect(ofType('voice:setAmOctaveOffset')).toEqual([
+      { type: 'voice:setAmOctaveOffset', value: -2 },
+    ]);
+    expect(ofType('voice:setAmWaveform')).toEqual([
+      { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.25 },
+    ]);
+
+    player.setModulationDepth('AM', 0.3);
+    player.setAMModOctaveOffset(3);
+    player.setModulationWaveform('AM', 'sawtooth');
+    expect(ofType('voice:setAmDepth').at(-1)).toEqual({ type: 'voice:setAmDepth', value: 0.3 });
+    expect(ofType('voice:setAmOctaveOffset').at(-1)).toEqual({
+      type: 'voice:setAmOctaveOffset',
+      value: 3,
+    });
+    expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
+      type: 'voice:setAmWaveform',
+      value: 'sawtooth',
+    });
+
+    // Selecting pulse without a dutyCycle resets to 0.5 instead of keeping the earlier 0.25.
+    player.setModulationWaveform('AM', 'pulse');
+    expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
+      type: 'voice:setAmWaveform',
+      value: 'pulse',
+      dutyCycle: 0.5,
+    });
+
+    // Unsupported waveforms warn and fall back to pulse (default dutyCycle 0.5).
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      player.setModulationWaveform('AM', 'supersaw');
+      expect(warn).toHaveBeenCalledOnce();
+      expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
+        type: 'voice:setAmWaveform',
+        value: 'pulse',
+        dutyCycle: 0.5,
+      });
+    } finally {
+      warn.mockRestore();
+    }
+
+    // Out-of-range octave offsets throw as before.
+    const amPlayer = player;
+    expect(() => amPlayer.setAMModOctaveOffset(4)).toThrow('AM modulation octave offset');
+    expect(() => amPlayer.setAMModOctaveOffset(-5)).toThrow('AM modulation octave offset');
   });
 });

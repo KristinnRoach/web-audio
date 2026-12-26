@@ -255,6 +255,18 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
       case 'voice:setFeedbackPitchScale':
         voice.setFeedbackPitchScale(value, data.smoothingTime);
         break;
+
+      case 'voice:setAmDepth':
+        voice.setAmDepth(value);
+        break;
+
+      case 'voice:setAmOctaveOffset':
+        voice.setAmOctaveOffset(value);
+        break;
+
+      case 'voice:setAmWaveform':
+        voice.setAmWaveform(value, data.dutyCycle);
+        break;
     }
   }
 

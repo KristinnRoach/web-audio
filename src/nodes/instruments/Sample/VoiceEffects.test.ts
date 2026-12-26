@@ -1,25 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 
-const effects = vi.hoisted(() => ({
-  setMusicalNote: vi.fn(),
-}));
-
-vi.mock('@/nodes/modulators/LFO/LFO', () => ({
-  LFO: class {
-    setWaveform() {}
-    setDepth() {}
-    connect() {}
-    setMusicalNote = effects.setMusicalNote;
-  },
-}));
-
 class FakeNode {
   gain = {};
-  frequency = {};
-  detune = {};
-  Q = {};
-  connect() {}
-  disconnect() {}
+  connect = vi.fn();
+  disconnect = vi.fn();
 }
 
 beforeEach(() => {
@@ -27,7 +11,6 @@ beforeEach(() => {
   vi.stubGlobal('AudioContext', class {});
   vi.stubGlobal('AudioWorkletNode', class {});
   vi.stubGlobal('GainNode', FakeNode);
-  vi.stubGlobal('BiquadFilterNode', FakeNode);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -53,32 +36,12 @@ it('unregisters itself when wiring fails', async () => {
   expect(getNodesByType('sample-voice')).toHaveLength(before);
 });
 
-it('wires its processor output and follows notes with transpose', async () => {
+it('wires its processor output as a passthrough to out', async () => {
   const { VoiceEffects } = await import('./VoiceEffects');
   const worklet = { connect: vi.fn() };
   const voice = new VoiceEffects(context, worklet as never, 1, ['am', 'feedback', 'lpf']);
   const stages = voice.getGainStages();
-  expect(Object.keys(stages)).toEqual(['worklet', 'am', 'out']);
+  expect(Object.keys(stages)).toEqual(['worklet', 'out']);
   expect(worklet.connect.mock.calls).toEqual([[stages.worklet, 1]]);
-
-  // No held note: only the offset is kept.
-  effects.setMusicalNote.mockClear();
-  voice.setTransposeSemitones(2, null);
-  expect(effects.setMusicalNote).not.toHaveBeenCalled();
-
-  // The AM LFO sits an octave above the sounding note by default.
-  voice.followNote(60, { timestamp: 1, glideTime: 0.2, glideFromMidiNote: 55 });
-  expect(effects.setMusicalNote).toHaveBeenLastCalledWith(74, {
-    divisor: 1,
-    glideTime: 0.2,
-    glideFromMidiNote: 69,
-    timestamp: 1,
-  });
-
-  // A retune moves the sounding note without retriggering.
-  voice.followNote(64, { timestamp: 2, glideTime: 0.1, retuned: true });
-  expect(effects.setMusicalNote).toHaveBeenLastCalledWith(78, { timestamp: 2, glideTime: 0.1 });
-
-  voice.setTransposeSemitones(-3, 64);
-  expect(effects.setMusicalNote).toHaveBeenLastCalledWith(73, { timestamp: 0, glideTime: 0.01 });
+  expect((stages.worklet as unknown as FakeNode).connect.mock.calls).toEqual([[stages.out]]);
 });

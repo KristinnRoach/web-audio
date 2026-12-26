@@ -44,6 +44,10 @@ import {
   type SampleVoiceChainNode,
 } from './VoiceEffects';
 import type { SamplePlayerWorkletAudioParamKey } from '@/worklets/processors/play/sample-player-paramdescriptors';
+import {
+  isSupportedOscillatorWaveform,
+  type OscillatorWaveform,
+} from '@/worklets/shared/dsp/oscillator.js';
 import { detectPitchPeriods } from '@/utils/audiodata/pitchDetection/pitchPeriods';
 import {
   SAMPLE_ENVELOPE_IDS,
@@ -159,6 +163,10 @@ export class SamplePlayer {
   #feedbackLowpassCutoff: number = samplerParams.feedbackLpf.defaultValue;
   #feedbackPitchScale: number = samplerParams.feedbackPitch.defaultValue;
   #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
+  #amDepth: number = samplerParams.amMod.defaultValue;
+  #amOctaveOffset: number = samplerParams.amModOctaveOffset.defaultValue;
+  #amWaveform: OscillatorWaveform = 'pulse';
+  #amDutyCycle?: number;
 
   #syncGainLFOToMidiNote = false;
   #syncPitchLFOToMidiNote = false;
@@ -241,9 +249,6 @@ export class SamplePlayer {
 
         this.#post({ type: 'pool:setLegato', value: this.#legato });
         this.#post({ type: 'pool:setTransposeSemitones', value: this.#transposeSemitones });
-        this.#voices.forEach((voice) =>
-          voice.effects.setTransposeSemitones(this.#transposeSemitones, null),
-        );
         this.#outBus.setTransposeSemitones(this.#transposeSemitones, null);
         this.#post({ type: 'pool:setPitchKeytrack', value: this.#pitchKeytrack });
         if (this.#interpolationMode !== null) {
@@ -302,6 +307,13 @@ export class SamplePlayer {
         this.#outBus.setFeedbackAmount(
           this.#feedbackMode === 'polyphonic' ? 0 : this.#feedbackAmount,
         );
+        this.#post({
+          type: 'voice:setAmWaveform',
+          value: this.#amWaveform,
+          ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
+        });
+        this.#post({ type: 'voice:setAmOctaveOffset', value: this.#amOctaveOffset });
+        this.#post({ type: 'voice:setAmDepth', value: this.#amDepth });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -463,7 +475,7 @@ export class SamplePlayer {
     const voiceId = voice.effects.nodeId;
 
     switch (type) {
-      // The pool picked this voice on the audio thread; its effects follow from here.
+      // The pool picked this voice on the audio thread; bus and synced LFOs follow from here.
       case 'voice:started': {
         // Stolen: the note it held ends without a report of its own.
         if (voice.midiNote !== null) this.#voiceStopped(voice);
@@ -478,18 +490,12 @@ export class SamplePlayer {
           glideFromMidiNote,
           glideTime,
         });
-        voice.effects.followNote(midiNote, { timestamp, glideTime, glideFromMidiNote });
         return;
       }
 
       case 'voice:retuned':
         if (voice.midiNote === null) return;
         voice.midiNote = report.midiNote;
-        voice.effects.followNote(report.midiNote, {
-          timestamp: report.timestamp,
-          glideTime: report.glideTime,
-          retuned: true,
-        });
         this.#followNote(report, true);
         return this.#emitFrom(voice, type, { voiceId, ...report });
 
@@ -559,20 +565,54 @@ export class SamplePlayer {
 
   /* === LFOs === */
 
-  setModulationDepth = (modType: 'AM' | 'FM', depth: number) =>
-    this.#voices.forEach((v) => v.effects.setModulationDepth(modType, depth));
+  setModulationDepth = (modType: 'AM' | 'FM', depth: number) => {
+    if (modType === 'FM') {
+      console.warn('SamplePlayer: FM modulation not implemented yet');
+      return;
+    }
+    const safeDepth = clamp(depth, 0, 1, {
+      warn: true,
+      name: 'SamplePlayer.setModulationDepth',
+    });
+    this.#amDepth = safeDepth;
+    this.#post({ type: 'voice:setAmDepth', value: safeDepth });
+  };
 
-  setAMModOctaveOffset = (offset: number) =>
-    this.#voices.forEach((v) => v.effects.setAMModOctaveOffset(offset, v.midiNote));
+  setAMModOctaveOffset = (offset: number) => {
+    assert(
+      offset >= samplerParams.amModOctaveOffset.min &&
+        offset <= samplerParams.amModOctaveOffset.max,
+      `AM modulation octave offset must be between ${samplerParams.amModOctaveOffset.min} and ${samplerParams.amModOctaveOffset.max}`,
+    );
+    this.#amOctaveOffset = offset;
+    this.#post({ type: 'voice:setAmOctaveOffset', value: offset });
+  };
 
   setModulationWaveform(
     modType: 'AM' | 'FM' = 'AM',
     waveform: CustomLibWaveform | OscillatorType | PeriodicWave = 'triangle',
     customWaveOptions: WaveformOptions = {},
   ) {
-    this.#voices.forEach((v) =>
-      v.effects.setModulationWaveform(modType, waveform, customWaveOptions),
-    );
+    if (modType === 'FM') {
+      console.info('SamplePlayer: FM modulation not implemented yet');
+      return;
+    }
+    let resolved: OscillatorWaveform = 'pulse';
+    if (isSupportedOscillatorWaveform(waveform)) {
+      resolved = waveform;
+    } else {
+      const label = typeof waveform === 'string' ? `"${waveform}"` : 'PeriodicWave';
+      console.warn(
+        `SamplePlayer: AM waveform ${label} is not supported in the voice engine; falling back to "pulse".`,
+      );
+    }
+    this.#amWaveform = resolved;
+    this.#amDutyCycle = resolved === 'pulse' ? (customWaveOptions.dutyCycle ?? 0.5) : undefined;
+    this.#post({
+      type: 'voice:setAmWaveform',
+      value: resolved,
+      ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
+    });
   }
 
   syncLFOsToNoteFreq(lfoId: 'gain-lfo' | 'pitch-lfo', enabled: boolean) {
@@ -852,7 +892,6 @@ export class SamplePlayer {
   #applyTranspose(): this {
     const semitones = this.#transposeSemitones;
     this.#post({ type: 'pool:setTransposeSemitones', value: semitones });
-    this.#voices.forEach((voice) => voice.effects.setTransposeSemitones(semitones, voice.midiNote));
     const lastMidiNote = this.#lastPlayedMidiNote;
     if (lastMidiNote !== null) this.#syncLFOsToMidiNote(transposeMidiNote(lastMidiNote, semitones));
     this.#outBus?.setTransposeSemitones(semitones, lastMidiNote);
