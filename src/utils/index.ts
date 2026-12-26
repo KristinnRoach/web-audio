@@ -5,8 +5,6 @@ export * from './audiodata/process/normalizeAudioBuffer';
 export * from './audiodata/zero-crossings/zero-crossing';
 export * from './audiodata/wavecycles/findWaveCycles';
 
-export * from './audiodata/generate/generateWaveform';
-
 // Musical utils & constants
 export * from './music-theory';
 
