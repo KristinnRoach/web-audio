@@ -1,6 +1,7 @@
 import { initTestPlayer, getTestLFOs } from './test/initTestPlayer';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { SamplePlayer } from './SamplePlayer';
+import type { OscillatorWaveform } from '../../../worklets/shared/dsp/oscillator.js';
 import type { AudioDestination, ILibAudioNode } from '../../LibAudioNode';
 import type { EnvelopeConfig } from './envelope-config';
 import { createDefaultSampleEnvelopeConfig } from './sample-envelope-policy';
@@ -1401,7 +1402,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     // Unsupported waveforms warn and fall back to pulse (default dutyCycle 0.5).
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      player.setModulationWaveform('AM', 'supersaw');
+      player.setModulationWaveform('AM', 'supersaw' as unknown as OscillatorWaveform);
       expect(warn).toHaveBeenCalledOnce();
       expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
         type: 'voice:setAmWaveform',

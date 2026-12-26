@@ -21,6 +21,9 @@ const WAVEFORM_CODES = {
   pulse: WAVEFORM_PULSE,
 };
 
+/** @type {readonly OscillatorWaveform[]} */
+export const OSCILLATOR_WAVEFORMS = Object.freeze(Object.keys(WAVEFORM_CODES));
+
 /**
  * @param {unknown} waveform
  * @returns {waveform is OscillatorWaveform}

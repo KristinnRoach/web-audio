@@ -37,7 +37,6 @@ import {
 import type { AudioDestination } from '@/nodes/LibAudioNode';
 import { registerNode, unregisterNode, NodeID } from '@/nodes/node-store';
 import { createMessageBus, MessageBus } from '@/events';
-import { CustomLibWaveform, WaveformOptions } from '@/utils/audiodata/generate/generateWaveform';
 import {
   DEFAULT_VOICE_SIGNAL_CHAIN,
   VoiceEffects,
@@ -590,8 +589,8 @@ export class SamplePlayer {
 
   setModulationWaveform(
     modType: 'AM' | 'FM' = 'AM',
-    waveform: CustomLibWaveform | OscillatorType | PeriodicWave = 'triangle',
-    customWaveOptions: WaveformOptions = {},
+    waveform: OscillatorWaveform = 'triangle',
+    customWaveOptions: { dutyCycle?: number } = {},
   ) {
     if (modType === 'FM') {
       console.info('SamplePlayer: FM modulation not implemented yet');
@@ -601,7 +600,7 @@ export class SamplePlayer {
     if (isSupportedOscillatorWaveform(waveform)) {
       resolved = waveform;
     } else {
-      const label = typeof waveform === 'string' ? `"${waveform}"` : 'PeriodicWave';
+      const label = typeof waveform === 'string' ? `"${String(waveform)}"` : 'PeriodicWave';
       console.warn(
         `SamplePlayer: AM waveform ${label} is not supported in the voice engine; falling back to "pulse".`,
       );

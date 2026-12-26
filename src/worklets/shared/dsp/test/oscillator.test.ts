@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { isSupportedOscillatorWaveform, Oscillator } from '../oscillator.js';
+import { isSupportedOscillatorWaveform, Oscillator, OSCILLATOR_WAVEFORMS } from '../oscillator.js';
 
 const SR = 48_000;
 
@@ -83,6 +83,7 @@ describe('Oscillator', () => {
     osc.reset();
     expect(osc.nextSample(480)).toBe(0);
 
+    expect(OSCILLATOR_WAVEFORMS).toEqual(['sine', 'triangle', 'sawtooth', 'square', 'pulse']);
     expect(isSupportedOscillatorWaveform('pulse')).toBe(true);
     expect(isSupportedOscillatorWaveform('supersaw')).toBe(false);
     expect(isSupportedOscillatorWaveform('toString')).toBe(false);
