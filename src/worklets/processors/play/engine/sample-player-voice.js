@@ -159,6 +159,9 @@ export class SamplePlayerVoice {
   #panDriftCoefficient;
   #tuningMidiNoteTarget;
   #tuningCoefficient;
+  #transposedMidiNote;
+  #transposedMidiNoteTarget;
+  #transposedCoefficient;
   #velocityGain;
   #pendingRetunes;
   #targetRegion;
@@ -260,6 +263,10 @@ export class SamplePlayerVoice {
     this.tuningMultiplier = 1;
     this.#tuningMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
     this.#tuningCoefficient = 1;
+    // The transposed MIDI note glides alongside it for pitch-following effects (feedback, AM).
+    this.#transposedMidiNote = DEFAULT_ROOT_MIDI_NOTE;
+    this.#transposedMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
+    this.#transposedCoefficient = 1;
     this.#velocityGain = 1;
     // Retunes waiting for their frames (setTuningMidiNote), in timestamp order.
     this.#pendingRetunes = [];
@@ -446,6 +453,12 @@ export class SamplePlayerVoice {
         : tuningMidiNote,
     );
     this.#tuningCoefficient = onePoleSmoothingCoefficient(glideSeconds, this.sampleRate);
+    this.#transposedMidiNoteTarget = transposedMidiNote;
+    this.#transposedMidiNote =
+      glideSeconds > 0 && glideFromTransposedMidiNote !== undefined
+        ? glideFromTransposedMidiNote
+        : transposedMidiNote;
+    this.#transposedCoefficient = this.#tuningCoefficient;
     this.#pendingRetunes.length = 0;
     this.#velocityGain = Math.max(0, Math.min(1, velocity / 127));
 
@@ -454,13 +467,8 @@ export class SamplePlayerVoice {
     this.triggerId = triggerId;
     this.#hpf.reset();
     this.#lpf.reset();
-    this.#feedback.trigger(
-      transposedMidiNote,
-      glideFromTransposedMidiNote,
-      glideSeconds,
-      wasPlaying,
-    );
-    this.#am.trigger(transposedMidiNote, glideFromTransposedMidiNote, glideSeconds, wasPlaying);
+    this.#feedback.trigger(wasPlaying);
+    this.#am.trigger(wasPlaying);
     if (!wasPlaying) {
       this.#hpfCutoffSmoothed = this.#hpfCutoffTarget;
       this.#lpfCutoffSmoothed = this.#lpfCutoffTarget;
@@ -493,7 +501,6 @@ export class SamplePlayerVoice {
       tuningMidiNote,
       coefficient: onePoleSmoothingCoefficient(glideSeconds, this.sampleRate),
       transposedMidiNote,
-      glideSeconds,
     });
     this.#pendingRetunes.sort((a, b) => a.frame - b.frame);
   }
@@ -1447,8 +1454,8 @@ export class SamplePlayerVoice {
         );
         this.#tuningCoefficient = retune.coefficient;
         if (retune.transposedMidiNote !== undefined) {
-          this.#feedback.retune(retune.transposedMidiNote, retune.glideSeconds);
-          this.#am.retune(retune.transposedMidiNote, retune.glideSeconds);
+          this.#transposedMidiNoteTarget = retune.transposedMidiNote;
+          this.#transposedCoefficient = retune.coefficient;
         }
       }
       if (this.tuningMidiNote !== this.#tuningMidiNoteTarget) {
@@ -1459,6 +1466,14 @@ export class SamplePlayerVoice {
             this.#tuningCoefficient,
             TUNING_SNAP_SEMITONES,
           ),
+        );
+      }
+      if (this.#transposedMidiNote !== this.#transposedMidiNoteTarget) {
+        this.#transposedMidiNote = onePoleSmooth(
+          this.#transposedMidiNote,
+          this.#transposedMidiNoteTarget,
+          this.#transposedCoefficient,
+          TUNING_SNAP_SEMITONES,
         );
       }
       const baseReadRate =
@@ -1687,10 +1702,10 @@ export class SamplePlayerVoice {
           this.#lpf.setCutoff(lpfHz);
         }
         if (this.#hasFeedback) {
-          this.#feedback.advanceFrame();
+          this.#feedback.advanceFrame(this.#transposedMidiNote);
         }
         if (this.#hasAm) {
-          this.#am.advanceFrame();
+          this.#am.advanceFrame(this.#transposedMidiNote);
         }
       }
       // Generate output for each channel

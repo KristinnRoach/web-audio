@@ -26,7 +26,6 @@ const MAX_PITCH_SCALE = 4;
 // HarmonicFeedback.setDelayMultiplier uses glideTime = 0.75 s (~95% settled after 3 time constants).
 const PITCH_SCALE_SMOOTHING_SEC = 0.25;
 const DECAY_FLOOR = 0.01;
-const NOTE_SNAP_SEMITONES = 1e-6;
 const PARAM_SNAP_EPSILON = 1e-4;
 
 function clamp(value, min, max) {
@@ -51,9 +50,7 @@ export class VoiceFeedback {
   #pitchScaleTarget = 1;
   #pitchScaleSmoothed = 1;
   #pitchScaleCoeff;
-  #noteMidiNote = DEFAULT_ROOT_MIDI_NOTE;
-  #noteMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
-  #noteMidiNoteCoeff = 1;
+  #midiNote = DEFAULT_ROOT_MIDI_NOTE;
   #decayActive = false;
   #decayFinished = false;
   #decayElapsedSeconds = 0;
@@ -156,16 +153,9 @@ export class VoiceFeedback {
     }
   }
 
-  /** Starts a note: clears stale delay audio, resets decay, and sets pitch target/glide. */
-  trigger(transposedMidiNote, glideFromTransposedMidiNote, glideSeconds = 0, wasPlaying = false) {
+  /** Starts a note: clears stale delay audio and restarts decay. */
+  trigger(wasPlaying = false) {
     if (this.isActive) this.#delay.clear();
-
-    this.#noteMidiNoteTarget = transposedMidiNote;
-    this.#noteMidiNote =
-      glideSeconds > 0 && glideFromTransposedMidiNote !== undefined
-        ? glideFromTransposedMidiNote
-        : transposedMidiNote;
-    this.#noteMidiNoteCoeff = onePoleSmoothingCoefficient(glideSeconds, this.#sampleRate);
 
     if (!wasPlaying) {
       this.#lowpassSmoothed = this.#lowpassTarget;
@@ -178,18 +168,6 @@ export class VoiceFeedback {
     this.#updateDelayTime();
   }
 
-  /** Retunes a sounding note without clearing delay audio or restarting decay. */
-  retune(transposedMidiNote, glideSeconds = 0) {
-    this.#noteMidiNoteTarget = transposedMidiNote;
-    if (glideSeconds <= 0) {
-      this.#noteMidiNote = transposedMidiNote;
-      this.#noteMidiNoteCoeff = 1;
-      this.#updateDelayTime();
-    } else {
-      this.#noteMidiNoteCoeff = onePoleSmoothingCoefficient(glideSeconds, this.#sampleRate);
-    }
-  }
-
   /** Clears delay buffers and decay state; keeps configured parameters across buffer reloads. */
   reset() {
     this.#delay.clear();
@@ -200,7 +178,7 @@ export class VoiceFeedback {
   }
 
   #updateDelayTime() {
-    const baseDelay = Math.max(MIN_DELAY_TIME, 1 / midiNoteToFrequency(this.#noteMidiNote));
+    const baseDelay = Math.max(MIN_DELAY_TIME, 1 / midiNoteToFrequency(this.#midiNote));
     this.#currentDelayTime = clamp(
       baseDelay * this.#pitchScaleSmoothed,
       MIN_DELAY_TIME,
@@ -208,16 +186,11 @@ export class VoiceFeedback {
     );
   }
 
-  /** Advances per-frame pitch/param smoothing and decay once per output frame (shared across channels). */
-  advanceFrame() {
+  /** Follows the voice's (gliding) transposed MIDI note and advances smoothing and decay, once per output frame. */
+  advanceFrame(transposedMidiNote) {
     let delayDirty = false;
-    if (this.#noteMidiNote !== this.#noteMidiNoteTarget) {
-      this.#noteMidiNote = onePoleSmooth(
-        this.#noteMidiNote,
-        this.#noteMidiNoteTarget,
-        this.#noteMidiNoteCoeff,
-        NOTE_SNAP_SEMITONES,
-      );
+    if (this.#midiNote !== transposedMidiNote) {
+      this.#midiNote = transposedMidiNote;
       delayDirty = true;
     }
     if (this.#pitchScaleSmoothed !== this.#pitchScaleTarget) {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { isSupportedOscillatorWaveform, OSCILLATOR_WAVEFORMS, Oscillator } from '../oscillator.js';
+import { isSupportedOscillatorWaveform, Oscillator } from '../oscillator.js';
 
 const SR = 48_000;
 
 describe('Oscillator', () => {
-  it.each(OSCILLATOR_WAVEFORMS)(
+  it.each(['sine', 'triangle', 'sawtooth', 'square', 'pulse'])(
     'produces bounded [-1, 1] audio at the requested frequency for %s',
     (waveform) => {
       const osc = new Oscillator(SR, { waveform });

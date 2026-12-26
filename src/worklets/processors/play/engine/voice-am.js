@@ -15,7 +15,6 @@ const MIN_OCTAVE_OFFSET = -4;
 const MAX_OCTAVE_OFFSET = 3;
 const DEPTH_SMOOTHING_SEC = 0.005;
 const OCTAVE_OFFSET_SMOOTHING_SEC = 0.005;
-const NOTE_SNAP_SEMITONES = 1e-6;
 const PARAM_SNAP_EPSILON = 1e-5;
 
 function clamp(value, min, max) {
@@ -33,9 +32,7 @@ export class VoiceAm {
   #semitoneOffsetTarget = 0;
   #semitoneOffsetSmoothed = 0;
   #semitoneOffsetCoeff;
-  #noteMidiNote = DEFAULT_ROOT_MIDI_NOTE;
-  #noteMidiNoteTarget = DEFAULT_ROOT_MIDI_NOTE;
-  #noteMidiNoteCoeff = 1;
+  #midiNote = DEFAULT_ROOT_MIDI_NOTE;
   #currentFrequencyHz;
   #currentGain = 1;
 
@@ -104,32 +101,13 @@ export class VoiceAm {
     this.#oscillator.setWaveform(waveform, dutyCycle);
   }
 
-  /** Starts a note: sets pitch target/glide and snaps parameters when starting from idle. */
-  trigger(transposedMidiNote, glideFromTransposedMidiNote, glideSeconds = 0, wasPlaying = false) {
-    this.#noteMidiNoteTarget = transposedMidiNote;
-    this.#noteMidiNote =
-      glideSeconds > 0 && glideFromTransposedMidiNote !== undefined
-        ? glideFromTransposedMidiNote
-        : transposedMidiNote;
-    this.#noteMidiNoteCoeff = onePoleSmoothingCoefficient(glideSeconds, this.#sampleRate);
-
+  /** Starts a note: snaps smoothed parameters when starting from idle. */
+  trigger(wasPlaying = false) {
     if (!wasPlaying) {
       this.#depthSmoothed = this.#depthTarget;
       this.#semitoneOffsetSmoothed = this.#semitoneOffsetTarget;
     }
     this.#currentFrequencyHz = this.#computeFrequencyHz();
-  }
-
-  /** Retunes a sounding note without resetting oscillator phase. */
-  retune(transposedMidiNote, glideSeconds = 0) {
-    this.#noteMidiNoteTarget = transposedMidiNote;
-    if (glideSeconds <= 0) {
-      this.#noteMidiNote = transposedMidiNote;
-      this.#noteMidiNoteCoeff = 1;
-      this.#currentFrequencyHz = this.#computeFrequencyHz();
-    } else {
-      this.#noteMidiNoteCoeff = onePoleSmoothingCoefficient(glideSeconds, this.#sampleRate);
-    }
   }
 
   /** Resets oscillator phase and snaps smoothed state; keeps configured parameters across buffer reloads. */
@@ -142,20 +120,15 @@ export class VoiceAm {
   }
 
   #computeFrequencyHz() {
-    const hz = midiNoteToFrequency(this.#noteMidiNote + this.#semitoneOffsetSmoothed);
+    const hz = midiNoteToFrequency(this.#midiNote + this.#semitoneOffsetSmoothed);
     return Math.min(hz, this.#maxHz);
   }
 
-  /** Advances pitch/param smoothing and oscillator phase once per output frame (shared across channels). */
-  advanceFrame() {
+  /** Follows the voice's (gliding) transposed MIDI note and advances smoothing and phase, once per output frame. */
+  advanceFrame(transposedMidiNote) {
     let freqDirty = false;
-    if (this.#noteMidiNote !== this.#noteMidiNoteTarget) {
-      this.#noteMidiNote = onePoleSmooth(
-        this.#noteMidiNote,
-        this.#noteMidiNoteTarget,
-        this.#noteMidiNoteCoeff,
-        NOTE_SNAP_SEMITONES,
-      );
+    if (this.#midiNote !== transposedMidiNote) {
+      this.#midiNote = transposedMidiNote;
       freqDirty = true;
     }
     if (this.#semitoneOffsetSmoothed !== this.#semitoneOffsetTarget) {

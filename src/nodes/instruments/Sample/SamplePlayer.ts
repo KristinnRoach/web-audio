@@ -44,6 +44,10 @@ import {
   type SampleVoiceChainNode,
 } from './VoiceEffects';
 import type { SamplePlayerWorkletAudioParamKey } from '@/worklets/processors/play/sample-player-paramdescriptors';
+import {
+  isSupportedOscillatorWaveform,
+  type OscillatorWaveform,
+} from '@/worklets/shared/dsp/oscillator.js';
 import { detectPitchPeriods } from '@/utils/audiodata/pitchDetection/pitchPeriods';
 import {
   SAMPLE_ENVELOPE_IDS,
@@ -55,15 +59,6 @@ import {
 } from './sample-envelope-policy';
 
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
-
-type AmWaveform = 'sine' | 'triangle' | 'sawtooth' | 'square' | 'pulse';
-const SUPPORTED_AM_WAVEFORMS: ReadonlySet<string> = new Set<AmWaveform>([
-  'sine',
-  'triangle',
-  'sawtooth',
-  'square',
-  'pulse',
-]);
 
 export type TimestretchMode = 'off' | 'period';
 /** Experimental: for comparing source interpolation by ear, may be removed. */
@@ -170,7 +165,7 @@ export class SamplePlayer {
   #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
   #amDepth: number = samplerParams.amMod.defaultValue;
   #amOctaveOffset: number = samplerParams.amModOctaveOffset.defaultValue;
-  #amWaveform: AmWaveform = 'pulse';
+  #amWaveform: OscillatorWaveform = 'pulse';
   #amDutyCycle?: number;
 
   #syncGainLFOToMidiNote = false;
@@ -606,9 +601,9 @@ export class SamplePlayer {
       console.info('SamplePlayer: FM modulation not implemented yet');
       return;
     }
-    let resolved: AmWaveform = 'pulse';
-    if (typeof waveform === 'string' && SUPPORTED_AM_WAVEFORMS.has(waveform)) {
-      resolved = waveform as AmWaveform;
+    let resolved: OscillatorWaveform = 'pulse';
+    if (isSupportedOscillatorWaveform(waveform)) {
+      resolved = waveform;
     } else {
       const label = typeof waveform === 'string' ? `"${waveform}"` : 'PeriodicWave';
       console.warn(

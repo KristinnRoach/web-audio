@@ -9,15 +9,15 @@ describe('VoiceAm', () => {
   it('bypasses completely at depth 0 or when disabled', () => {
     const am = new VoiceAm(SR);
     expect(am.isActive).toBe(false);
-    am.trigger(69, undefined, 0, false);
-    am.advanceFrame();
+    am.trigger();
+    am.advanceFrame(69);
     expect(am.processChannel(0.42)).toBe(0.42);
 
     am.setDepth(1, 0);
     expect(am.isActive).toBe(true);
     am.setEnabled(false);
     expect(am.isActive).toBe(false);
-    am.advanceFrame();
+    am.advanceFrame(69);
     expect(am.processChannel(0.42)).toBe(0.42);
   });
 
@@ -26,12 +26,12 @@ describe('VoiceAm', () => {
     am.setWaveform('sine');
     am.setOctaveOffset(0, 0);
     am.setDepth(1, 0);
-    am.trigger(69, undefined, 0, false); // A4 = 440 Hz
+    am.trigger(); // A4 = 440 Hz
 
     let minGain = Infinity;
     let maxGain = -Infinity;
     for (let i = 0; i < 400; i++) {
-      am.advanceFrame();
+      am.advanceFrame(69);
       const out = am.processChannel(1);
       minGain = Math.min(minGain, out);
       maxGain = Math.max(maxGain, out);
@@ -41,37 +41,23 @@ describe('VoiceAm', () => {
     expect(maxGain).toBeCloseTo(1, 2);
   });
 
-  it('tracks transposed MIDI note plus octave offset, glides, and retunes without resetting phase', () => {
+  it('tracks transposed MIDI note plus octave offset', () => {
     const am = new VoiceAm(SR);
     am.setWaveform('sine');
     am.setDepth(0.8, 0);
     am.setOctaveOffset(1, 0); // +12 st
-    am.trigger(69, undefined, 0, false); // A4 + 1 oct = 880 Hz
-    am.advanceFrame();
+    am.trigger(); // A4 + 1 oct = 880 Hz
+    am.advanceFrame(69);
     expect(am.currentFrequencyHz).toBeCloseTo(880, 3);
 
     // Octave offset -1 shifts down an octave from A4 -> 220 Hz.
     am.setOctaveOffset(-1, 0);
-    am.advanceFrame();
+    am.advanceFrame(69);
     expect(am.currentFrequencyHz).toBeCloseTo(220, 3);
-
-    // Trigger with glide starts from glide origin and moves smoothly toward target.
-    am.setOctaveOffset(0, 0);
-    am.trigger(69, 57, 0.05, true); // glide A3 (220 Hz) -> A4 (440 Hz)
-    expect(am.currentFrequencyHz).toBeCloseTo(220, 3);
-    for (let i = 0; i < Math.round(SR * 0.05); i++) am.advanceFrame();
-    expect(am.currentFrequencyHz).toBeGreaterThan(320);
-    expect(am.currentFrequencyHz).toBeLessThan(430);
-
-    // Retune moves target without discontinuity.
-    am.retune(81, 0); // A5 = 880 Hz
-    am.advanceFrame();
-    expect(am.currentFrequencyHz).toBeCloseTo(880, 3);
 
     // Clamps very high frequencies below Nyquist guard band.
     am.setOctaveOffset(3, 0);
-    am.retune(127, 0);
-    am.advanceFrame();
+    am.advanceFrame(127);
     expect(am.currentFrequencyHz).toBe(SR / 2 - 1000);
   });
 
@@ -79,13 +65,13 @@ describe('VoiceAm', () => {
     const am = new VoiceAm(SR);
     am.setWaveform('sine');
     am.setDepth(1, 0);
-    am.trigger(69, undefined, 0, false);
-    am.advanceFrame();
+    am.trigger();
+    am.advanceFrame(69);
 
     // Smoothly ramp depth to 0 while playing (5 ms time constant).
     am.setDepth(0, 0.005, true);
     expect(am.isActive).toBe(true);
-    for (let i = 0; i < SR * 0.2; i++) am.advanceFrame();
+    for (let i = 0; i < SR * 0.2; i++) am.advanceFrame(69);
     expect(am.isActive).toBe(false);
     expect(am.processChannel(0.5)).toBe(0.5);
   });
@@ -162,5 +148,51 @@ describe('SamplePlayerVoice AM integration', () => {
     const min = Math.min(...out);
     const max = Math.max(...out);
     expect(max - min).toBeLessThan(1e-3);
+  });
+
+  it('glides the AM pitch from the glide origin and to a retuned note', () => {
+    const voice = new SamplePlayerVoice({
+      sampleRate: SR,
+      random: () => 0.5,
+      postMessage: () => {},
+    });
+    const carrier = new Float32Array(SR).fill(0.5);
+    voice.setBuffer([carrier]);
+    voice.setEffectChain(['am']);
+    voice.setAmWaveform('sine');
+    voice.setAmOctaveOffset(0, 0);
+    voice.setAmDepth(1, 0);
+
+    // Tuning holds at the root (keytrack 0), so only the AM follows these notes.
+    const params = makeParameters({ trimEnd: 1 });
+    voice.start(1, 0, {
+      tuningMidiNote: 60,
+      transposedMidiNote: 81, // 880 Hz
+      glideFromTransposedMidiNote: 57, // 220 Hz
+      glideFromTuningMidiNote: 60,
+      glideSeconds: 0.05,
+    });
+    voice.setTuningMidiNote(0.5, 60, 0, 69); // 440 Hz, at once
+
+    const out = new Float32Array(SR - (SR % 128));
+    for (let i = 0; i < out.length; i += 128) {
+      voice.render([out.subarray(i, i + 128)], params, i, i / SR);
+    }
+    // AM frequency over a window: rising crossings of the gain's midpoint (0.525).
+    const amHz = (fromSeconds: number, seconds: number) => {
+      const from = Math.round(fromSeconds * SR);
+      const mid = 0.5 * 0.525;
+      let crossings = 0;
+      for (let i = from; i < from + seconds * SR; i++) {
+        if (out[i - 1] <= mid && out[i] > mid) crossings++;
+      }
+      return crossings / seconds;
+    };
+
+    const early = amHz(0.005, 0.02);
+    expect(early).toBeGreaterThan(220);
+    expect(early).toBeLessThan(500);
+    expect(Math.abs(amHz(0.4, 0.1) - 880)).toBeLessThanOrEqual(10);
+    expect(Math.abs(amHz(0.5, 0.1) - 440)).toBeLessThanOrEqual(10);
   });
 });

@@ -53,8 +53,8 @@ describe('VoiceFeedback', () => {
   it('bypasses completely at amount 0 and stays inactive until enabled', () => {
     const fb = new VoiceFeedback(SR);
     expect(fb.isActive).toBe(false);
-    fb.trigger(60, undefined, 0, false);
-    fb.advanceFrame();
+    fb.trigger();
+    fb.advanceFrame(60);
     expect(fb.processChannel(0.42, 0)).toBe(0.42);
   });
 
@@ -63,18 +63,17 @@ describe('VoiceFeedback', () => {
     fb.setAmount(0.5);
     fb.setPitchScale(1, 0);
     // A4 = 440 Hz -> ~2.273 ms
-    fb.trigger(69, undefined, 0, false);
-    fb.advanceFrame();
+    fb.trigger();
+    fb.advanceFrame(69);
     expect(fb.currentDelayTime).toBeCloseTo(1 / 440, 6);
 
     // Pitch scale 0.5 halves delay time (one octave up).
     fb.setPitchScale(0.5, 0);
-    fb.advanceFrame();
+    fb.advanceFrame(69);
     expect(fb.currentDelayTime).toBeCloseTo(0.5 / 440, 6);
 
-    // Retune updates pitch without clearing delay or restarting decay.
-    fb.retune(57, 0); // A3 = 220 Hz
-    fb.advanceFrame();
+    // A new note value updates pitch without clearing delay or restarting decay.
+    fb.advanceFrame(57); // A3 = 220 Hz
     expect(fb.currentDelayTime).toBeCloseTo(0.5 / 220, 6);
   });
 
@@ -83,19 +82,19 @@ describe('VoiceFeedback', () => {
     fb.setAmount(0.5);
     fb.setDecay(0); // shortest decay (0.15)
     fb.setPitchScale(4, 0); // long delay -> smaller delayCompensation -> faster decay
-    fb.trigger(24, undefined, 0, false); // C1 (~32.7 Hz, 4x = ~122 ms)
+    fb.trigger(); // C1 (~32.7 Hz, 4x = ~122 ms)
 
-    fb.advanceFrame();
+    fb.advanceFrame(24);
     const initial = fb.effectiveFeedbackAmount;
     expect(initial).toBeGreaterThan(0.8);
 
     // Run ~4 seconds: decay should drop below floor and stay at 0 (not bounce back).
     for (let i = 0; i < SR * 4; i++) {
-      fb.advanceFrame();
+      fb.advanceFrame(24);
       fb.processChannel(i === 0 ? 0.8 : 0, 0);
     }
     expect(fb.effectiveFeedbackAmount).toBe(0);
-    fb.advanceFrame();
+    fb.advanceFrame(24);
     expect(fb.effectiveFeedbackAmount).toBe(0);
   });
 
@@ -104,24 +103,24 @@ describe('VoiceFeedback', () => {
     fb.setAmount(0.4);
     fb.setDecay(0);
     fb.setPitchScale(1, 0);
-    fb.trigger(69, undefined, 0, false); // 440 Hz (~109 samples)
+    fb.trigger(); // 440 Hz (~109 samples)
 
     // Excite with a short burst, then advance through one delay period (~109 samples) to observe the echo.
     for (let i = 0; i < 64; i++) {
-      fb.advanceFrame();
+      fb.advanceFrame(69);
       fb.processChannel(0.8 * Math.sin((2 * Math.PI * 440 * i) / SR), 0);
     }
 
     let echoPeak = 0;
     for (let i = 0; i < 120; i++) {
-      fb.advanceFrame();
+      fb.advanceFrame(69);
       echoPeak = Math.max(echoPeak, Math.abs(fb.processChannel(0, 0)));
     }
     expect(echoPeak).toBeGreaterThan(0.1);
 
     // Turning amount to 0 clears buffers and outputs silence immediately.
     fb.setAmount(0);
-    fb.advanceFrame();
+    fb.advanceFrame(69);
     expect(fb.processChannel(0, 0)).toBe(0);
   });
 });

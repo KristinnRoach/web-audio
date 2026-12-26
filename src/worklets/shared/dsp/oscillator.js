@@ -5,7 +5,7 @@ const TWO_PI = 2 * Math.PI;
 const MIN_DUTY_CYCLE = 0.01;
 const MAX_DUTY_CYCLE = 0.99;
 
-export const OSCILLATOR_WAVEFORMS = ['sine', 'triangle', 'sawtooth', 'square', 'pulse'];
+/** @typedef {'sine' | 'triangle' | 'sawtooth' | 'square' | 'pulse'} OscillatorWaveform */
 
 const WAVEFORM_SINE = 0;
 const WAVEFORM_TRIANGLE = 1;
@@ -21,6 +21,10 @@ const WAVEFORM_CODES = {
   pulse: WAVEFORM_PULSE,
 };
 
+/**
+ * @param {unknown} waveform
+ * @returns {waveform is OscillatorWaveform}
+ */
 export function isSupportedOscillatorWaveform(waveform) {
   return typeof waveform === 'string' && Object.hasOwn(WAVEFORM_CODES, waveform);
 }

@@ -107,7 +107,7 @@ The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, 
 
 After setup and scheduling, await `player.flushMessages()` before resuming. It posts `flush` on the same FIFO port; the processor replies `flushed` after handling earlier messages. Scheduled notes have entered the queue, but still start only when due. This is independent of the constructor's `initialized` report, which does not acknowledge later commands.
 
-`flushMessages()` requires completed `init()`. Calls have distinct ids; disposal rejects outstanding calls. It confirms only preceding port messages, not AudioParam automation, messages posted later, or main-thread AM/feedback and bus reactions to reports during rendering. Full offline effects timing remains separate work after migration step 6.
+`flushMessages()` requires completed `init()`. Calls have distinct ids; disposal rejects outstanding calls. It confirms only preceding port messages, not AudioParam automation, messages posted later, or main-thread bus and LFO reactions to reports during rendering. Full offline effects timing remains separate work after migration step 6.
 
 ## Voice state on the main thread
 
