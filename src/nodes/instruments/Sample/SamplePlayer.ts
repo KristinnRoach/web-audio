@@ -4,7 +4,7 @@ import { copyChannelData } from '@/utils/audiodata/copyChannelData';
 import { Message, MessageHandler } from '@/events';
 import { trimAudioBuffer, type FadeMs } from '@/utils/audiodata/process/trimBuffer';
 import { resampleAudioBuffer } from '@/utils/audiodata/convert/resampleAudioBuffer';
-import { clamp, assert, mapToRange } from '@/utils';
+import { clamp, assert } from '@/utils';
 
 import {
   preProcessAudioBuffer,
@@ -312,12 +312,8 @@ export class SamplePlayer {
           value: this.#amWaveform,
           ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
         });
-        this.#post({
-          type: 'voice:setAmOctaveOffset',
-          value: this.#amOctaveOffset,
-          smoothingTime: 0,
-        });
-        this.#post({ type: 'voice:setAmDepth', value: this.#amDepth, smoothingTime: 0 });
+        this.#post({ type: 'voice:setAmOctaveOffset', value: this.#amOctaveOffset });
+        this.#post({ type: 'voice:setAmDepth', value: this.#amDepth });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -574,7 +570,7 @@ export class SamplePlayer {
       console.warn('SamplePlayer: FM modulation not implemented yet');
       return;
     }
-    const safeDepth = mapToRange(depth, 0, 1, 0, 1, {
+    const safeDepth = clamp(depth, 0, 1, {
       warn: true,
       name: 'SamplePlayer.setModulationDepth',
     });

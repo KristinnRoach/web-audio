@@ -257,11 +257,11 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
         break;
 
       case 'voice:setAmDepth':
-        voice.setAmDepth(value, data.smoothingTime);
+        voice.setAmDepth(value);
         break;
 
       case 'voice:setAmOctaveOffset':
-        voice.setAmOctaveOffset(value, data.smoothingTime);
+        voice.setAmOctaveOffset(value);
         break;
 
       case 'voice:setAmWaveform':

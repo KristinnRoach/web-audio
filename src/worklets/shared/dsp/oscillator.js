@@ -51,35 +51,18 @@ export class Oscillator {
 
   constructor(sampleRate, options = {}) {
     this.#invSampleRate = 1 / sampleRate;
-    if (options.waveform !== undefined) {
-      this.setWaveform(options.waveform, options.dutyCycle);
-    } else if (options.dutyCycle !== undefined) {
-      this.setDutyCycle(options.dutyCycle);
-    }
-  }
-
-  get phase() {
-    return this.#phase;
+    this.setWaveform(options.waveform, options.dutyCycle);
   }
 
   setWaveform(waveform, dutyCycle) {
-    const code = WAVEFORM_CODES[waveform];
-    if (code !== undefined) this.#waveformCode = code;
-    if (dutyCycle !== undefined) this.setDutyCycle(dutyCycle);
-  }
-
-  setDutyCycle(dutyCycle) {
-    if (!Number.isFinite(dutyCycle)) return;
-    this.#dutyCycle = Math.max(MIN_DUTY_CYCLE, Math.min(MAX_DUTY_CYCLE, dutyCycle));
-  }
-
-  reset(phase = 0) {
-    if (!Number.isFinite(phase)) {
-      this.#phase = 0;
-      return;
+    if (isSupportedOscillatorWaveform(waveform)) this.#waveformCode = WAVEFORM_CODES[waveform];
+    if (Number.isFinite(dutyCycle)) {
+      this.#dutyCycle = Math.max(MIN_DUTY_CYCLE, Math.min(MAX_DUTY_CYCLE, dutyCycle));
     }
-    const wrapped = phase % 1;
-    this.#phase = wrapped < 0 ? wrapped + 1 : wrapped;
+  }
+
+  reset() {
+    this.#phase = 0;
   }
 
   /** Evaluates the current phase in [-1, 1] and advances phase by one frame at `frequencyHz`. */

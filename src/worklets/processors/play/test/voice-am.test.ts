@@ -6,17 +6,10 @@ import { makeParameters } from './range-test-helpers';
 const SR = 48_000;
 
 describe('VoiceAm', () => {
-  it('bypasses completely at depth 0 or when disabled', () => {
+  it('bypasses completely at depth 0', () => {
     const am = new VoiceAm(SR);
     expect(am.isActive).toBe(false);
     am.trigger();
-    am.advanceFrame(69);
-    expect(am.processChannel(0.42)).toBe(0.42);
-
-    am.setDepth(1, 0);
-    expect(am.isActive).toBe(true);
-    am.setEnabled(false);
-    expect(am.isActive).toBe(false);
     am.advanceFrame(69);
     expect(am.processChannel(0.42)).toBe(0.42);
   });
@@ -24,8 +17,8 @@ describe('VoiceAm', () => {
   it('dips gain unipolarly in [0.05, 1] at full depth', () => {
     const am = new VoiceAm(SR);
     am.setWaveform('sine');
-    am.setOctaveOffset(0, 0);
-    am.setDepth(1, 0);
+    am.setOctaveOffset(0);
+    am.setDepth(1);
     am.trigger(); // A4 = 440 Hz
 
     let minGain = Infinity;
@@ -44,19 +37,19 @@ describe('VoiceAm', () => {
   it('tracks transposed MIDI note plus octave offset', () => {
     const am = new VoiceAm(SR);
     am.setWaveform('sine');
-    am.setDepth(0.8, 0);
-    am.setOctaveOffset(1, 0); // +12 st
+    am.setDepth(0.8);
+    am.setOctaveOffset(1); // +12 st
     am.trigger(); // A4 + 1 oct = 880 Hz
     am.advanceFrame(69);
     expect(am.currentFrequencyHz).toBeCloseTo(880, 3);
 
     // Octave offset -1 shifts down an octave from A4 -> 220 Hz.
-    am.setOctaveOffset(-1, 0);
+    am.setOctaveOffset(-1);
     am.advanceFrame(69);
     expect(am.currentFrequencyHz).toBeCloseTo(220, 3);
 
     // Clamps very high frequencies below Nyquist guard band.
-    am.setOctaveOffset(3, 0);
+    am.setOctaveOffset(3);
     am.advanceFrame(127);
     expect(am.currentFrequencyHz).toBe(SR / 2 - 1000);
   });
@@ -64,12 +57,12 @@ describe('VoiceAm', () => {
   it('smooths live depth changes while playing and snaps to bypass at 0', () => {
     const am = new VoiceAm(SR);
     am.setWaveform('sine');
-    am.setDepth(1, 0);
+    am.setDepth(1);
     am.trigger();
     am.advanceFrame(69);
 
     // Smoothly ramp depth to 0 while playing (5 ms time constant).
-    am.setDepth(0, 0.005, true);
+    am.setDepth(0, true);
     expect(am.isActive).toBe(true);
     for (let i = 0; i < SR * 0.2; i++) am.advanceFrame(69);
     expect(am.isActive).toBe(false);
@@ -91,8 +84,8 @@ describe('SamplePlayerVoice AM integration', () => {
       voice.setEffectChain(chain);
       voice.setLpfCutoff(300, 0);
       voice.setAmWaveform('sine');
-      voice.setAmOctaveOffset(3, 0); // MIDI 76 (E5, 659 Hz) + 3 oct = 5274 Hz
-      voice.setAmDepth(1, 0);
+      voice.setAmOctaveOffset(3); // MIDI 76 (E5, 659 Hz) + 3 oct = 5274 Hz
+      voice.setAmDepth(1);
 
       const params = makeParameters({ trimEnd: carrier.length / SR });
       voice.start(1, 0, { tuningMidiNote: 60, transposedMidiNote: 76 });
@@ -136,7 +129,7 @@ describe('SamplePlayerVoice AM integration', () => {
     voice.setBuffer([carrier]);
     voice.setEffectChain(['lpf']);
     voice.setAmWaveform('square');
-    voice.setAmDepth(1, 0);
+    voice.setAmDepth(1);
 
     const params = makeParameters({ trimEnd: carrier.length / SR });
     voice.start(1, 0, { tuningMidiNote: 60, transposedMidiNote: 69 });
@@ -160,8 +153,8 @@ describe('SamplePlayerVoice AM integration', () => {
     voice.setBuffer([carrier]);
     voice.setEffectChain(['am']);
     voice.setAmWaveform('sine');
-    voice.setAmOctaveOffset(0, 0);
-    voice.setAmDepth(1, 0);
+    voice.setAmOctaveOffset(0);
+    voice.setAmDepth(1);
 
     // Tuning holds at the root (keytrack 0), so only the AM follows these notes.
     const params = makeParameters({ trimEnd: 1 });

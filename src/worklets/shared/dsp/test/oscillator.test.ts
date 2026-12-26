@@ -36,7 +36,7 @@ describe('Oscillator', () => {
     expect(positiveCount).toBeGreaterThan(85);
     expect(positiveCount).toBeLessThan(115);
 
-    osc.setDutyCycle(2);
+    osc.setWaveform('pulse', 2);
     osc.reset();
     const clampedHigh = Array.from({ length: 100 }, () => osc.nextSample(480));
     expect(clampedHigh.every((v) => v >= -1 && v <= 1)).toBe(true);
@@ -76,17 +76,16 @@ describe('Oscillator', () => {
     expect(blepAliasRatio).toBeLessThan(naiveAliasRatio * 0.1);
   });
 
-  it('resets and wraps phase cleanly and validates waveform names', () => {
+  it('resets phase to zero and validates waveform names', () => {
     const osc = new Oscillator(SR, { waveform: 'sine' });
-    osc.reset(-0.25);
-    expect(osc.phase).toBeCloseTo(0.75, 6);
-    osc.reset(1.5);
-    expect(osc.phase).toBeCloseTo(0.5, 6);
-    osc.reset(Number.NaN);
-    expect(osc.phase).toBe(0);
+    osc.nextSample(480);
+    expect(osc.nextSample(480)).not.toBe(0);
+    osc.reset();
+    expect(osc.nextSample(480)).toBe(0);
 
     expect(isSupportedOscillatorWaveform('pulse')).toBe(true);
     expect(isSupportedOscillatorWaveform('supersaw')).toBe(false);
+    expect(isSupportedOscillatorWaveform('toString')).toBe(false);
     expect(isSupportedOscillatorWaveform(null)).toBe(false);
   });
 });

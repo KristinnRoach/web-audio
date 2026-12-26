@@ -361,7 +361,7 @@ export class SamplePlayerVoice {
     this.#hpf = new SvfFilter(sampleRate, 2, { cutoffHz: MIN_HZ, q: HPF_Q });
     this.#lpf = new SvfFilter(sampleRate, 2, { cutoffHz: defaultMaxHz, q: LPF_Q });
     this.#feedback = new VoiceFeedback(sampleRate, false);
-    this.#am = new VoiceAm(sampleRate, false);
+    this.#am = new VoiceAm(sampleRate);
     this.#hpfCutoffTarget = MIN_HZ;
     this.#hpfCutoffSmoothed = MIN_HZ;
     this.#hpfCutoffCoefficient = onePoleSmoothingCoefficient(CUTOFF_SMOOTHING_SEC, sampleRate);
@@ -676,7 +676,6 @@ export class SamplePlayerVoice {
     this.#feedback.reset();
     this.#feedback.setEnabled(this.#hasFeedback);
     this.#am.reset();
-    this.#am.setEnabled(this.#hasAm);
   }
 
   /** Sets the highpass cutoff in Hz; smooths while playing unless `smoothingTime <= 0`. */
@@ -728,13 +727,13 @@ export class SamplePlayerVoice {
   }
 
   /** Sets per-voice AM depth in [0, 1] (mapped to [0, 0.95]; 0 bypasses). */
-  setAmDepth(depth, smoothingTime) {
-    this.#am.setDepth(depth, smoothingTime, this.isPlaying);
+  setAmDepth(depth) {
+    this.#am.setDepth(depth, this.isPlaying);
   }
 
-  /** Sets per-voice AM octave offset (-4 to 3). */
-  setAmOctaveOffset(octaves, smoothingTime) {
-    this.#am.setOctaveOffset(octaves, smoothingTime, this.isPlaying);
+  /** Sets per-voice AM octave offset. */
+  setAmOctaveOffset(octaves) {
+    this.#am.setOctaveOffset(octaves);
   }
 
   /** Sets per-voice AM oscillator waveform and optional pulse duty cycle. */

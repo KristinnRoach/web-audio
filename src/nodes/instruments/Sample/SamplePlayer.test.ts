@@ -983,7 +983,6 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setAmOctaveOffset')[0]).toEqual({
       type: 'voice:setAmOctaveOffset',
       value: 1,
-      smoothingTime: 0,
     });
     const start = vi.spyOn(slots[0].voice, 'start');
     player.play(60);
@@ -1370,11 +1369,9 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     player.setModulationWaveform('AM', 'pulse', { dutyCycle: 0.25 });
 
     const { ofType } = await initTestPlayer(player);
-    expect(ofType('voice:setAmDepth')).toEqual([
-      { type: 'voice:setAmDepth', value: 0.6, smoothingTime: 0 },
-    ]);
+    expect(ofType('voice:setAmDepth')).toEqual([{ type: 'voice:setAmDepth', value: 0.6 }]);
     expect(ofType('voice:setAmOctaveOffset')).toEqual([
-      { type: 'voice:setAmOctaveOffset', value: -2, smoothingTime: 0 },
+      { type: 'voice:setAmOctaveOffset', value: -2 },
     ]);
     expect(ofType('voice:setAmWaveform')).toEqual([
       { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.25 },

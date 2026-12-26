@@ -75,10 +75,10 @@ it.skipIf(!process.env.SAMPLE_PLAYER_TIMING).each(renderScenarios)(
           data: { type: 'voice:setAmWaveform', value: 'pulse' },
         } as MessageEvent);
         processor.port.onmessage?.({
-          data: { type: 'voice:setAmOctaveOffset', value: 1, smoothingTime: 0 },
+          data: { type: 'voice:setAmOctaveOffset', value: 1 },
         } as MessageEvent);
         processor.port.onmessage?.({
-          data: { type: 'voice:setAmDepth', value: 0.7, smoothingTime: 0 },
+          data: { type: 'voice:setAmDepth', value: 0.7 },
         } as MessageEvent);
       }
       if (!envelopes) continue;
