@@ -34,8 +34,14 @@ Steps 1–5 (including 4a and 4b) are merged. Each remaining step is one or more
 
 ## Open
 
-- Extra AM waveforms beyond `sine`/`triangle`/`sawtooth`/`square`/`pulse` (exotic `CustomLibWaveform`s and `PeriodicWave`) are deferred until needed; unsupported values warn and fall back to `pulse`.
+- Extra AM waveforms beyond `sine`/`triangle`/`sawtooth`/`square`/`pulse` (exotic `CustomLibWaveform`s and `PeriodicWave`) are deferred until needed; unsupported values warn and fall back to `pulse` ([#245](https://github.com/KristinnRoach/web-audio/issues/245)).
 - Exact steal timing needs a pending note while the outgoing note fades ([#170](https://github.com/KristinnRoach/web-audio/issues/170)).
 - Per-voice effect tails need a shared voice-lifecycle contract; until then per-voice feedback stops with the voice ([#239](https://github.com/KristinnRoach/web-audio/issues/239)).
 - Per-voice metering (`getGainStages`) needs a source after step 7.
-- Scheduled offline notes require `await player.flushMessages()` before resuming rendering ([#187](https://github.com/KristinnRoach/web-audio/issues/187)); suspension alone does not establish delivery. Later main-thread effects and bus report timing remain separate work after step 6. See the [delivery contract](SAMPLE_PLAYER_PROCESSOR.md#offline-delivery).
+- Scheduled offline notes require `await player.flushMessages()` before resuming rendering ([#187](https://github.com/KristinnRoach/web-audio/issues/187)); suspension alone does not establish delivery. Bus effects and synced LFOs still follow notes through main-thread reports ([#246](https://github.com/KristinnRoach/web-audio/issues/246)). See the [delivery contract](SAMPLE_PLAYER_PROCESSOR.md#offline-delivery).
+
+## After step 7
+
+- Recheck every item under Open: close what is resolved and make sure the rest has an issue.
+- Recheck the issues written around `VoiceEffects` ([#61](https://github.com/KristinnRoach/web-audio/issues/61), [#62](https://github.com/KristinnRoach/web-audio/issues/62), [#63](https://github.com/KristinnRoach/web-audio/issues/63)).
+- Delete this doc and its links in [the roadmap](SAMPLE_PLAYER_ROADMAP.md) and [the processor contract](SAMPLE_PLAYER_PROCESSOR.md).
