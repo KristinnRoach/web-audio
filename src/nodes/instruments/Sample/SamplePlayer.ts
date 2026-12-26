@@ -38,11 +38,6 @@ import type { AudioDestination } from '@/nodes/LibAudioNode';
 import { registerNode, unregisterNode, NodeID } from '@/nodes/node-store';
 import { createMessageBus, MessageBus } from '@/events';
 import { CustomLibWaveform, WaveformOptions } from '@/utils/audiodata/generate/generateWaveform';
-import {
-  DEFAULT_VOICE_SIGNAL_CHAIN,
-  VoiceEffects,
-  type SampleVoiceChainNode,
-} from './VoiceEffects';
 import type { SamplePlayerWorkletAudioParamKey } from '@/worklets/processors/play/sample-player-paramdescriptors';
 import {
   isSupportedOscillatorWaveform,
@@ -64,20 +59,30 @@ export type TimestretchMode = 'off' | 'period';
 /** Experimental: for comparing source interpolation by ear, may be removed. */
 export type InterpolationMode = 'linear' | 'hermite' | 'sinc';
 
-/** The processor node for `voiceCount` voices: one stereo output per voice. */
+export type SampleVoiceChainNode = 'feedback' | 'am' | 'hpf' | 'lpf';
+
+const DEFAULT_VOICE_SIGNAL_CHAIN: readonly SampleVoiceChainNode[] = [
+  'am',
+  'hpf',
+  'feedback',
+  'lpf',
+];
+
+/** The processor node for `voiceCount` voices, mixed to one stereo output. */
 const createSampleWorklet = (context: BaseAudioContext, voiceCount: number) =>
   new AudioWorkletNode(context, 'sample-player-processor', {
     numberOfInputs: 0,
-    numberOfOutputs: voiceCount,
-    outputChannelCount: Array.from({ length: voiceCount }, () => 2),
+    numberOfOutputs: 1,
+    outputChannelCount: [2],
     processorOptions: { voiceCount },
   });
 
 /** A processor voice as its reports leave it; `midiNote` is null while free and `triggerId` names its current note. */
 type Voice = {
+  /** Sent on voice events as `voiceId` and `senderId`. */
+  id: string;
   midiNote: number | null;
   triggerId: number;
-  effects: VoiceEffects;
 };
 
 /**
@@ -111,7 +116,7 @@ export class SamplePlayer {
   #isLoaded = false;
   private readonly envelopeConfigs = new Map<SampleEnvelopeId, EnvelopeConfig>();
   #polyphony: number;
-  #voiceSignalChain?: readonly SampleVoiceChainNode[];
+  #voiceSignalChain: readonly SampleVoiceChainNode[];
   #initialAudio: AudioInput | null = null;
 
   #connections = new Set<NodeID>();
@@ -180,7 +185,7 @@ export class SamplePlayer {
   #pitchPeriodsSent = false;
   #preprocessAudio = true;
 
-  /** One processor renders every voice; each voice's effects take its stereo output. */
+  /** One processor renders every voice and mixes them to one stereo output. */
   #worklet: AudioWorkletNode | null = null;
   #voices: Voice[] = [];
   #legato: LegatoSettings = { mode: 'off' };
@@ -206,6 +211,10 @@ export class SamplePlayer {
 
   constructor(options: SamplePlayerOptions) {
     assert(options.context, '[SamplePlayer] Constructor requires an AudioContext in options');
+    this.#voiceSignalChain = [...(options.voiceSignalChain ?? DEFAULT_VOICE_SIGNAL_CHAIN)];
+    if (new Set(this.#voiceSignalChain).size !== this.#voiceSignalChain.length) {
+      throw new TypeError('Voice signal chain cannot contain duplicate nodes');
+    }
 
     this.nodeId = registerNode('sample-player', this);
     this.context = options.context;
@@ -217,7 +226,6 @@ export class SamplePlayer {
 
     // Store configuration for async init
     this.#polyphony = options.polyphony ?? 16;
-    this.#voiceSignalChain = options.voiceSignalChain ? [...options.voiceSignalChain] : undefined;
     this.#initialAudio = options.audio ?? null;
   }
 
@@ -237,14 +245,11 @@ export class SamplePlayer {
         this.#assertNotDisposed();
         const worklet = createSampleWorklet(this.context, this.#polyphony);
         this.#worklet = worklet;
-        // Pushed one by one, so a failed init can dispose the voices built before it.
-        for (let voiceIndex = 0; voiceIndex < this.#polyphony; voiceIndex++) {
-          this.#voices.push({
-            midiNote: null,
-            triggerId: 0,
-            effects: new VoiceEffects(this.context, worklet, voiceIndex, this.#voiceSignalChain),
-          });
-        }
+        this.#voices = Array.from({ length: this.#polyphony }, (_, index) => ({
+          id: `${this.nodeId}-voice-${index}`,
+          midiNote: null,
+          triggerId: 0,
+        }));
         worklet.port.onmessage = ({ data }) => this.#receive(data);
 
         this.#post({ type: 'pool:setLegato', value: this.#legato });
@@ -280,10 +285,7 @@ export class SamplePlayer {
         this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
         this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
         this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
-        this.#post({
-          type: 'voice:setEffectChain',
-          value: this.#voiceSignalChain ?? DEFAULT_VOICE_SIGNAL_CHAIN,
-        });
+        this.#post({ type: 'voice:setEffectChain', value: this.#voiceSignalChain });
         this.#post({ type: 'voice:setHpfCutoff', value: this.#hpfCutoff, smoothingTime: 0 });
         this.#post({ type: 'voice:setLpfCutoff', value: this.#lpfCutoff, smoothingTime: 0 });
         this.#post({ type: 'voice:setFeedbackDecay', value: this.#feedbackDecay });
@@ -344,7 +346,7 @@ export class SamplePlayer {
   }
 
   #connectAudioChain() {
-    this.#voices.forEach((voice) => voice.effects.connect(this.#outBus.input));
+    this.#worklet!.connect(this.#outBus.input);
     this.#outBus.connect(this.#masterOut);
     this.#masterOut.connect(this.context.destination);
   }
@@ -472,7 +474,7 @@ export class SamplePlayer {
       return this.#emitFrom(this.#voices[this.#voices.length - 1], 'sample:loaded', report);
     }
     const voice = this.#voices[index];
-    const voiceId = voice.effects.nodeId;
+    const voiceId = voice.id;
 
     switch (type) {
       // The pool picked this voice on the audio thread; bus and synced LFOs follow from here.
@@ -523,12 +525,12 @@ export class SamplePlayer {
   #voiceStopped(voice: Voice) {
     const { midiNote } = voice;
     voice.midiNote = null;
-    this.#emitFrom(voice, 'voice:stopped', { voiceId: voice.effects.nodeId, midiNote });
+    this.#emitFrom(voice, 'voice:stopped', { voiceId: voice.id, midiNote });
   }
 
   /** Voice reports go out with the voice as sender. */
   #emitFrom(voice: Voice, type: string, data: object) {
-    this.#messages.sendMessage(type, { senderId: voice.effects.nodeId, ...data });
+    this.#messages.sendMessage(type, { senderId: voice.id, ...data });
   }
 
   #onSampleLoaded() {
@@ -1578,13 +1580,12 @@ export class SamplePlayer {
   /** Envelope ids on the current voices; empty until the player is initialized. The filter one needs an lpf. */
   get envelopeIds(): readonly SampleEnvelopeId[] {
     if (!this.#voices.length) return [];
-    const chain = this.#voiceSignalChain ?? DEFAULT_VOICE_SIGNAL_CHAIN;
-    return getSampleEnvelopeIds(chain.includes('lpf'));
+    return getSampleEnvelopeIds(this.#voiceSignalChain.includes('lpf'));
   }
 
   /**
-   * Named tap points covering the whole instrument, from inside the voices
-   * through the bus to master out.
+   * Named tap points covering the whole instrument, from the voice mix
+   * (`voice.out`, unless `includeVoices` is false) through the bus to master out.
    * Pass to `monitorLevels` from `@kidlib/web-audio/debug`.
    */
   getGainStages({ includeVoices = true } = {}): GainStages {
@@ -1592,17 +1593,8 @@ export class SamplePlayer {
       `bus.${name}`,
       node,
     ]);
-    // Each voice stage, prefixed `voice.`, is metered as the sum across every voice:
-    // it reads whatever is playing without depending on which voice was picked.
-    const perVoice = includeVoices
-      ? this.#voices.map((voice) => voice.effects.getGainStages())
-      : [];
-    const voiceStages = Object.keys(perVoice[0] ?? {}).map((name) => [
-      `voice.${name}`,
-      perVoice.map((stages) => stages[name]),
-    ]);
     return {
-      ...Object.fromEntries(voiceStages),
+      ...(includeVoices && this.#worklet && { 'voice.out': this.#worklet }),
       ...Object.fromEntries(busStages),
       masterOut: this.#masterOut,
     };
@@ -1798,9 +1790,9 @@ export class SamplePlayer {
 
       for (const voice of this.#voices) {
         if (voice.midiNote !== null) this.#voiceStopped(voice);
-        voice.effects.dispose();
       }
       this.#voices = [];
+      this.#worklet?.disconnect();
       this.#worklet?.port.close();
       this.#worklet = null;
 

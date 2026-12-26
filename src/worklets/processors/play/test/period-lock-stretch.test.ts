@@ -62,7 +62,7 @@ describe('period timestretch through the processor', () => {
     const blockSize = onFrame ? 1 : 128;
     const block = new Float32Array(blockSize);
     for (let frame = 0; frame + blockSize <= rendered.length; frame += blockSize) {
-      processor.process([], [[block]], parameters);
+      processor.process([], [[block.fill(0)]], parameters);
       rendered.set(block, frame);
       onFrame?.(processor.voice as unknown as SamplePlayerVoice, frame);
     }

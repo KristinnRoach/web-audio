@@ -95,7 +95,7 @@ describe('SamplePlayerVoice AM integration', () => {
       let acEnergy = 0;
       let stereoDiff = 0;
       for (let b = 0; b < 8; b++) {
-        voice.render([outL, outR], params, b * 128, (b * 128) / SR);
+        voice.render([outL.fill(0), outR.fill(0)], params, b * 128, (b * 128) / SR);
         if (b >= 4) {
           let mean = 0;
           for (let i = 0; i < 128; i++) {
@@ -135,7 +135,7 @@ describe('SamplePlayerVoice AM integration', () => {
     voice.start(1, 0, { tuningMidiNote: 60, transposedMidiNote: 69 });
     const out = new Float32Array(128);
     voice.render([out], params, 0, 0);
-    voice.render([out], params, 128, 128 / SR);
+    voice.render([out.fill(0)], params, 128, 128 / SR);
 
     // Block 1 (after start fade) should stay flat near 0.5 with no AM modulation.
     const min = Math.min(...out);

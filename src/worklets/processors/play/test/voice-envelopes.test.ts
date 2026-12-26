@@ -437,7 +437,7 @@ it('applies voice HPF and smooths mid-note cutoff changes', () => {
   voice.setHpfCutoff(1000, 0);
   voice.start(2, 0);
   const wet = new Float32Array(128);
-  for (let b = 0; b < 8; b++) voice.render([wet], parameters, b * 128, (b * 128) / audioSr);
+  for (let b = 0; b < 8; b++) voice.render([wet.fill(0)], parameters, b * 128, (b * 128) / audioSr);
   expect(Math.abs(wet[127])).toBeLessThan(0.01);
 
   // Mid-note cutoff move with smoothing eases toward target rather than jumping in 1 frame.

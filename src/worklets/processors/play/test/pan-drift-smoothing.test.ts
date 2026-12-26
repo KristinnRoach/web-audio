@@ -26,7 +26,7 @@ it('glides audio-rate pan drift without jumps in channel balance', async () => {
   let maxBalance = 0;
   let maxJump = 0;
   for (let frame = 0; frame < SR; frame++) {
-    processor.process([], [[left, right]], parameters);
+    processor.process([], [[left.fill(0), right.fill(0)]], parameters);
     const balance = left[0] - right[0];
     maxBalance = Math.max(maxBalance, Math.abs(balance));
     maxJump = Math.max(maxJump, Math.abs(balance - previousBalance));

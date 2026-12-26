@@ -283,13 +283,7 @@ describe('loopUntilRelease', () => {
     const renderBlock = (block: number) => {
       vi.stubGlobal('currentFrame', block * 128);
       vi.stubGlobal('currentTime', (block * 128) / TEST_SAMPLE_RATE);
-      const outputs = [
-        [new Float32Array(128), new Float32Array(128)],
-        [new Float32Array(128)],
-        [new Float32Array(128), new Float32Array(128)],
-        [new Float32Array(128)],
-      ];
-      processor.process([], outputs, params);
+      processor.process([], [[new Float32Array(128), new Float32Array(128)]], params);
     };
 
     // Start two voices at t=0.

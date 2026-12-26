@@ -62,9 +62,9 @@ Port-ready rules:
 - No allocation while rendering: preallocate, and use plain numbers and typed arrays.
 - No JS-specific tricks in DSP code.
 
-## Voice ownership — in progress, not blocking
+## Voice ownership — complete
 
-One processor per `SamplePlayer` owns the sample, allocation, notes, pitch and envelopes. Remaining: move per-voice effects (`VoiceEffects`) into the engine, then mix voices to one stereo output. See the [voice migration plan](SAMPLE_PLAYER_VOICE_MIGRATION.md) and [processor contract](SAMPLE_PLAYER_PROCESSOR.md).
+One processor per `SamplePlayer` owns the sample, allocation, notes, pitch, envelopes and per-voice effects, and mixes the voices to one stereo output. See the [processor contract](SAMPLE_PLAYER_PROCESSOR.md). Follow-ups: steal fades ([#170](https://github.com/KristinnRoach/web-audio/issues/170)), effect tails ([#239](https://github.com/KristinnRoach/web-audio/issues/239)), extra AM waveforms ([#245](https://github.com/KristinnRoach/web-audio/issues/245)) and bus effects and synced LFOs that follow notes from the main thread ([#246](https://github.com/KristinnRoach/web-audio/issues/246)).
 
 ## Later decisions
 

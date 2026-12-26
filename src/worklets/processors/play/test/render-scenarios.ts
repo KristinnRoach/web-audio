@@ -44,7 +44,7 @@ export async function createRenderScenario(scenario: RenderScenario, voice = 0) 
   return {
     processor,
     parameters,
-    // Stereo audio per voice.
+    // One stereo output, cleared before each block as the browser does.
     output: [[new Float32Array(QUANTUM), new Float32Array(QUANTUM)]],
     render(block: number) {
       if (scenario === 'moving quantized loop') {
@@ -56,6 +56,7 @@ export async function createRenderScenario(scenario: RenderScenario, voice = 0) 
             parameters.loopStart[i] + (block < 24 ? 180 : 110) / TEST_SAMPLE_RATE;
         }
       }
+      for (const channel of this.output[0]) channel.fill(0);
       return processor.process([], this.output, parameters);
     },
   };

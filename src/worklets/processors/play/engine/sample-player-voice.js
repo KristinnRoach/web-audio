@@ -1365,7 +1365,7 @@ export class SamplePlayerVoice {
   // ===== RENDER =====
 
   /**
-   * Renders one block into `outputChannels` (Float32Arrays cleared to zero), from
+   * Adds one block to `outputChannels` (Float32Arrays shared by all voices), from
    * `blockFrame`/`blockTime`. Check `canRender` first; while it is false, call
    * `reportIdle()` instead.
    */
@@ -1376,7 +1376,7 @@ export class SamplePlayerVoice {
 
     // Gate playback before any stateful preparation, such as loop-drift
     // generation, so silent lookahead blocks cannot change the first audible
-    // block. Worklet output buffers start each render quantum cleared to zero.
+    // block.
     let startOffset = 0;
     if (this.pendingStartFrame > blockFrame) {
       startOffset = this.pendingStartFrame - blockFrame;
@@ -1728,8 +1728,8 @@ export class SamplePlayerVoice {
         // ends don't hard-cut residual filter energy to zero.
         finalSample = finalSample * startGain * stopGain;
 
-        // Basic hard limiting
-        outputChannels[channel][sample] = Math.max(
+        // Basic hard limiting, per voice
+        outputChannels[channel][sample] += Math.max(
           -1,
           Math.min(1, isFinite(finalSample) ? finalSample : 0),
         );
