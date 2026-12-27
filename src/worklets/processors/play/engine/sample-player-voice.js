@@ -330,7 +330,14 @@ export class SamplePlayerVoice {
     this.#trimRange = { startSamples: 0, endSamples: 0, inverted: false };
     this.#previousRequestedLoop = { start: null, end: null, endOffset: 0 };
     this.#trimMessage = { type: 'trim:range', trimStart: 0, trimEnd: 0, inverted: false };
-    this.#loopMessage = { type: 'loop:range', loopStart: 0, loopEnd: 0, loopMode: 'forward' };
+    // Declares every field render() writes: adding one there changes the shape and deopts render().
+    this.#loopMessage = {
+      type: 'loop:range',
+      loopStart: 0,
+      loopEnd: 0,
+      isInPitchLoop: false,
+      loopMode: 'forward',
+    };
     this.#positionMessage = { type: 'voice:position', position: 0 };
     // Everything sounding this frame: the main grain, the timestretch fade-out head,
     // outgoing grains, and spawned grains with their edge fade tails.
