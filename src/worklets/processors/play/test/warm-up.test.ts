@@ -15,6 +15,9 @@ it('warms up rendering once, silently, before the first processor is ready', asy
   expect(first.voiceSlots.map(({ voice }) => voice)).not.toContain(render.mock.contexts[0]);
   const { port } = first as unknown as TestProcessor;
   expect(port.postMessage.mock.calls).toEqual([[{ type: 'initialized' }]]);
+  expect(render.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    port.postMessage.mock.invocationCallOrder[0],
+  );
 
   // A second player must not stall one that is already sounding.
   new SamplePlayerProcessor();
