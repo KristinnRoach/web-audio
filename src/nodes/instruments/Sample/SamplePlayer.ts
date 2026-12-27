@@ -37,7 +37,6 @@ import {
 import type { AudioDestination } from '@/nodes/LibAudioNode';
 import { registerNode, unregisterNode, NodeID } from '@/nodes/node-store';
 import { createMessageBus, MessageBus } from '@/events';
-import { CustomLibWaveform, WaveformOptions } from '@/utils/audiodata/generate/generateWaveform';
 import {
   DEFAULT_VOICE_SIGNAL_CHAIN,
   VoiceEffects,
@@ -58,6 +57,7 @@ import {
   type SampleEnvelopeId,
 } from './sample-envelope-policy';
 
+const DEFAULT_AM_WAVEFORM: OscillatorWaveform = 'pulse';
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
 
 export type TimestretchMode = 'off' | 'period';
@@ -165,7 +165,7 @@ export class SamplePlayer {
   #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
   #amDepth: number = samplerParams.amMod.defaultValue;
   #amOctaveOffset: number = samplerParams.amModOctaveOffset.defaultValue;
-  #amWaveform: OscillatorWaveform = 'pulse';
+  #amWaveform: OscillatorWaveform = DEFAULT_AM_WAVEFORM;
   #amDutyCycle?: number;
 
   #syncGainLFOToMidiNote = false;
@@ -590,24 +590,23 @@ export class SamplePlayer {
 
   setModulationWaveform(
     modType: 'AM' | 'FM' = 'AM',
-    waveform: CustomLibWaveform | OscillatorType | PeriodicWave = 'triangle',
-    customWaveOptions: WaveformOptions = {},
+    waveform: OscillatorWaveform = DEFAULT_AM_WAVEFORM,
+    customWaveOptions: { dutyCycle?: number } = {},
   ) {
     if (modType === 'FM') {
       console.info('SamplePlayer: FM modulation not implemented yet');
       return;
     }
-    let resolved: OscillatorWaveform = 'pulse';
+    let resolved = DEFAULT_AM_WAVEFORM;
     if (isSupportedOscillatorWaveform(waveform)) {
       resolved = waveform;
     } else {
-      const label = typeof waveform === 'string' ? `"${waveform}"` : 'PeriodicWave';
       console.warn(
-        `SamplePlayer: AM waveform ${label} is not supported in the voice engine; falling back to "pulse".`,
+        `SamplePlayer: AM waveform "${String(waveform)}" is not supported; falling back to "${DEFAULT_AM_WAVEFORM}".`,
       );
     }
     this.#amWaveform = resolved;
-    this.#amDutyCycle = resolved === 'pulse' ? (customWaveOptions.dutyCycle ?? 0.5) : undefined;
+    this.#amDutyCycle = resolved === 'pulse' ? customWaveOptions.dutyCycle : undefined;
     this.#post({
       type: 'voice:setAmWaveform',
       value: resolved,

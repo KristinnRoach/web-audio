@@ -27,7 +27,7 @@ export class VoiceAm {
 
   constructor(sampleRate) {
     this.#maxHz = maxSafeHz(sampleRate);
-    this.#oscillator = new Oscillator(sampleRate, { waveform: 'pulse', dutyCycle: 0.5 });
+    this.#oscillator = new Oscillator(sampleRate);
     this.#depthCoeff = onePoleSmoothingCoefficient(DEPTH_SMOOTHING_SEC, sampleRate);
     this.#currentFrequencyHz = this.#computeFrequencyHz();
   }
