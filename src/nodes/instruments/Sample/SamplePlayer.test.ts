@@ -1412,21 +1412,21 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       value: 'sawtooth',
     });
 
-    // Defaults to pulse, and drops the earlier 0.25 duty cycle so the oscillator resets it.
+    // Defaults to square, and drops the earlier 0.25 duty cycle so the oscillator resets it.
     player.setModulationWaveform();
     expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
       type: 'voice:setAmWaveform',
-      value: 'pulse',
+      value: 'square',
     });
 
-    // Unsupported waveforms warn and fall back to pulse.
+    // Unsupported waveforms warn and fall back to square.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       player.setModulationWaveform('AM', 'supersaw' as unknown as OscillatorWaveform);
       expect(warn).toHaveBeenCalledOnce();
       expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
         type: 'voice:setAmWaveform',
-        value: 'pulse',
+        value: 'square',
       });
     } finally {
       warn.mockRestore();

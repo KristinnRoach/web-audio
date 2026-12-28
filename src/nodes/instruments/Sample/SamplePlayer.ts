@@ -52,7 +52,7 @@ import {
   type SampleEnvelopeId,
 } from './sample-envelope-policy';
 
-const DEFAULT_AM_WAVEFORM: OscillatorWaveform = 'pulse';
+const DEFAULT_AM_WAVEFORM: OscillatorWaveform = 'square';
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
 
 export type TimestretchMode = 'off' | 'period';
