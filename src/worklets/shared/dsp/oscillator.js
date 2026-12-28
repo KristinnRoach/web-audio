@@ -4,6 +4,7 @@
 const TWO_PI = 2 * Math.PI;
 const MIN_DUTY_CYCLE = 0.01;
 const MAX_DUTY_CYCLE = 0.99;
+const DEFAULT_DUTY_CYCLE = 0.5;
 
 /** @typedef {'sine' | 'triangle' | 'sawtooth' | 'square' | 'pulse'} OscillatorWaveform */
 
@@ -20,6 +21,9 @@ const WAVEFORM_CODES = {
   square: WAVEFORM_SQUARE,
   pulse: WAVEFORM_PULSE,
 };
+
+/** @type {readonly OscillatorWaveform[]} */
+export const OSCILLATOR_WAVEFORMS = Object.freeze(Object.keys(WAVEFORM_CODES));
 
 /**
  * @param {unknown} waveform
@@ -47,14 +51,15 @@ export class Oscillator {
   #invSampleRate;
   #phase = 0;
   #waveformCode = WAVEFORM_SINE;
-  #dutyCycle = 0.5;
+  #dutyCycle = DEFAULT_DUTY_CYCLE;
 
   constructor(sampleRate, options = {}) {
     this.#invSampleRate = 1 / sampleRate;
     this.setWaveform(options.waveform, options.dutyCycle);
   }
 
-  setWaveform(waveform, dutyCycle) {
+  /** Omitting `dutyCycle` resets it to the default. */
+  setWaveform(waveform, dutyCycle = DEFAULT_DUTY_CYCLE) {
     if (isSupportedOscillatorWaveform(waveform)) this.#waveformCode = WAVEFORM_CODES[waveform];
     if (Number.isFinite(dutyCycle)) {
       this.#dutyCycle = Math.max(MIN_DUTY_CYCLE, Math.min(MAX_DUTY_CYCLE, dutyCycle));
@@ -89,14 +94,9 @@ export class Oscillator {
         out = 2 * t - 1 - polyBlep(t, dt);
         break;
 
-      case WAVEFORM_SQUARE: {
-        const half = t >= 0.5 ? t - 0.5 : t + 0.5;
-        out = (t < 0.5 ? 1 : -1) + polyBlep(t, dt) - polyBlep(half, dt);
-        break;
-      }
-
+      case WAVEFORM_SQUARE:
       case WAVEFORM_PULSE: {
-        const d = this.#dutyCycle;
+        const d = this.#waveformCode === WAVEFORM_SQUARE ? 0.5 : this.#dutyCycle;
         const shifted = t >= d ? t - d : t - d + 1;
         out = (t < d ? 1 : -1) + polyBlep(t, dt) - polyBlep(shifted, dt);
         break;

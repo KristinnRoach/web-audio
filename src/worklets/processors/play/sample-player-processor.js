@@ -2,6 +2,47 @@ import { SAMPLE_PLAYER_WORKLET_AUDIOPARAM_DESCRIPTORS } from './sample-player-pa
 import { SamplePlayerVoice } from './engine/sample-player-voice.js';
 import { VoicePool } from './engine/voice-pool.js';
 
+// Once per AudioWorkletGlobalScope: a later player must not stall one that is already sounding.
+let warmedUp = false;
+
+/**
+ * Plays a short silent note on a throwaway voice, so the browser compiles the render path
+ * now. Compiling it in the first note's block can overrun the audio thread.
+ */
+function warmUpRender() {
+  if (warmedUp) return;
+  warmedUp = true;
+  const voice = new SamplePlayerVoice({ sampleRate, random: () => 0.5, postMessage() {} });
+  voice.setBuffer([new Float32Array(128)]);
+  voice.setEffectChain(['am', 'hpf', 'feedback', 'lpf']);
+  voice.setEnvelope('gain', {
+    shape: {
+      points: [
+        { time: 0, value: 0 },
+        { time: 0.001, value: 1 },
+        { time: 0.002, value: 0 },
+      ],
+      mode: { type: 'sustain' },
+      sustainPoint: 1,
+      releasePoint: 1,
+    },
+  });
+  voice.loopEnabled = true;
+  const parameters = Object.fromEntries(
+    SAMPLE_PLAYER_WORKLET_AUDIOPARAM_DESCRIPTORS.map(({ name, defaultValue }) => [
+      name,
+      new Float32Array([defaultValue]),
+    ]),
+  );
+  const output = [new Float32Array(128), new Float32Array(128)];
+  voice.start(0, 0);
+  // Attack, a loop wrap, then release.
+  for (let block = 0; block < 3; block++) {
+    if (block === 2) voice.release(0);
+    voice.render(output, parameters, block * 128, (block * 128) / sampleRate);
+  }
+}
+
 /**
  * One processor per player. It owns every voice: `processorOptions.voiceCount`
  * `VoiceSlot`s (each wrapping a `SamplePlayerVoice`) sharing one `VoicePool`
@@ -46,6 +87,8 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
     this.voice = this.voiceSlot.voice;
 
     this.port.onmessage = this.#handleMessage.bind(this);
+
+    warmUpRender();
 
     // Signal to node that processor is initialized
     this.port.postMessage({ type: 'initialized' });

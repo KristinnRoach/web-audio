@@ -56,5 +56,5 @@ export type { KeymapKey } from './io/mapping/keymap';
 export type { KeyMap } from './io/types';
 
 // =*=*= Constants =*=*= \\
-export { SUPPORTED_WAVEFORMS } from './utils';
-export type { SupportedWaveform } from './utils';
+export { OSCILLATOR_WAVEFORMS } from './worklets/shared/dsp/oscillator.js';
+export type { OscillatorWaveform } from './worklets/shared/dsp/oscillator.js';

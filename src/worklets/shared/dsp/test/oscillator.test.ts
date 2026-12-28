@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { isSupportedOscillatorWaveform, Oscillator } from '../oscillator.js';
+import {
+  isSupportedOscillatorWaveform,
+  Oscillator,
+  OSCILLATOR_WAVEFORMS,
+  type OscillatorWaveform,
+} from '../oscillator.js';
 
 const SR = 48_000;
 
@@ -41,6 +46,12 @@ describe('Oscillator', () => {
     const clampedHigh = Array.from({ length: 100 }, () => osc.nextSample(480));
     expect(clampedHigh.every((v) => v >= -1 && v <= 1)).toBe(true);
     expect(clampedHigh.some((v) => v < 0)).toBe(true);
+
+    // Omitting the duty cycle resets it to 0.5, which matches a square.
+    osc.setWaveform('pulse');
+    osc.reset();
+    const square = new Oscillator(SR, { waveform: 'square' });
+    for (let i = 0; i < 100; i++) expect(osc.nextSample(480)).toBe(square.nextSample(480));
   });
 
   it('reduces sawtooth discontinuity aliasing via PolyBLEP compared to naive sawtooth', () => {
@@ -83,6 +94,15 @@ describe('Oscillator', () => {
     osc.reset();
     expect(osc.nextSample(480)).toBe(0);
 
+    // A full Record, so the type and the runtime list cannot drift apart.
+    const waveforms: Record<OscillatorWaveform, true> = {
+      sine: true,
+      triangle: true,
+      sawtooth: true,
+      square: true,
+      pulse: true,
+    };
+    expect(OSCILLATOR_WAVEFORMS).toEqual(Object.keys(waveforms));
     expect(isSupportedOscillatorWaveform('pulse')).toBe(true);
     expect(isSupportedOscillatorWaveform('supersaw')).toBe(false);
     expect(isSupportedOscillatorWaveform('toString')).toBe(false);
