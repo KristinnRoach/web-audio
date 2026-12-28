@@ -459,7 +459,7 @@ describe('loop range clamping', () => {
     expect(output[0]).toBeGreaterThan(0.4);
     // Past the move's crossfade it plays only the new place.
     render(processor, at(10000, 6000), 2000);
-    processor.process([], [[output]], at(10000, 6000));
+    processor.process([], [[output.fill(0)]], at(10000, 6000));
     expect(output[0]).toBeCloseTo(-0.5, 5);
   });
 

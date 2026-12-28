@@ -790,7 +790,7 @@ it('mirrors voice reports and passes on only those about the note each voice pla
     player.dispose(); // stops what still sounds
 
     const voiceId = upstream[0].voiceId;
-    expect(voiceId).toMatch(/^\d+-sample-voice$/);
+    expect(voiceId).toBe(`${player.nodeId}-voice-0`);
     expect(upstream.slice(0, 3)).toEqual([
       { ...started, senderId: voiceId, voiceId, midiNote: 60 },
       { type: 'loop:range', senderId: voiceId, voiceId, midiNote: 60, loopStart: 0, loopEnd: 1 },
@@ -1325,6 +1325,27 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     player.setHpfCutoff(300, 'post');
     expect(ofType('voice:setHpfCutoff')).toHaveLength(2); // init + pre only
     expect(bus.setHpfCutoff).toHaveBeenCalledWith(300);
+
+    expect(() => new SamplePlayer({ context, voiceSignalChain: ['lpf', 'lpf'] })).toThrow(
+      new TypeError('Voice signal chain cannot contain duplicate nodes'),
+    );
+    expect(() => new SamplePlayer({ context, polyphony: 0 })).toThrow(RangeError);
+  });
+
+  it('taps the voice mix as one gain stage, unless voices are excluded', async () => {
+    const { SamplePlayer } = await import('./SamplePlayer');
+    const context = Object.assign(new EventTarget(), { currentTime: 0 }) as unknown as AudioContext;
+    vi.stubGlobal(
+      'GainNode',
+      class {
+        connect() {}
+        disconnect() {}
+      },
+    );
+    player = new SamplePlayer({ context, polyphony: 2 });
+    const { worklet } = await initTestPlayer(player, { bus: { getGainStages: () => ({}) } });
+    expect(player.getGainStages()).toEqual({ 'voice.out': worklet, masterOut: player.output });
+    expect(player.getGainStages({ includeVoices: false })).toEqual({ masterOut: player.output });
   });
 
   it('toggles loopUntilRelease via setter and samplerParams', async () => {

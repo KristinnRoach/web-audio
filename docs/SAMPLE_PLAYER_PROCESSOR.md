@@ -1,6 +1,6 @@
 # SamplePlayer ↔ SamplePlayerProcessor
 
-The contract between `SamplePlayer` (main thread, `src/nodes/instruments/Sample/SamplePlayer.ts`) and its `SamplePlayerProcessor` (`src/worklets/processors/play/sample-player-processor.js`), as of [migration](SAMPLE_PLAYER_VOICE_MIGRATION.md) step 6 (filters, feedback, and AM). The processor holds the pitch settings and works out every note's tuning MIDI note; no main → processor message carries a rate.
+The contract between `SamplePlayer` (main thread, `src/nodes/instruments/Sample/SamplePlayer.ts`) and its `SamplePlayerProcessor` (`src/worklets/processors/play/sample-player-processor.js`). The processor owns the voices and their effects and mixes them to one stereo output. It holds the pitch settings and works out every note's tuning MIDI note; no main → processor message carries a rate.
 
 This is an internal protocol. The processor registration name, worklet AudioParams, and port messages may change between releases. Apps should use `SamplePlayer` methods and events. Flag worklet changes in compatibility reviews only when they affect the public API or behavior.
 
@@ -8,8 +8,8 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 
 `createSampleWorklet(context, voiceCount)` in `SamplePlayer.ts`; `voiceCount` is the player's `polyphony` (default 16).
 
-- `processorOptions: { voiceCount }`, `numberOfInputs: 0`, `numberOfOutputs: voiceCount`.
-- Output `i`: voice `i`'s stereo audio. The filter envelope modulates the voice's internal lowpass cutoff in cents directly inside the processor.
+- `processorOptions: { voiceCount }`, `numberOfInputs: 0`, `numberOfOutputs: 1`.
+- Output 0: the stereo sum of all voices, connected straight to the bus input. Each voice is hard limited to ±1 before the sum; the sum is not, and the bus input applies `VOICE_SUM_GAIN`. The filter envelope modulates the voice's internal lowpass cutoff in cents directly inside the processor.
 - AudioParams (`masterGain`, `pan`, `playbackRate`, `detune`, `loopStart`, `loopEnd`, `trimStart`, `trimEnd`, `loopDurationDriftAmount`) belong to the node and are shared by every voice. `SamplePlayer` sets them on its worklet: `trimStart`, `trimEnd`, `loopStart`, `loopEnd` (both at one event time when set together) and `loopDurationDriftAmount`; the pitch LFO drives `detune`.
 - `trimStart`, `trimEnd`, `loopStart` and `loopEnd` are a-rate. Trim and time loops resolve once per block; loops shorter than twice the pitch cutoff follow their points per output frame. Loop points never move trim; both loop types stay within trim, except that a keytracked time loop can end in silence past it. The loop type comes from the requested length: a pitch loop keeps its quantized length (up to the trim length) and clamps its position into trim; a time loop clamps to trim, or loops all of trim when too little of it is inside. Inverted trim points (`trimStart > trimEnd`) reverse playback, XORed with the playback direction control.
 
@@ -107,11 +107,11 @@ The processor also handles `voice:start` (`triggerId`, `timestamp`, `midiNote`, 
 
 After setup and scheduling, await `player.flushMessages()` before resuming. It posts `flush` on the same FIFO port; the processor replies `flushed` after handling earlier messages. Scheduled notes have entered the queue, but still start only when due. This is independent of the constructor's `initialized` report, which does not acknowledge later commands.
 
-`flushMessages()` requires completed `init()`. Calls have distinct ids; disposal rejects outstanding calls. It confirms only preceding port messages, not AudioParam automation, messages posted later, or main-thread bus and LFO reactions to reports during rendering. Full offline effects timing remains separate work after migration step 6.
+`flushMessages()` requires completed `init()`. Calls have distinct ids; disposal rejects outstanding calls. It confirms only preceding port messages, not AudioParam automation, messages posted later, or main-thread bus and LFO reactions to reports during rendering. Bus effects and synced LFOs still follow those reports ([#246](https://github.com/KristinnRoach/web-audio/issues/246)).
 
 ## Voice state on the main thread
 
-`SamplePlayer.#receive` keeps one record per voice, `{ midiNote, triggerId, effects }`, and emits on the player's own bus. The audio thread (`VoicePool` / `VoiceSlot`) owns voice state and may be ahead of these records; `midiNote` is the last reported note, or null once it is reported ended. Voice reports go out with the voice's id as `senderId` and as `voiceId`. `sample:loaded` is the exception: its `senderId` is the last voice's and it has no `voiceId`.
+`SamplePlayer.#receive` keeps one record per voice, `{ id, midiNote, triggerId }`, and emits on the player's own bus. The audio thread (`VoicePool` / `VoiceSlot`) owns voice state and may be ahead of these records; `midiNote` is the last reported note, or null once it is reported ended. Voice reports go out with the voice's `id` as `senderId` and as `voiceId`. `sample:loaded` is the exception: its `senderId` is the last voice's and it has no `voiceId`.
 
 | report                                                       | record                                                                                                            | upstream                                                                                                     |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -128,19 +128,19 @@ After setup and scheduling, await `player.flushMessages()` before resuming. It p
 | piece          | holds                                                                                                    | does                                                                                                                                          |
 | -------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SamplePlayer` | the worklet, `voices[]` records, the buffer, legato and pitch settings, envelope configs, other settings | `init`, `loadAudio`, `dispose`; `play`, `release`, `releaseAll`; `#post` to and `#receive` from the processor; sets the worklet's AudioParams |
-| `VoiceEffects` | one voice's passthrough wrapper (source → out), its `nodeId`                                             | built and wired in its constructor (output `i`); `connect`, `disconnect`, `getGainStages`, `dispose` (deleted in migration step 7)            |
 
 ## Usage
 
 ```ts
 // SamplePlayer.init(), shortened
 const worklet = createSampleWorklet(context, polyphony);
-const voices = Array.from({ length: polyphony }, (_, voiceIndex) => ({
+const voices = Array.from({ length: polyphony }, (_, index) => ({
+  id: `${nodeId}-voice-${index}`,
   midiNote: null,
   triggerId: 0,
-  effects: new VoiceEffects(context, worklet, voiceIndex),
 }));
-// e.g. voice:started → voices[3] midiNote=60, effects follow, voice:started emitted upstream
+worklet.connect(outBus.input);
+// e.g. voice:started → voices[3] midiNote=60, bus follows, voice:started emitted upstream
 worklet.port.onmessage = ({ data }) => this.#receive(data);
 
 // play(60): untagged, the processor picks the voice when the note is due

@@ -46,7 +46,7 @@ function warmUpRender() {
 /**
  * One processor per player. It owns every voice: `processorOptions.voiceCount`
  * `VoiceSlot`s (each wrapping a `SamplePlayerVoice`) sharing one `VoicePool`
- * and one set of AudioParams. Voice `i` renders to `outputs[i]` (stereo).
+ * and one set of AudioParams. Every voice adds into `outputs[0]` (stereo).
  *
  * Voice messages with a `voice` index go to that voice; untagged ones go to all.
  * Pool commands and flush are node-wide. Voice reports carry their index;
@@ -316,14 +316,13 @@ export class SamplePlayerProcessor extends AudioWorkletProcessor {
   // ===== MAIN PROCESS METHOD =====
 
   process(inputs, outputs, parameters) {
-    this.pool.advance(currentTime + (outputs[0]?.[0]?.length ?? 128) / sampleRate);
+    const output = outputs[0];
+    this.pool.advance(currentTime + output[0].length / sampleRate);
 
-    this.voiceSlots.forEach(({ voice }, index) => {
-      const output = outputs[index];
-      if (!output) return;
-      if (!voice.canRender) return voice.reportIdle(parameters, currentTime);
-      voice.render(output, parameters, currentFrame, currentTime);
-    });
+    for (const { voice } of this.voiceSlots) {
+      if (voice.canRender) voice.render(output, parameters, currentFrame, currentTime);
+      else voice.reportIdle(parameters, currentTime);
+    }
     return true;
   }
 }

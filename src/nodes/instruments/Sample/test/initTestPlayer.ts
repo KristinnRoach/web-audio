@@ -95,6 +95,7 @@ export async function initTestPlayer(
         close() {},
       };
       connect() {}
+      disconnect() {}
       constructor() {
         worklet = this as never;
       }

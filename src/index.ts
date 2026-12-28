@@ -19,9 +19,9 @@ export type {
   RecorderStartOptions,
 } from './nodes/recorder';
 export type { AudioInput, GainStages } from './nodes';
-export type { SamplePlayerOptions } from './nodes/instruments/Sample/SamplePlayer';
-export type { SampleVoiceChainNode } from './nodes/instruments/Sample/VoiceEffects';
 export type {
+  SamplePlayerOptions,
+  SampleVoiceChainNode,
   InterpolationMode,
   LegatoSettings,
   TimestretchMode,
