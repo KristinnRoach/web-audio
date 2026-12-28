@@ -1329,6 +1329,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(() => new SamplePlayer({ context, voiceSignalChain: ['lpf', 'lpf'] })).toThrow(
       new TypeError('Voice signal chain cannot contain duplicate nodes'),
     );
+    expect(() => new SamplePlayer({ context, polyphony: 0 })).toThrow(RangeError);
   });
 
   it('taps the voice mix as one gain stage, unless voices are excluded', async () => {

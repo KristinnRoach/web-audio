@@ -215,6 +215,8 @@ export class SamplePlayer {
     if (new Set(this.#voiceSignalChain).size !== this.#voiceSignalChain.length) {
       throw new TypeError('Voice signal chain cannot contain duplicate nodes');
     }
+    this.#polyphony = options.polyphony ?? 16;
+    if (!(this.#polyphony >= 1)) throw new RangeError('polyphony must be at least 1');
 
     this.nodeId = registerNode('sample-player', this);
     this.context = options.context;
@@ -225,7 +227,6 @@ export class SamplePlayer {
     });
 
     // Store configuration for async init
-    this.#polyphony = options.polyphony ?? 16;
     this.#initialAudio = options.audio ?? null;
   }
 

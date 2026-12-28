@@ -12,5 +12,5 @@ Ported per-voice effects (HPF, LPF, harmonic feedback, and AM) and voice mixing 
 - **Waveform exports (breaking):** Replaced `SUPPORTED_WAVEFORMS` / `SupportedWaveform` with `OSCILLATOR_WAVEFORMS` / `OscillatorWaveform`, which list only the shapes AM can play. `setModulationWaveform()` now accepts only `OscillatorWaveform` and `{ dutyCycle?: number }`; `PeriodicWave` and the other custom shapes are no longer in its type. Its default waveform is now `pulse` (was `triangle`), matching a player that never calls it.
 - **One stereo output:** Voices are mixed inside the worklet, at the same level as before.
 - **`getGainStages()`:** `voice.out` is now one node carrying the mix of all voices, with the same reading as before. The other `voice.*` stages (`worklet`, `am`, `hpf`, `feedback`, `lpf`) are gone.
-- **`voiceSignalChain`:** Duplicate nodes now throw a `TypeError` from the `SamplePlayer` constructor instead of failing `init()`.
+- **Option checks:** Duplicate `voiceSignalChain` nodes (`TypeError`) and a `polyphony` below 1 (`RangeError`) now throw from the `SamplePlayer` constructor instead of failing `init()`.
 - **Voice event ids:** `voiceId` and `senderId` are still unique strings per voice, but their format changed.

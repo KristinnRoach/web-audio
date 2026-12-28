@@ -247,31 +247,32 @@ describe('sample-player processor voices', () => {
     const { SamplePlayerProcessor } = await import('../sample-player-processor.js');
     const processor = new (SamplePlayerProcessor as any)({ processorOptions: { voiceCount: 2 } });
     const send = (data: object) => processor.port.onmessage({ data });
-    const buffer = new Float32Array(TEST_SAMPLE_RATE).fill(0.8);
+    const buffer = new Float32Array(TEST_SAMPLE_RATE).fill(1.5);
     // No `voice` index: one copy reaches both voices.
     send({ type: 'voice:setBuffer', buffer: [buffer] });
-    const noteOn = (midiNote: number) =>
-      send({ type: 'pool:noteOn', triggerId: midiNote, midiNote, timestamp: 0, glideTime: 0 });
+    const noteOn = (midiNote: number, velocity: number) =>
+      send({ type: 'pool:noteOn', triggerId: midiNote, midiNote, velocity, timestamp: 0 });
     const reports = (type: string) =>
       processor.port.postMessage.mock.calls
         .map(([message]: any) => message)
         .filter((message: any) => message.type === type);
 
-    noteOn(60);
+    noteOn(60, 127);
     // The last frame of a block, past the start fade.
     const renderLevels = () => {
       const output = [new Float32Array(128), new Float32Array(128)];
       processor.process([], [output], makeParameters());
       return output.map((channel) => channel[127]);
     };
-    expect(renderLevels()).toEqual([expect.closeTo(0.8), expect.closeTo(0.8)]);
+    // 1.5 is limited to 1.
+    expect(renderLevels()).toEqual([expect.closeTo(1), expect.closeTo(1)]);
     expect(reports('voice:loaded')).toHaveLength(1);
     expect(reports('voice:loaded')[0]).not.toHaveProperty('voice');
     expect(reports('voice:started')).toEqual([expect.objectContaining({ voice: 0, midiNote: 60 })]);
 
-    noteOn(64);
+    noteOn(64, 63.5);
     // Each voice is limited to 1 on its own; the sum is not.
-    expect(renderLevels()).toEqual([expect.closeTo(1.6), expect.closeTo(1.6)]);
+    expect(renderLevels()).toEqual([expect.closeTo(1.75), expect.closeTo(1.75)]);
     expect(reports('voice:started')[1]).toMatchObject({ voice: 1, midiNote: 64 });
 
     // A message with an index reaches only that voice.
