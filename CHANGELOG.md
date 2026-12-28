@@ -1,5 +1,67 @@
 # @kidlib/web-audio
 
+## 0.14.0
+
+### Minor Changes
+
+- 2e4baaf: **Breaking:** `EnvelopePoint` has a `tension` instead of a `curve`. It bends the segment to the next point, -100 to 100: 0 (the default) is a straight line, positive eases into the next point, negative starts slow. It works on every SamplePlayer envelope; pitch, filter, pan and loopEnd used to play as straight lines whatever their curve.
+
+  To migrate, use no tension for `linear`, `tension: 4` for an amp `exponential`, and two points close together for `step`. A leftover `curve` is ignored.
+
+  The default amp and filter envelopes use tension 4. The amp attack starts at zero and no longer jumps at the end, and fades to zero stay louder for longer than before. The filter opens and closes faster at first, where it used to move in straight lines.
+
+  New `sampleEnvelopeShape(points, steps?)` returns points along a shape as the SamplePlayer plays it, for drawing envelope editors.
+
+- 221a1e2: Breaking: the SamplePlayer `voice:started` event field `glideFromNote` is now `glideFromMidiNote`, matching `midiNote`.
+- 221a1e2: SamplePlayer glides now move evenly in pitch (semitones) instead of in playback rate, so glides up and down have the same shape. Glide times keep their meaning as a time constant.
+- 5249ea3: SamplePlayer can layer spawned grains over normal playback.
+
+  - `setGrainMix()` / `grainMix` (0–1, default 0 = off): equal-power crossfade from normal playback to spawned grains alone.
+  - `setGrainDensity()` / `grainDensity` (1–100 grains/s, default 20).
+  - `setGrainSize()` / `grainSize` (10–500 ms, default 100 ms).
+  - `setGrainShape()` / `grainShape` (0.01–1, default 0.5): each Hann fade lasts `shape / 2`, 1 = full Hann.
+  - `setGrainStartRandom()` / `grainStartRandom` (0–1, default 0.1): 0 adds no offset from the playhead. At 1 the random offset can reach half the loop or trim length in either direction. Starts wrap inside the region.
+  - `setGrainLoop()` / `grainLoop` (off by default): grains spawned during a loop wrap or turn within that region, with a short fade at each edge.
+  - `setGrainPitch()` / `grainPitch` (-24–24 semitones, default 0), `setGrainDetune()` / `grainDetune` (0–50 cents, default 12) and `setGrainSpread()` / `grainSpread` (0–1 pan, default 0.7).
+
+  SamplePlayer scales spawned grains to keep their combined level close to normal playback. It estimates overlap from density and grain size (1–8 grains), accounts for fades and pan spread, and smooths level changes during a note.
+
+  With position tracking on, SamplePlayer emits `voice:grains` at about 60 Hz while a voice has spawned grains, then sends one empty report. Each report includes `voiceId`, `midiNote` and `grains`. Each grain has a `position` and `start` as fractions of the sample, window `gain`, `pan` offset and `detuneCents`. When a grain loops, `start` stays at the spawn position.
+
+- f4ce104: SamplePlayer now fades out at the trim end of a one-shot and sends `voice:ended` after the fade. Pulling the trim boundary inward or shortening a loop can end the active region sooner. Extending the trim leaves the current boundary in place. Turning looping off lets playback reach the loop boundary before continuing to the trim end.
+- 8e6ebc8: SamplePlayer applies loop moves, extensions, mode changes and drift at the next wrap or turn. Shortening a loop can still pull the active boundary inward immediately. Moving a pitch loop to a new start uses a longer crossfade. `loop:range` reports the region currently in use.
+- 4a5d492: Breaking: SamplePlayer `setPitchEnabled(boolean)` is replaced by `setPitchKeytrack(depth)` (-1 to 1, default 1) and the `pitchKeytrack` param. 1 tracks the keyboard as before, 0 plays every note at the sample's own pitch, and -1 inverts. Transpose and fine tune now also apply at 0, which pitch off ignored.
+- 9943c04: SamplePlayer `loopLengthGlide` and `loopPositionGlide` now apply to all pitch loops (quantized or unquantized), crossing from a time loop into a pitch loop glides smoothly from the previous loop length, and the `loopEnd` envelope applies on top of the glided base length without being lagged by `loopLengthGlide`.
+- d1ad384: SamplePlayer adds an experimental `setPlayheadRateMultiplier()` / `speed` param (0–2, default 1) that scales how fast playback moves through the sample. With timestretch on, pitch stays the same; with it off, pitch follows like tape. 0 freezes playback.
+- 4b511cb: Add a SamplePlayer `loopEnd` envelope. A shape value of 1 offsets the configured loop end by 0.1 seconds at depth 1. The envelope starts when playback enters the loop. The default shape is flat at zero.
+- 03ed4a6: Ported per-voice effects (HPF, LPF, harmonic feedback, and AM) and voice mixing into `SamplePlayerProcessor`, and added `loopUntilRelease` (#236, #237, #238, #241).
+
+  - **Sustain loop release (`loopUntilRelease`):** Releasing a held note can now exit the loop at its boundary and play through to the trim end instead of stopping or looping indefinitely.
+  - **Per-voice effects in the audio worklet:** HPF, LPF, harmonic feedback, and AM now run inside `SamplePlayerVoice` in `voiceSignalChain` order (`am → hpf → feedback → lpf` by default), removing main-thread per-voice effect nodes and note-following.
+  - **Default feedback settings:** `SamplePlayer.init()` now applies `samplerParams` feedback defaults instead of leaving uninitialized worklet defaults (`feedbackAmount`: `0.5` → `0` / off; `pitchScale`: `1` → `0.5`; `decay`: raw `1` → macro `0.15` / ~`0.28` raw; `lowpass`: `10 kHz` → `6 kHz`). Only affects apps that did not set these values explicitly.
+  - **Polyphonic feedback duration:** Per-voice feedback stops with the voice when the sample or amp envelope ends (monophonic bus feedback is unchanged; see #239).
+  - **Per-voice AM waveforms:** Supports `sine`, `triangle`, `sawtooth`, `square`, and `pulse` (with optional `dutyCycle`, default `0.5`). Unsupported waveforms warn and fall back to `square`.
+  - **Waveform exports (breaking):** Replaced `SUPPORTED_WAVEFORMS` / `SupportedWaveform` with `OSCILLATOR_WAVEFORMS` / `OscillatorWaveform`, which list only the shapes AM can play. `setModulationWaveform()` now accepts only `OscillatorWaveform` and `{ dutyCycle?: number }`; `PeriodicWave` and the other custom shapes are no longer in its type. Its default waveform is now `square` (was `triangle`), matching a player that never calls it.
+  - **One stereo output:** Voices are mixed inside the worklet, at the same level as before.
+  - **`getGainStages()`:** `voice.out` is now one node carrying the mix of all voices, with the same reading as before. The other `voice.*` stages (`worklet`, `am`, `hpf`, `feedback`, `lpf`) are gone.
+  - **Option checks:** Duplicate `voiceSignalChain` nodes (`TypeError`) and a `polyphony` below 1 (`RangeError`) now throw from the `SamplePlayer` constructor instead of failing `init()`.
+  - **Voice event ids:** `voiceId` and `senderId` are still unique strings per voice, but their format changed.
+
+### Patch Changes
+
+- 40e133e: SamplePlayer loop drift now varies the loop length in octaves: up to ±2 semitones on pitch loops and ±1 octave on longer loops at `loopDurationDrift` 1 (default now 0.1). Pan drift rolls its own random pan within ± the drift amount instead of following the loop length change. The `loopDurationDrift` default now applies without `applyParams`, and a drift amount set before `init()` is kept.
+- 5249ea3: A shorter pitch loop length that glides (`loopLengthGlide` above 0) is now heard from the next loop cycle, like a longer one, instead of shrinking the current cycle while it glides. Trim, the `loopEnd` envelope and length steps (`loopLengthGlide` 0) still shorten the current cycle at once.
+- 5bd76ee: Delay time changes now use a 200 ms smoothing time constant at every sample rate. Previously, smoothing took less time at higher sample rates.
+
+  The SamplePlayer refactor shares DSP code across worklets and clarifies playback terminology. SamplePlayer playback and its public API are unchanged.
+
+- 5e0a634: SamplePlayer `loop:range` events now report a reverse loop as `loopMode: 'reverse'` instead of `'backward'`.
+- b7c2531: Remove the SamplePlayer worklet's maximum loop count. Enabled loops keep cycling while the voice plays.
+
+  Pitch-loop legato responds to playback entering or leaving a pitch loop on the next render block, independently of throttled loop-range reports.
+
+- 379918b: Fixed a possible audio dropout on the first note of a new `SamplePlayer`, and repeated slowdowns as each further voice played for the first time.
+
 ## 0.13.0
 
 ### Minor Changes
