@@ -49,6 +49,7 @@ export type {
   SamplerParamValues,
   SamplerParams,
 } from './nodes/instruments/Sample/sampler-params';
+export type { BooleanParamDescriptor, NumberParamDescriptor } from './nodes/params/param-state';
 
 // =*=*= Keyboard mapping =*=*= \\
 export { keymaps, DEFAULT_KEYMAP_KEY } from './io/mapping/keymap';

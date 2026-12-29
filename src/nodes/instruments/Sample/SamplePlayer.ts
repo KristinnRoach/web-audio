@@ -16,12 +16,12 @@ import {
 import { isValidAudioBuffer, isMidiValue, midiNoteToFrequency, transposeMidiNote } from '@/utils';
 import { GainStages, type AudioInput } from '@/nodes/LibNode';
 
+import { createParamState, type ApplyParam } from '@/nodes/params/param-state';
 import {
-  isValidSamplerParamValue,
   samplerParams,
   type SamplerParams,
   type SamplerParamKey,
-  type SamplerParamDescriptor,
+  type SamplerParamValues,
 } from './sampler-params';
 
 import { LFO } from '@/nodes/modulators/LFO/LFO';
@@ -53,6 +53,7 @@ import {
 } from './sample-envelope-policy';
 
 const DEFAULT_AM_WAVEFORM: OscillatorWaveform = 'square';
+const DEFAULT_VOICE_HPF_HZ = 40;
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
 
 export type TimestretchMode = 'off' | 'period';
@@ -127,7 +128,6 @@ export class SamplePlayer {
 
   #loopEnabled = false;
   #startFromLoop = false;
-  #loopUntilRelease = samplerParams.loopUntilRelease.defaultValue === 1;
   #loopLocked = false;
   #holdEnabled = false;
   #holdLocked = false;
@@ -135,41 +135,19 @@ export class SamplePlayer {
 
   #masterOut: GainNode;
 
-  #trimStart = 0;
-  #trimEnd = 0;
-  #loopStart = 0;
-  #loopEnd = 0;
   #gainLFO: LFO | null = null;
   #pitchLFO: LFO | null = null;
 
-  #coarseTransposeSemitones = 0;
-  #fineTuneCents = 0;
+  /** The value of every param in `samplerParams`, and how it reaches the engine. */
+  readonly #params = createParamState(samplerParams, this.#createParamAppliers(), (values) =>
+    this.#sendUpstreamMessage('params:changed', { values }),
+  );
+  /** The voice highpass, separate from the bus one that `highpassFilter` sets. */
+  #voiceHpfCutoff = DEFAULT_VOICE_HPF_HZ;
 
-  #glideTime: number = samplerParams.glide.defaultValue;
-  #loopLengthGlide: number = samplerParams.loopLengthGlide.defaultValue;
-  #loopPositionGlide: number = samplerParams.loopPositionGlide.defaultValue;
   #loopPitchPeriods = this.#getNotePeriodsInSeconds([0], 1, 5);
   #positionTracking = false;
-  #keytrackLoopAmount: number = samplerParams.keytrackLoop.defaultValue;
-  #loopDurationDriftAmount: number = samplerParams.loopDurationDrift.defaultValue;
-  #grainMix: number = samplerParams.grainMix.defaultValue;
-  #grainSize: number = samplerParams.grainSize.defaultValue;
-  #grainStartRandom: number = samplerParams.grainStartRandom.defaultValue;
-  #grainDensity: number = samplerParams.grainDensity.defaultValue;
-  #grainShape: number = samplerParams.grainShape.defaultValue;
-  #grainLoop = samplerParams.grainLoop.defaultValue === 1;
-  #grainPitch: number = samplerParams.grainPitch.defaultValue;
-  #grainDetune: number = samplerParams.grainDetune.defaultValue;
-  #grainSpread: number = samplerParams.grainSpread.defaultValue;
-  #hpfCutoff: number = samplerParams.highpassFilter.defaultValue;
-  #lpfCutoff: number = samplerParams.lowpassFilter.defaultValue;
-  #feedbackAmount: number = samplerParams.feedback.defaultValue;
-  #feedbackDecay: number = samplerParams.feedbackDecay.defaultValue;
-  #feedbackLowpassCutoff: number = samplerParams.feedbackLpf.defaultValue;
-  #feedbackPitchScale: number = samplerParams.feedbackPitch.defaultValue;
   #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
-  #amDepth: number = samplerParams.amMod.defaultValue;
-  #amOctaveOffset: number = samplerParams.amModOctaveOffset.defaultValue;
   #amWaveform: OscillatorWaveform = DEFAULT_AM_WAVEFORM;
   #amDutyCycle?: number;
 
@@ -181,7 +159,6 @@ export class SamplePlayer {
   #useZeroCrossings = true;
   #interpolationMode: InterpolationMode | null = null;
   #timestretchMode: TimestretchMode = 'off';
-  #playheadRateMultiplier: number = samplerParams.speed.defaultValue;
   #pitchPeriodsSent = false;
   #preprocessAudio = true;
 
@@ -192,7 +169,6 @@ export class SamplePlayer {
   #noteId = 0;
   #flushId = 0;
   #pendingFlushes = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
-  #pitchKeytrack = 1;
   #outBus!: InstrumentBus; // todo: fix use of '!'
 
   // ? move to input controller ?
@@ -254,9 +230,6 @@ export class SamplePlayer {
         worklet.port.onmessage = ({ data }) => this.#receive(data);
 
         this.#post({ type: 'pool:setLegato', value: this.#legato });
-        this.#post({ type: 'pool:setTransposeSemitones', value: this.#transposeSemitones });
-        this.#outBus.setTransposeSemitones(this.#transposeSemitones, null);
-        this.#post({ type: 'pool:setPitchKeytrack', value: this.#pitchKeytrack });
         if (this.#interpolationMode !== null) {
           this.#post({ type: 'voice:setInterpolation', value: this.#interpolationMode });
         }
@@ -267,60 +240,20 @@ export class SamplePlayer {
         // first sample load, which sends them for 'period' mode.
         this.#post({ type: 'voice:setLoopEnabled', value: this.#loopEnabled });
         this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
-        this.#post({ type: 'voice:setLoopUntilRelease', value: this.#loopUntilRelease });
-        this.#post({ type: 'voice:setLoopLengthGlide', value: this.#loopLengthGlide });
-        this.#post({ type: 'voice:setLoopPositionGlide', value: this.#loopPositionGlide });
-        this.#post({ type: 'voice:setKeytrackLoopAmount', value: this.#keytrackLoopAmount });
-        this.#setParam('loopDurationDriftAmount', this.#loopDurationDriftAmount);
         this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
-        this.#post({
-          type: 'voice:setPlayheadRateMultiplier',
-          value: this.#playheadRateMultiplier,
-        });
-        this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
-        this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
-        this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
-        this.#post({ type: 'voice:setGrainDensity', value: this.#grainDensity });
-        this.#post({ type: 'voice:setGrainShape', value: this.#grainShape });
-        this.#post({ type: 'voice:setGrainLoop', value: this.#grainLoop });
-        this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
-        this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
-        this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
         this.#post({ type: 'voice:setEffectChain', value: this.#voiceSignalChain });
-        this.#post({ type: 'voice:setHpfCutoff', value: this.#hpfCutoff, smoothingTime: 0 });
-        this.#post({ type: 'voice:setLpfCutoff', value: this.#lpfCutoff, smoothingTime: 0 });
-        this.#post({ type: 'voice:setFeedbackDecay', value: this.#feedbackDecay });
-        this.#post({
-          type: 'voice:setFeedbackLowpassCutoff',
-          value: this.#feedbackLowpassCutoff,
-          smoothingTime: 0,
-        });
-        this.#post({
-          type: 'voice:setFeedbackPitchScale',
-          value: this.#feedbackPitchScale,
-          smoothingTime: 0,
-        });
-        this.#post({
-          type: 'voice:setFeedbackAmount',
-          value: this.#feedbackMode === 'monophonic' ? 0 : this.#feedbackAmount,
-        });
-        this.#outBus.setFeedbackDecay(this.#feedbackDecay);
-        this.#outBus.setFeedbackLowpassCutoff(this.#feedbackLowpassCutoff);
-        this.#outBus.setFeedbackPitchScale(this.#feedbackPitchScale);
-        this.#outBus.setFeedbackAmount(
-          this.#feedbackMode === 'polyphonic' ? 0 : this.#feedbackAmount,
-        );
+        this.#post({ type: 'voice:setHpfCutoff', value: this.#voiceHpfCutoff });
+        this.setFeedbackMode(this.#feedbackMode);
         this.#post({
           type: 'voice:setAmWaveform',
           value: this.#amWaveform,
           ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
         });
-        this.#post({ type: 'voice:setAmOctaveOffset', value: this.#amOctaveOffset });
-        this.#post({ type: 'voice:setAmDepth', value: this.#amDepth });
 
         // Connect audio chain
         this.#connectAudioChain();
         this.#setupLFOs();
+        this.#params.applyAll();
 
         // Load initial sample if provided
         if (this.#initialAudio) {
@@ -331,8 +264,6 @@ export class SamplePlayer {
         }
 
         this.#assertNotDisposed();
-        this.#resetLoopRange();
-
         this.#initialized = true;
       } catch (error) {
         // A failed init (e.g. an undecodable sample) leaves nothing usable, so
@@ -555,15 +486,109 @@ export class SamplePlayer {
     this.#sendUpstreamMessage('sample-player:initialized', {});
   }
 
-  // TODO: Check whether this is still needed after moving loop range to processor
-  #resetLoopRange() {
-    this.#loopStart = 0;
-    this.#loopEnd = this.#bufferDuration;
-    this.#setParams(
-      { loopStart: this.#loopStart, loopEnd: this.#loopEnd },
-      this.context.currentTime,
-    );
-    return this;
+  /** How each param reaches the audio engine. Params that act together share one function. */
+  #createParamAppliers(): Record<SamplerParamKey, ApplyParam<typeof samplerParams>> {
+    type Apply = ApplyParam<typeof samplerParams>;
+    const post =
+      (type: string, key: SamplerParamKey): Apply =>
+      (v) =>
+        this.#post({ type, value: v[key] });
+    // Trim and loop are fractions of the sample; without one there is nothing to set.
+    const trim: Apply = (v) => {
+      const duration = this.#bufferDuration;
+      if (duration > 0)
+        this.#setParams({ trimStart: v.trimStart * duration, trimEnd: v.trimEnd * duration });
+    };
+    const loop: Apply = (v) => {
+      const duration = this.#bufferDuration;
+      if (duration > 0)
+        this.#setParams({ loopStart: v.loopStart * duration, loopEnd: v.loopEnd * duration });
+    };
+    const transpose: Apply = () => this.#applyTranspose();
+
+    return {
+      volume: (v) =>
+        // todo: standardize on a constant instead of hardcoding 0.005
+        this.#masterOut.gain.setTargetAtTime(v.volume, this.context.currentTime, 0.005),
+      // Both full in the middle; each side fades the other out.
+      dryWet: ({ dryWet }) =>
+        this.#outBus?.setDryWetMix({
+          dry: Math.min(1, 2 * (1 - dryWet)),
+          wet: Math.min(1, 2 * dryWet),
+        }),
+      glide: () => {}, // read by play()
+
+      lowpassFilter: post('voice:setLpfCutoff', 'lowpassFilter'),
+      highpassFilter: (v) => this.#outBus?.setHpfCutoff(v.highpassFilter),
+
+      feedback: ({ feedback }) => {
+        // Not sent where the mode has it off: a zero makes every voice clear its delay buffers.
+        if (this.#feedbackMode !== 'polyphonic') this.#outBus?.setFeedbackAmount(feedback);
+        if (this.#feedbackMode !== 'monophonic') {
+          this.#post({ type: 'voice:setFeedbackAmount', value: feedback });
+        }
+      },
+      feedbackPitch: (v) => {
+        this.#outBus?.setFeedbackPitchScale(v.feedbackPitch);
+        this.#post({ type: 'voice:setFeedbackPitchScale', value: v.feedbackPitch });
+      },
+      feedbackDecay: (v) => {
+        this.#outBus?.setFeedbackDecay(v.feedbackDecay);
+        this.#post({ type: 'voice:setFeedbackDecay', value: v.feedbackDecay });
+      },
+      feedbackLpf: (v) => {
+        this.#outBus?.setFeedbackLowpassCutoff(v.feedbackLpf);
+        this.#post({ type: 'voice:setFeedbackLowpassCutoff', value: v.feedbackLpf });
+      },
+
+      distortion: (v) => this.#outBus?.setDistortionMacro(v.distortion),
+      amMod: post('voice:setAmDepth', 'amMod'),
+      amModOctaveOffset: post('voice:setAmOctaveOffset', 'amModOctaveOffset'),
+
+      reverbSend: (v) => this.#outBus?.setSendAmount('reverb', v.reverbSend),
+      reverbSize: (v) => this.#outBus?.setReverbSize(v.reverbSize),
+      delaySend: (v) => this.#outBus?.setSendAmount('delay', v.delaySend),
+      delayTime: (v) => this.#outBus?.setDelayTime(v.delayTime),
+      delayFeedback: (v) => this.#outBus?.setDelayFeedback(v.delayFeedback),
+
+      // A synced LFO takes its rate from the played note.
+      gainLFORate: (v) => {
+        if (!this.#syncGainLFOToMidiNote) this.#gainLFO?.setFrequency(v.gainLFORate);
+      },
+      gainLFODepth: ({ gainLFODepth }) => {
+        // Dips below the bus input's headroom gain instead of boosting above it.
+        this.#outBus?.input.gain.setValueAtTime(VOICE_SUM_GAIN * (1 - gainLFODepth / 2), this.now);
+        this.#gainLFO?.setDepth((VOICE_SUM_GAIN * gainLFODepth) / 2);
+      },
+      pitchLFORate: (v) => {
+        if (!this.#syncPitchLFOToMidiNote) this.#pitchLFO?.setFrequency(v.pitchLFORate);
+      },
+      pitchLFODepth: (v) => this.#pitchLFO?.setDepth(v.pitchLFODepth),
+
+      trimStart: trim,
+      trimEnd: trim,
+      loopStart: loop,
+      loopEnd: loop,
+      loopLengthGlide: post('voice:setLoopLengthGlide', 'loopLengthGlide'),
+      loopPositionGlide: post('voice:setLoopPositionGlide', 'loopPositionGlide'),
+      loopDurationDrift: (v) => this.#setParams({ loopDurationDriftAmount: v.loopDurationDrift }),
+      loopUntilRelease: post('voice:setLoopUntilRelease', 'loopUntilRelease'),
+      pitchKeytrack: post('pool:setPitchKeytrack', 'pitchKeytrack'),
+      keytrackLoop: post('voice:setKeytrackLoopAmount', 'keytrackLoop'),
+      speed: post('voice:setPlayheadRateMultiplier', 'speed'),
+      transpose,
+      fineTune: transpose,
+
+      grainMix: post('voice:setGrainMix', 'grainMix'),
+      grainSize: post('voice:setGrainSize', 'grainSize'),
+      grainStartRandom: post('voice:setGrainStartRandom', 'grainStartRandom'),
+      grainDensity: post('voice:setGrainDensity', 'grainDensity'),
+      grainShape: post('voice:setGrainShape', 'grainShape'),
+      grainLoop: post('voice:setGrainLoop', 'grainLoop'),
+      grainPitch: post('voice:setGrainPitch', 'grainPitch'),
+      grainDetune: post('voice:setGrainDetune', 'grainDetune'),
+      grainSpread: post('voice:setGrainSpread', 'grainSpread'),
+    };
   }
 
   /* === LFOs === */
@@ -573,12 +598,7 @@ export class SamplePlayer {
       console.warn('SamplePlayer: FM modulation not implemented yet');
       return;
     }
-    const safeDepth = clamp(depth, 0, 1, {
-      warn: true,
-      name: 'SamplePlayer.setModulationDepth',
-    });
-    this.#amDepth = safeDepth;
-    this.#post({ type: 'voice:setAmDepth', value: safeDepth });
+    this.applyParams({ amMod: depth });
   };
 
   setAMModOctaveOffset = (offset: number) => {
@@ -587,8 +607,7 @@ export class SamplePlayer {
         offset <= samplerParams.amModOctaveOffset.max,
       `AM modulation octave offset must be between ${samplerParams.amModOctaveOffset.min} and ${samplerParams.amModOctaveOffset.max}`,
     );
-    this.#amOctaveOffset = offset;
-    this.#post({ type: 'voice:setAmOctaveOffset', value: offset });
+    this.applyParams({ amModOctaveOffset: offset });
   };
 
   setModulationWaveform(
@@ -617,26 +636,16 @@ export class SamplePlayer {
     });
   }
 
+  /** While synced, the LFO rate follows the played note; turning sync off returns to the rate param. */
   syncLFOsToNoteFreq(lfoId: 'gain-lfo' | 'pitch-lfo', enabled: boolean) {
+    const { gainLFORate, pitchLFORate } = this.#params.values;
     if (lfoId === 'gain-lfo') {
-      if (enabled === true) {
-        this.#gainLFO?.storeCurrentValues();
-      } else {
-        const storedVals = this.#gainLFO?.getStoredValues();
-        if (storedVals) this.#gainLFO?.setFrequency(storedVals.rate);
-      }
-
       this.#syncGainLFOToMidiNote = enabled;
+      this.applyParams({ gainLFORate });
     }
     if (lfoId === 'pitch-lfo') {
-      if (enabled === true) {
-        this.#pitchLFO?.storeCurrentValues();
-      } else {
-        const storedVals = this.#pitchLFO?.getStoredValues();
-        if (storedVals) this.#pitchLFO?.setFrequency(storedVals.rate);
-      }
-
       this.#syncPitchLFOToMidiNote = enabled;
+      this.applyParams({ pitchLFORate });
     }
   }
 
@@ -742,10 +751,14 @@ export class SamplePlayer {
       this.#pitchPeriodsSent = false;
       this.#sendPitchPeriods();
 
-      this.#resetLoopRange();
-      // Trim edges are seconds: one left from the previous sample (or set while
-      // none was loaded) would cut the new one short.
-      this.setTrimRange(0, this.#bufferDuration);
+      // The new sample starts untrimmed. The defaults are applied even when they are
+      // already set, since the processor holds seconds.
+      this.applyParams({
+        trimStart: samplerParams.trimStart.defaultValue,
+        trimEnd: samplerParams.trimEnd.defaultValue,
+        loopStart: samplerParams.loopStart.defaultValue,
+        loopEnd: samplerParams.loopEnd.defaultValue,
+      });
 
       await loadedPromise;
       this.#assertNotDisposed();
@@ -779,8 +792,10 @@ export class SamplePlayer {
     // Inverted points (reverse playback) crop the same region
     const lo = Math.min(startSeconds, endSeconds);
     const hi = Math.max(startSeconds, endSeconds);
-    const startSample = Math.max(0, Math.floor(lo * buffer.sampleRate));
-    const endSample = Math.min(buffer.length, Math.ceil(hi * buffer.sampleRate));
+    // Absorbs float error, so an edge meant for a sample boundary doesn't take in its neighbour.
+    const epsilon = 1e-6;
+    const startSample = Math.max(0, Math.floor(lo * buffer.sampleRate + epsilon));
+    const endSample = Math.min(buffer.length, Math.ceil(hi * buffer.sampleRate - epsilon));
 
     if (endSample <= startSample) return null;
 
@@ -859,17 +874,15 @@ export class SamplePlayer {
    * every note at the sample's own pitch plus transpose, -1 inverts. The pitch envelope still bends it.
    */
   setPitchKeytrack(depth: number): this {
-    if (!Number.isFinite(depth)) return this;
-    this.#pitchKeytrack = Math.max(-1, Math.min(1, depth));
-    this.#post({ type: 'pool:setPitchKeytrack', value: this.#pitchKeytrack });
-    return this;
+    return this.applyParams({ pitchKeytrack: depth });
   }
 
-  getPitchKeytrack = () => this.#pitchKeytrack;
+  getPitchKeytrack = () => this.#params.values.pitchKeytrack;
 
   /** Semitones added to every played MIDI note: transpose plus fine tune. */
   get #transposeSemitones() {
-    return this.#coarseTransposeSemitones + this.#fineTuneCents / 100;
+    const { transpose, fineTune } = this.#params.values;
+    return transpose + fineTune / 100;
   }
 
   /** The bus and note-tracking LFOs follow each note the processor reports. */
@@ -891,27 +904,22 @@ export class SamplePlayer {
     }
   }
 
-  #applyTranspose(): this {
+  #applyTranspose(): void {
     const semitones = this.#transposeSemitones;
     this.#post({ type: 'pool:setTransposeSemitones', value: semitones });
     const lastMidiNote = this.#lastPlayedMidiNote;
     if (lastMidiNote !== null) this.#syncLFOsToMidiNote(transposeMidiNote(lastMidiNote, semitones));
     this.#outBus?.setTransposeSemitones(semitones, lastMidiNote);
-    return this;
   }
 
   /** Musical transposition. Sums with fineTune() into one offset that retunes held voices too. */
   transpose(semitones: number): this {
-    if (!Number.isFinite(semitones)) return this;
-    this.#coarseTransposeSemitones = semitones;
-    return this.#applyTranspose();
+    return this.applyParams({ transpose: semitones });
   }
 
   /** Tuning correction in cents. Sums with transpose(). */
   fineTune(cents: number): this {
-    if (!Number.isFinite(cents)) return this;
-    this.#fineTuneCents = cents;
-    return this.#applyTranspose();
+    return this.applyParams({ fineTune: cents });
   }
 
   /**
@@ -923,8 +931,7 @@ export class SamplePlayer {
    */
   async commitPitch(): Promise<AudioBuffer | null> {
     this.#assertNotDisposed();
-    const transpose = this.#coarseTransposeSemitones;
-    const fineTune = this.#fineTuneCents;
+    const { transpose, fineTune } = this.#params.values;
     const semitones = this.#transposeSemitones;
     if (!this.#buffer || semitones === 0) return null;
     const pitched = resampleForPitch(this.context, this.#buffer, semitones);
@@ -933,19 +940,21 @@ export class SamplePlayer {
     if (!loaded) return null;
     // Subtract what was baked rather than zeroing, so a transpose() or
     // fineTune() made during the reload is kept.
-    this.#coarseTransposeSemitones -= transpose;
-    this.#fineTuneCents -= fineTune;
-    this.#applyTranspose();
+    const current = this.#params.values;
+    this.applyParams({
+      transpose: current.transpose - transpose,
+      fineTune: current.fineTune - fineTune,
+    });
     this.#sendUpstreamMessage('pitch:committed', { semitones });
     return loaded;
   }
 
   get transposedBySemitones() {
-    return this.#coarseTransposeSemitones;
+    return this.#params.values.transpose;
   }
 
   get fineTuneCents() {
-    return this.#fineTuneCents;
+    return this.#params.values.fineTune;
   }
 
   /** Periods (sec) of `scale` degrees (semitones above C) over an octave range, ascending. */
@@ -1014,74 +1023,62 @@ export class SamplePlayer {
     }
   }
 
-  /** PARAM SETTERS  */
+  /* === PARAMS === */
 
-  setVolume(volume: number): this {
-    volume = clamp(volume, 0, 1);
-    this.#masterOut.gain.setTargetAtTime(volume, this.context.currentTime, 0.005); // todo: standardize on a constant instead of hardcoding 0.005
+  /**
+   * Stores the given `samplerParams` values and applies them together, so key order
+   * doesn't matter. Numbers are clamped to their range; unknown keys and unusable
+   * values are ignored. Emits one `params:changed` with the `values` that changed.
+   */
+  applyParams(params: SamplerParams): this {
+    this.#params.set(params);
     return this;
   }
 
+  /** The current value of every param in `samplerParams`. */
+  getParams(): SamplerParamValues {
+    return { ...this.#params.values };
+  }
+
+  setVolume(volume: number): this {
+    return this.applyParams({ volume });
+  }
+
+  /** Seconds into the loaded sample, as the fraction trim and loop params use. */
+  #toSampleFraction(seconds: number): number | undefined {
+    if (!Number.isFinite(seconds)) {
+      throw new RangeError(`Trim and loop times must be finite, got ${seconds}`);
+    }
+    return this.#bufferDuration > 0 ? seconds / this.#bufferDuration : undefined;
+  }
+
+  /** Trim and loop setters take seconds and are ignored until a sample is loaded. */
   setTrimStart(seconds: number): this {
-    return this.#setTrimEdge('start', seconds);
+    return this.applyParams({ trimStart: this.#toSampleFraction(seconds) });
   }
 
   setTrimEnd(seconds: number): this {
-    return this.#setTrimEdge('end', seconds);
-  }
-
-  #setTrimEdge(trimEdge: 'start' | 'end', seconds: number): this {
-    seconds = clamp(seconds, 0, this.#bufferDuration);
-    if (trimEdge === 'start') {
-      if (seconds === this.trimStart) return this;
-      this.#setParam('trimStart', seconds);
-      this.#trimStart = seconds;
-    } else {
-      if (seconds === this.trimEnd) return this;
-      this.#setParam('trimEnd', seconds);
-      this.#trimEnd = seconds;
-    }
-    return this;
+    return this.applyParams({ trimEnd: this.#toSampleFraction(seconds) });
   }
 
   /** Set both trim edges at once so both land at one event time. */
   setTrimRange(startSeconds: number, endSeconds: number): this {
-    const trimStart = clamp(startSeconds, 0, this.#bufferDuration);
-    const trimEnd = clamp(endSeconds, 0, this.#bufferDuration);
-    if (trimStart === this.trimStart && trimEnd === this.trimEnd) return this;
-
-    this.#setParams({ trimStart, trimEnd });
-    this.#trimStart = trimStart;
-    this.#trimEnd = trimEnd;
-    return this;
-  }
-
-  /** Sets one of the processor's AudioParams, which every voice reads. */
-  #setParam(name: SamplePlayerWorkletAudioParamKey, targetValue: number, timestamp?: number) {
-    this.#setParams({ [name]: targetValue }, timestamp);
+    return this.applyParams({
+      trimStart: this.#toSampleFraction(startSeconds),
+      trimEnd: this.#toSampleFraction(endSeconds),
+    });
   }
 
   /** Schedules processor AudioParams at one event time so paired updates don't split across frames. */
-  #setParams(
-    values: Partial<Record<SamplePlayerWorkletAudioParamKey, number>>,
-    timestamp?: number,
-  ) {
-    // Validate first so a bad value can't leave a pair half-scheduled.
-    for (const [name, value] of Object.entries(values)) {
-      if (value !== undefined && !Number.isFinite(value)) {
-        throw new RangeError(`${name} must be a finite number, got ${value}`);
-      }
-    }
+  #setParams(values: Partial<Record<SamplePlayerWorkletAudioParamKey, number>>) {
     const params = this.#worklet?.parameters;
     if (!params) return;
     const now = this.now;
-    const cancelAt = timestamp ?? now;
-    const at = Math.max(cancelAt, now + 0.001);
     for (const [name, value] of Object.entries(values)) {
       const param = params.get(name);
-      if (!param || value === undefined) continue;
-      param.cancelScheduledValues(cancelAt);
-      param.setValueAtTime(value, at);
+      if (!param) continue;
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(value, now + 0.001);
     }
   }
 
@@ -1097,9 +1094,7 @@ export class SamplePlayer {
 
   /** Length glide time constant for pitch loops. 0 = stepped. */
   setLoopLengthGlide(seconds: number): this {
-    this.#loopLengthGlide = seconds;
-    this.#post({ type: 'voice:setLoopLengthGlide', value: seconds });
-    return this;
+    return this.applyParams({ loopLengthGlide: seconds });
   }
 
   /**
@@ -1107,14 +1102,11 @@ export class SamplePlayer {
    * Tape-like: the pitch bends while the loop moves.
    */
   setLoopPositionGlide(seconds: number): this {
-    this.#loopPositionGlide = seconds;
-    this.#post({ type: 'voice:setLoopPositionGlide', value: seconds });
-    return this;
+    return this.applyParams({ loopPositionGlide: seconds });
   }
 
   setGlideTime(seconds: number): this {
-    this.#glideTime = seconds;
-    return this;
+    return this.applyParams({ glide: seconds });
   }
 
   /** Retune a playing voice instead of retriggering; `{ mode: 'off' }` restores normal triggering. */
@@ -1228,15 +1220,11 @@ export class SamplePlayer {
    * playing through to the trim end instead of looping through the release tail.
    */
   setLoopUntilRelease(enabled: boolean): this {
-    this.#loopUntilRelease = Boolean(enabled);
-    this.#post({ type: 'voice:setLoopUntilRelease', value: this.#loopUntilRelease });
-    return this;
+    return this.applyParams({ loopUntilRelease: Boolean(enabled) });
   }
 
   setLoopDurationDriftAmount(amount: number): this {
-    this.#setParam('loopDurationDriftAmount', amount);
-    this.#loopDurationDriftAmount = amount;
-    return this;
+    return this.applyParams({ loopDurationDrift: amount });
   }
 
   setPanDriftEnabled = (enabled: boolean) => {
@@ -1273,186 +1261,109 @@ export class SamplePlayer {
     this.#pitchPeriodsSent = true;
   }
 
-  setLoopStart = (seconds: number) => {
-    return this.#setLoopEdge('start', seconds, this.loopEnd);
-  };
+  setLoopStart = (seconds: number) =>
+    this.applyParams({ loopStart: this.#toSampleFraction(seconds) });
 
-  setLoopEnd = (seconds: number) => {
-    return this.#setLoopEdge('end', this.loopStart, seconds);
-  };
+  setLoopEnd = (seconds: number) => this.applyParams({ loopEnd: this.#toSampleFraction(seconds) });
 
-  setLoopDuration = (seconds: number) =>
-    this.#setLoopEdge('end', this.loopStart, this.loopStart + seconds);
+  /** Moves the loop end. Negative puts it before the loop start. */
+  setLoopDuration = (seconds: number) => this.setLoopEnd(this.loopStart + seconds);
 
   // Keytrack loop length to the played note (0 = fixed samples, 1 = constant loop time)
   setKeytrackLoopAmount(amount: number) {
-    const clamped = Math.max(0, Math.min(1, amount));
-    this.#keytrackLoopAmount = clamped;
-    this.#post({ type: 'voice:setKeytrackLoopAmount', value: clamped });
-    return this;
+    return this.applyParams({ keytrackLoop: amount });
   }
 
-  getKeytrackLoopAmount = () => this.#keytrackLoopAmount;
+  getKeytrackLoopAmount = () => this.#params.values.keytrackLoop;
 
   /**
    * Experimental, for ear testing: scales the playhead rate (0 freezes, 1 is normal).
    * With timestretch, pitch stays; without it, pitch follows like tape.
    */
   setPlayheadRateMultiplier(multiplier: number): this {
-    const { min, max, defaultValue } = samplerParams.speed;
-    this.#playheadRateMultiplier = Number.isFinite(multiplier)
-      ? Math.max(min, Math.min(max, multiplier))
-      : defaultValue;
-    this.#post({ type: 'voice:setPlayheadRateMultiplier', value: this.#playheadRateMultiplier });
-    return this;
+    return this.applyParams({ speed: multiplier });
   }
 
-  getPlayheadRateMultiplier = () => this.#playheadRateMultiplier;
+  getPlayheadRateMultiplier = () => this.#params.values.speed;
 
   /**
    * Equal-power crossfade from normal playback (0) to spawned grains alone (1).
    * At 0, no new grains spawn.
    */
   setGrainMix(mix: number): this {
-    const { min, max, defaultValue } = samplerParams.grainMix;
-    this.#grainMix = Number.isFinite(mix) ? Math.max(min, Math.min(max, mix)) : defaultValue;
-    this.#post({ type: 'voice:setGrainMix', value: this.#grainMix });
-    return this;
+    return this.applyParams({ grainMix: mix });
   }
 
-  getGrainMix = () => this.#grainMix;
+  getGrainMix = () => this.#params.values.grainMix;
 
   /** Spawned grain length in seconds. */
   setGrainSize(seconds: number): this {
-    const { min, max, defaultValue } = samplerParams.grainSize;
-    this.#grainSize = Number.isFinite(seconds)
-      ? Math.max(min, Math.min(max, seconds))
-      : defaultValue;
-    this.#post({ type: 'voice:setGrainSize', value: this.#grainSize });
-    return this;
+    return this.applyParams({ grainSize: seconds });
   }
 
-  getGrainSize = () => this.#grainSize;
+  getGrainSize = () => this.#params.values.grainSize;
 
   /**
    * Random offset from the playhead. At 0 there is no offset. At 1 the offset
    * can reach half the loop or trim length in either direction. Starts wrap inside the region.
    */
   setGrainStartRandom(amount: number): this {
-    const { defaultValue } = samplerParams.grainStartRandom;
-    this.#grainStartRandom = Number.isFinite(amount)
-      ? Math.max(0, Math.min(1, amount))
-      : defaultValue;
-    this.#post({ type: 'voice:setGrainStartRandom', value: this.#grainStartRandom });
-    return this;
+    return this.applyParams({ grainStartRandom: amount });
   }
 
-  getGrainStartRandom = () => this.#grainStartRandom;
+  getGrainStartRandom = () => this.#params.values.grainStartRandom;
 
   /** Spawned grains started per second on average (1-100), at most 8 at once. */
   setGrainDensity(perSecond: number): this {
-    const { min, max, defaultValue } = samplerParams.grainDensity;
-    this.#grainDensity = Number.isFinite(perSecond)
-      ? Math.max(min, Math.min(max, perSecond))
-      : defaultValue;
-    this.#post({ type: 'voice:setGrainDensity', value: this.#grainDensity });
-    return this;
+    return this.applyParams({ grainDensity: perSecond });
   }
 
-  getGrainDensity = () => this.#grainDensity;
+  getGrainDensity = () => this.#params.values.grainDensity;
 
   /** Spawned grain window (0.01-1): each Hann fade lasts shape / 2; 1 = full Hann. */
   setGrainShape(shape: number): this {
-    const { min, max, defaultValue } = samplerParams.grainShape;
-    this.#grainShape = Number.isFinite(shape) ? Math.max(min, Math.min(max, shape)) : defaultValue;
-    this.#post({ type: 'voice:setGrainShape', value: this.#grainShape });
-    return this;
+    return this.applyParams({ grainShape: shape });
   }
 
-  getGrainShape = () => this.#grainShape;
+  getGrainShape = () => this.#params.values.grainShape;
 
   /**
    * Let grains spawned during a loop wrap or turn within that region.
    * When disabled, they read straight through the sample.
    */
   setGrainLoop(enabled: boolean): this {
-    this.#grainLoop = Boolean(enabled);
-    this.#post({ type: 'voice:setGrainLoop', value: this.#grainLoop });
-    return this;
+    return this.applyParams({ grainLoop: Boolean(enabled) });
   }
 
-  getGrainLoop = () => this.#grainLoop;
+  getGrainLoop = () => this.#params.values.grainLoop;
 
   /** Spawned grain pitch offset in semitones (-24 to 24). */
   setGrainPitch(semitones: number): this {
-    const { min, max, defaultValue } = samplerParams.grainPitch;
-    this.#grainPitch = Number.isFinite(semitones)
-      ? Math.max(min, Math.min(max, semitones))
-      : defaultValue;
-    this.#post({ type: 'voice:setGrainPitch', value: this.#grainPitch });
-    return this;
+    return this.applyParams({ grainPitch: semitones });
   }
 
-  getGrainPitch = () => this.#grainPitch;
+  getGrainPitch = () => this.#params.values.grainPitch;
 
   /** Spawned grain detune: random within ± `cents` (0-50). */
   setGrainDetune(cents: number): this {
-    const { min, max, defaultValue } = samplerParams.grainDetune;
-    this.#grainDetune = Number.isFinite(cents) ? Math.max(min, Math.min(max, cents)) : defaultValue;
-    this.#post({ type: 'voice:setGrainDetune', value: this.#grainDetune });
-    return this;
+    return this.applyParams({ grainDetune: cents });
   }
 
-  getGrainDetune = () => this.#grainDetune;
+  getGrainDetune = () => this.#params.values.grainDetune;
 
   /** Spawned grain stereo spread: random pan within ± `spread` (0-1). */
   setGrainSpread(spread: number): this {
-    const { min, max, defaultValue } = samplerParams.grainSpread;
-    this.#grainSpread = Number.isFinite(spread)
-      ? Math.max(min, Math.min(max, spread))
-      : defaultValue;
-    this.#post({ type: 'voice:setGrainSpread', value: this.#grainSpread });
-    return this;
+    return this.applyParams({ grainSpread: spread });
   }
 
-  getGrainSpread = () => this.#grainSpread;
-
-  #setLoopEdge(loopEdge: 'start' | 'end', loopStartSeconds: number, loopEndSeconds: number) {
-    // Each point is stored as given so the result doesn't depend on set order.
-    // The processor resolves ordering, pitch quantization, zero-crossing snapping
-    // and trim containment.
-    const seconds = clamp(
-      loopEdge === 'start' ? loopStartSeconds : loopEndSeconds,
-      0,
-      this.#bufferDuration,
-    );
-    const timestamp = this.context.currentTime;
-
-    if (loopEdge === 'start') {
-      if (seconds === this.loopStart) return this;
-      this.#setParam('loopStart', seconds, timestamp);
-      this.#loopStart = seconds;
-    } else {
-      if (seconds === this.loopEnd) return this;
-      this.#setParam('loopEnd', seconds, timestamp);
-      this.#loopEnd = seconds;
-    }
-
-    return this;
-  }
+  getGrainSpread = () => this.#params.values.grainSpread;
 
   /** Set both loop edges at once: one voice update. */
   setLoopRange(loopStartSeconds: number, loopEndSeconds: number) {
-    const loopStart = clamp(loopStartSeconds, 0, this.#bufferDuration);
-    const loopEnd = clamp(loopEndSeconds, 0, this.#bufferDuration);
-    if (loopStart === this.loopStart && loopEnd === this.loopEnd) return this;
-
-    const timestamp = this.context.currentTime;
-    this.#setParams({ loopStart, loopEnd }, timestamp);
-    this.#loopStart = loopStart;
-    this.#loopEnd = loopEnd;
-
-    return this;
+    return this.applyParams({
+      loopStart: this.#toSampleFraction(loopStartSeconds),
+      loopEnd: this.#toSampleFraction(loopEndSeconds),
+    });
   }
 
   scrollLoopPosition(loopStart: number) {
@@ -1465,35 +1376,22 @@ export class SamplePlayer {
     return this.setLoopRange(loopStart, loopStart + loopDuration);
   }
 
-  applyParams(params: SamplerParams): this {
-    Object.entries(params).forEach(([key, value]) => {
-      const descriptor = samplerParams[key as SamplerParamKey] as
-        | SamplerParamDescriptor
-        | undefined;
-      if (!descriptor || !isValidSamplerParamValue(descriptor, value)) {
-        return;
-      }
-      descriptor.apply(this, value);
-    });
-    return this;
-  }
-
   /** PARAM GETTERS  */
 
   getLoopLengthGlide(): number {
-    return this.#loopLengthGlide;
+    return this.#params.values.loopLengthGlide;
   }
 
   getLoopPositionGlide(): number {
-    return this.#loopPositionGlide;
+    return this.#params.values.loopPositionGlide;
   }
 
   getGlideTime(): number {
-    return this.#glideTime;
+    return this.#params.values.glide;
   }
 
-  getHpfCutoff = () => this.#hpfCutoff;
-  getLpfCutoff = () => this.#lpfCutoff;
+  getHpfCutoff = () => this.#params.values.highpassFilter;
+  getLpfCutoff = () => this.#params.values.lowpassFilter;
 
   /* === ENVELOPES === */
 
@@ -1603,94 +1501,81 @@ export class SamplePlayer {
   /* === FX === */
 
   setDistortionMacro(amount: number): void {
-    this.#outBus.setDistortionMacro(amount);
+    this.applyParams({ distortion: amount });
   }
 
+  /** Sets part of what the `distortion` param sets. Not stored; the next `distortion` overwrites it. */
   setDrive(amount: number): void {
     this.#outBus.setDrive(amount);
   }
 
+  /** Sets part of what the `distortion` param sets. Not stored; the next `distortion` overwrites it. */
   setClippingMacro(amount: number): void {
     this.#outBus.setClippingMacro(amount);
   }
 
   setDelayTime(seconds: number): void {
-    this.#outBus.setDelayTime(seconds);
+    this.applyParams({ delayTime: seconds });
   }
 
   setDelayFeedback(amount: number): void {
-    this.#outBus.setDelayFeedback(amount);
+    this.applyParams({ delayFeedback: amount });
   }
 
+  /** Sets both levels freely. Not stored; the next `dryWet` param overwrites them. */
   setDryWetMix = (mix: { dry: number; wet: number }) => {
     this.#outBus.setDryWetMix(mix);
   };
 
   sendToFx = (effect: BusNodeName, amount: number) => {
-    this.#outBus.setSendAmount(effect, amount);
+    if (effect === 'reverb') this.applyParams({ reverbSend: amount });
+    else if (effect === 'delay') this.applyParams({ delaySend: amount });
+    else console.warn(`Send effect ${effect} not found`);
   };
 
+  /** 'pre' sets the voice filters (the `lowpassFilter` param), 'post' the bus filter, which isn't stored. */
   setLpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
-    this.#lpfCutoff = hz;
-    if (preOrPostFx === 'pre' || preOrPostFx === 'all') {
-      this.#post({ type: 'voice:setLpfCutoff', value: hz });
-    }
-    if (preOrPostFx === 'post' || preOrPostFx === 'all') {
-      this.#outBus.setLpfCutoff(hz);
-    }
+    if (preOrPostFx !== 'post') this.applyParams({ lowpassFilter: hz });
+    if (preOrPostFx !== 'pre') this.#outBus?.setLpfCutoff(hz);
   };
 
+  /** 'post' sets the bus filter (the `highpassFilter` param), 'pre' the voice filters, which aren't in it. */
   setHpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' = 'post') => {
-    this.#hpfCutoff = hz;
-    if (preOrPostFx === 'pre') {
+    if (preOrPostFx === 'post') {
+      this.applyParams({ highpassFilter: hz });
+    } else {
+      this.#voiceHpfCutoff = hz;
       this.#post({ type: 'voice:setHpfCutoff', value: hz });
-    } else if (preOrPostFx === 'post') {
-      this.#outBus.setHpfCutoff(hz);
     }
   };
 
   setReverbAmount = (amount: number) => {
-    this.#outBus.setReverbSize(amount);
+    this.applyParams({ reverbSize: amount });
   };
 
   setFeedbackDecay(value: number) {
-    this.#feedbackDecay = value;
-    this.#outBus?.setFeedbackDecay(value);
-    this.#post({ type: 'voice:setFeedbackDecay', value });
+    this.applyParams({ feedbackDecay: value });
   }
 
   setFeedbackLowpassCutoff(freqHz: number) {
-    this.#feedbackLowpassCutoff = freqHz;
-    this.#outBus?.setFeedbackLowpassCutoff(freqHz);
-    this.#post({ type: 'voice:setFeedbackLowpassCutoff', value: freqHz });
+    this.applyParams({ feedbackLpf: freqHz });
   }
 
   // === FEEDBACK ===
 
   setFeedbackAmount = (amount: number) => {
-    amount = clamp(amount, 0, 1);
-    this.#feedbackAmount = amount;
-    if (this.#feedbackMode === 'monophonic' || this.#feedbackMode === 'double-trouble') {
-      this.#outBus?.setFeedbackAmount(amount);
-    }
-
-    if (this.#feedbackMode === 'polyphonic' || this.#feedbackMode === 'double-trouble') {
-      this.#post({ type: 'voice:setFeedbackAmount', value: amount });
-    }
+    this.applyParams({ feedback: amount });
   };
 
   setFeedbackMode(mode: 'monophonic' | 'polyphonic' | 'double-trouble') {
     this.#feedbackMode = mode;
-    const monoAmount = mode === 'polyphonic' ? 0 : this.#feedbackAmount;
-    const polyAmount = mode === 'monophonic' ? 0 : this.#feedbackAmount;
-    this.#outBus?.setFeedbackAmount(monoAmount);
-    this.#post({ type: 'voice:setFeedbackAmount', value: polyAmount });
+    const amount = this.#params.values.feedback;
+    this.#outBus?.setFeedbackAmount(mode === 'polyphonic' ? 0 : amount);
+    this.#post({ type: 'voice:setFeedbackAmount', value: mode === 'monophonic' ? 0 : amount });
   }
 
   setFeedbackPitchScale(value: number) {
-    this.#feedbackPitchScale = value;
-    this.#outBus?.setFeedbackPitchScale(value);
-    this.#post({ type: 'voice:setFeedbackPitchScale', value });
+    this.applyParams({ feedbackPitch: value });
   }
 
   /* === PUBLIC GETTERS === */
@@ -1700,11 +1585,11 @@ export class SamplePlayer {
   }
 
   get volume(): number {
-    return this.#masterOut.gain.value;
+    return this.#params.values.volume;
   }
 
   set volume(value: number) {
-    this.#masterOut.gain.setTargetAtTime(value, this.context.currentTime, 0.005);
+    this.applyParams({ volume: value });
   }
 
   get loopEnabled(): boolean {
@@ -1717,32 +1602,29 @@ export class SamplePlayer {
 
   /** Set the amplitude LFO rate in Hz. */
   setGainLFOFrequency(hz: number): void {
-    this.#gainLFO?.setFrequency(hz);
+    this.applyParams({ gainLFORate: hz });
   }
 
   setGainLFODepth(depth: number): void {
-    // Dips below the bus input's headroom gain instead of boosting above it.
-    const safeDepth = clamp(depth, 0, 1);
-    this.#outBus?.input.gain.setValueAtTime(VOICE_SUM_GAIN * (1 - safeDepth / 2), this.now);
-    this.#gainLFO?.setDepth((VOICE_SUM_GAIN * safeDepth) / 2);
+    this.applyParams({ gainLFODepth: depth });
   }
 
   /** Set the pitch LFO rate in Hz. */
   setPitchLFOFrequency(hz: number): void {
-    this.#pitchLFO?.setFrequency(hz);
+    this.applyParams({ pitchLFORate: hz });
   }
 
   /** Modulates voice detune; depth is in cents. */
   setPitchLFODepth(cents: number): void {
-    this.#pitchLFO?.setDepth(cents);
+    this.applyParams({ pitchLFODepth: cents });
   }
 
   get trimStart(): number {
-    return this.#trimStart;
+    return this.#params.values.trimStart * this.#bufferDuration;
   }
 
   get trimEnd(): number {
-    return this.#trimEnd;
+    return this.#params.values.trimEnd * this.#bufferDuration;
   }
 
   /** Whether notes start at the loop instead of the trim start while looping is on. */
@@ -1752,15 +1634,15 @@ export class SamplePlayer {
 
   /** Whether releasing a note exits the loop at its boundary and plays through to the trim end. */
   get loopUntilRelease(): boolean {
-    return this.#loopUntilRelease;
+    return this.#params.values.loopUntilRelease;
   }
 
   get loopStart(): number {
-    return this.#loopStart;
+    return this.#params.values.loopStart * this.#bufferDuration;
   }
 
   get loopEnd(): number {
-    return this.#loopEnd;
+    return this.#params.values.loopEnd * this.#bufferDuration;
   }
 
   get isLoaded() {

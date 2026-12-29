@@ -24,6 +24,26 @@ const player = await createSamplePlayer({ audio: sampleData });
 player.play(60);
 ```
 
+## Parameters
+
+`samplerParams` describes each param: its `kind`, range, default and how to show it.
+The player holds the values.
+
+```ts
+import { samplerParams } from '@kidlib/web-audio';
+
+player.applyParams({ transpose: 7, reverbSend: 0.3, grainLoop: true });
+player.getParams().transpose; // 7
+samplerParams.transpose.max; // 24
+
+const unsubscribe = player.onMessage('params:changed', ({ values }) => {
+  updateControls(values); // Your UI; only the values that changed.
+});
+```
+
+Trim and loop params are fractions of the sample. Loading a sample resets them, so
+apply saved values after `loadAudio()`.
+
 ## Recording
 
 `createAudioRecorder()` records takes into an `AudioBuffer`. Takes go through

@@ -225,7 +225,7 @@ it('keeps LFO routing and parameter mappings behind player controls', async () =
     // Every voice reads the processor's one detune param.
     expect(pitchLFO.connect).toHaveBeenCalledExactlyOnceWith(worklet.parameters.get('detune'));
 
-    player.applyParams({ gainLFORate: 0.5, gainLFODepth: 0.75, pitchLFORate: 0.25 });
+    player.applyParams({ gainLFORate: 50.1, gainLFODepth: 0.75, pitchLFORate: 25.1 });
     expect(gainLFO.setFrequency).toHaveBeenLastCalledWith(50.1);
     // Half the depth, scaled to the bus input's headroom gain.
     expect(gainLFO.setDepth).toHaveBeenLastCalledWith((VOICE_SUM_GAIN * 0.75) / 2);
@@ -235,10 +235,18 @@ it('keeps LFO routing and parameter mappings behind player controls', async () =
     expect(inputGain).toHaveBeenLastCalledWith(VOICE_SUM_GAIN, player.now);
     expect(pitchLFO.setFrequency).toHaveBeenLastCalledWith(25.1);
 
-    player.applyParams({ pitchLFODepth: 1 });
+    player.applyParams({ pitchLFODepth: 200 });
     expect(pitchLFO.setDepth).toHaveBeenLastCalledWith(200);
     player.applyParams({ pitchLFODepth: 0 });
     expect(pitchLFO.setDepth).toHaveBeenLastCalledWith(0);
+
+    // A rate set while synced waits until sync is off.
+    player.syncLFOsToNoteFreq('gain-lfo', true);
+    gainLFO.setFrequency.mockClear();
+    player.setGainLFOFrequency(7);
+    expect(gainLFO.setFrequency).not.toHaveBeenCalled();
+    player.syncLFOsToNoteFreq('gain-lfo', false);
+    expect(gainLFO.setFrequency).toHaveBeenLastCalledWith(7);
   } finally {
     player.dispose();
     vi.unstubAllGlobals();
@@ -297,40 +305,199 @@ it('routes library nodes to players, input wrappers, and native nodes', async ()
   }
 });
 
-describe('SamplePlayer.applyParams', () => {
-  it('applies only valid parameter values', async () => {
+describe('SamplePlayer params', () => {
+  let player: SamplePlayer | undefined;
+
+  afterEach(() => {
+    player?.dispose();
+    player = undefined;
+    vi.unstubAllGlobals();
+  });
+
+  async function setup(beforeInit?: (player: SamplePlayer) => void) {
     vi.stubGlobal('window', {});
     vi.stubGlobal('AudioContext', class {});
     vi.stubGlobal('AudioWorkletNode', class {});
+    vi.stubGlobal(
+      'GainNode',
+      class {
+        gain = { value: 1, setTargetAtTime() {} };
+        connect() {}
+        disconnect() {}
+      },
+    );
     const { SamplePlayer } = await import('./SamplePlayer');
-    const setVolume = vi.fn();
-    const setGlideTime = vi.fn();
-    const setFeedbackPitchScale = vi.fn();
-    const setTrimStart = vi.fn();
-    const setTrimEnd = vi.fn();
-    const player = {
-      setVolume,
-      setGlideTime,
-      setFeedbackPitchScale,
-      setTrimStart,
-      setTrimEnd,
-      sampleDuration: 2,
-    } as unknown as SamplePlayer;
+    const { samplerParams } = await import('./sampler-params');
+    const context = Object.assign(new EventTarget(), {
+      currentTime: 0,
+      sampleRate: 48000,
+    }) as AudioContext;
+    player = new SamplePlayer({ context });
+    beforeInit?.(player);
+    const bus = {
+      setDryWetMix: vi.fn(),
+      setHpfCutoff: vi.fn(),
+      setSendAmount: vi.fn(),
+      setDelayTime: vi.fn(),
+    };
+    const test = await initTestPlayer(player, {
+      bus,
+      onPost: (message) => {
+        if (message.type === 'voice:setBuffer') test.report({ type: 'voice:loaded' });
+      },
+    });
+    const changed = vi.fn();
+    player.onMessage('params:changed', ({ values }: any) => changed(values));
+    const load = (duration: number) => {
+      const data = new Float32Array(duration * 48000).fill(0.5);
+      return player!.loadAudio(
+        {
+          length: data.length,
+          duration,
+          numberOfChannels: 1,
+          sampleRate: 48000,
+          getChannelData: () => data,
+          copyFromChannel: (destination: Float32Array) => destination.set(data),
+        } as unknown as AudioBuffer,
+        { skipPreProcessing: true },
+      );
+    };
+    return { player, samplerParams, bus, changed, load, ...test };
+  }
 
-    SamplePlayer.prototype.applyParams.call(player, {
-      volume: 0.75,
-      glide: 0.2,
+  it('starts on the descriptor defaults and applies them during init', async () => {
+    const { player, samplerParams, bus } = await setup();
+    const defaults = Object.fromEntries(
+      Object.entries(samplerParams).map(([key, d]) => [key, d.defaultValue]),
+    );
+    expect(player.getParams()).toEqual(defaults);
+    // The middle of the dry/wet range leaves both at full level.
+    expect(bus.setDryWetMix).toHaveBeenCalledExactlyOnceWith({ dry: 1, wet: 1 });
+    expect(bus.setHpfCutoff).toHaveBeenCalledExactlyOnceWith(20);
+    const [gainLFO, pitchLFO] = getTestLFOs().slice(-2);
+    expect(gainLFO.setFrequency).toHaveBeenLastCalledWith(3.1);
+    expect(pitchLFO.setFrequency).toHaveBeenLastCalledWith(1.6);
+  });
+
+  it('replays params set before init, including bus and LFO ones', async () => {
+    const { player, bus, ofType } = await setup((player) => {
+      player.setDelayTime(0.4);
+      player.sendToFx('reverb', 0.3);
+      player.setPitchLFODepth(50);
+      player.setGrainLoop(true);
+      player.setVolume(0.2);
+    });
+    expect(bus.setDelayTime).toHaveBeenCalledExactlyOnceWith(0.4);
+    expect(bus.setSendAmount).toHaveBeenCalledWith('reverb', 0.3);
+    expect(getTestLFOs().at(-1)!.setDepth).toHaveBeenLastCalledWith(50);
+    expect(ofType('voice:setGrainLoop')).toEqual([{ type: 'voice:setGrainLoop', value: true }]);
+    expect(player.output.gain.value).toBe(0.2);
+  });
+
+  it('clamps numbers and ignores unknown keys and unusable values', async () => {
+    const { player, changed } = await setup();
+    const before = player.getParams();
+    player.applyParams({
+      volume: 3,
+      transpose: -99,
+      pitchLFORate: 0,
+      glide: NaN,
+      grainMix: '1',
+      grainLoop: 0.5,
+      toString: 1,
       unknown: 1,
-      feedbackPitch: 0.3,
-      trimStart: 0.1,
-      trimEnd: 0.9,
     } as never);
+    const values = { volume: 1, transpose: -24, pitchLFORate: 0.1 };
+    expect(player.getParams()).toEqual({ ...before, ...values });
+    expect(changed).toHaveBeenCalledExactlyOnceWith(values);
+  });
 
-    expect(setVolume).toHaveBeenCalledWith(0.75);
-    expect(setGlideTime).toHaveBeenCalledWith(0.2);
-    expect(setFeedbackPitchScale).not.toHaveBeenCalled();
-    expect(setTrimStart).toHaveBeenCalledWith(0.2);
-    expect(setTrimEnd).toHaveBeenCalledWith(1.8);
+  it('keeps continuous values between the suggested steps', async () => {
+    const { player } = await setup();
+    player.applyParams({ feedbackPitch: 0.3, grainPitch: 5.5 });
+    expect(player.getParams()).toMatchObject({ feedbackPitch: 0.3, grainPitch: 5.5 });
+  });
+
+  it('reads 0 and 1 from older saved data as booleans', async () => {
+    const { player, ofType } = await setup();
+    player.applyParams({ loopUntilRelease: 1, grainLoop: 1 } as never);
+    expect(player.getParams()).toMatchObject({ loopUntilRelease: true, grainLoop: true });
+    expect(ofType('voice:setGrainLoop').at(-1).value).toBe(true);
+    player.applyParams({ grainLoop: 0 } as never);
+    expect(player.getGrainLoop()).toBe(false);
+  });
+
+  it('reports only changed values, once per update, from setters too', async () => {
+    const { player, changed } = await setup();
+    player.applyParams({ volume: 0.5, glide: 0 });
+    expect(changed.mock.calls).toEqual([[{ volume: 0.5 }]]);
+    player.setVolume(0.5);
+    player.applyParams(player.getParams());
+    expect(changed).toHaveBeenCalledOnce();
+    player.setGrainMix(0.4);
+    expect(changed).toHaveBeenLastCalledWith({ grainMix: 0.4 });
+
+    // Writing the values back from a handler doesn't loop.
+    player.onMessage('params:changed', ({ values }: any) => player.applyParams(values));
+    player.setGrainMix(0.6);
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  it('returns a detached copy from getParams', async () => {
+    const { player } = await setup();
+    player.getParams().volume = 0;
+    expect(player.getParams().volume).toBe(0.75);
+  });
+
+  it('fades one side of dry/wet out on each half of the range', async () => {
+    const { player, bus } = await setup();
+    for (const [dryWet, dry, wet] of [
+      [0, 1, 0],
+      [0.25, 1, 0.5],
+      [0.5, 1, 1],
+      [0.75, 0.5, 1],
+      [1, 0, 1],
+    ]) {
+      player.applyParams({ dryWet });
+      expect(bus.setDryWetMix).toHaveBeenLastCalledWith({ dry, wet });
+    }
+  });
+
+  it('applies coupled params once with both values, whatever the key order', async () => {
+    const { player, ofType, posted, load, worklet } = await setup();
+    await load(2);
+    posted.length = 0;
+    player.applyParams({ fineTune: 50, transpose: 3 });
+    expect(ofType('pool:setTransposeSemitones').map(({ value }) => value)).toEqual([3.5]);
+
+    const start = vi.spyOn(worklet.parameters.get('loopStart')!, 'setValueAtTime');
+    const end = vi.spyOn(worklet.parameters.get('loopEnd')!, 'setValueAtTime');
+    player.applyParams({ loopEnd: 0.75, loopStart: 0.5 });
+    expect(start.mock.calls).toEqual([[1, 0.001]]);
+    expect(end.mock.calls).toEqual([[1.5, 0.001]]);
+  });
+
+  it('stores trim and loop as fractions and resets them for a new sample', async () => {
+    const { player, changed, load, worklet } = await setup();
+    player.setLoopStart(0.5); // nothing to take a fraction of yet
+    expect(changed).not.toHaveBeenCalled();
+
+    await load(2);
+    expect(changed).not.toHaveBeenCalled();
+    expect(worklet.parameters.get('trimEnd')!.value).toBe(2);
+    player.setLoopStart(0.5);
+    player.setLoopDuration(1);
+    player.setTrimEnd(9);
+    expect(player.getParams()).toMatchObject({ loopStart: 0.25, loopEnd: 0.75, trimEnd: 1 });
+    expect(player.loopEnd).toBe(1.5);
+    player.setLoopDuration(-0.25);
+    expect(player.loopEnd).toBe(0.25);
+
+    changed.mockClear();
+    await load(1);
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ loopStart: 0, loopEnd: 1 });
+    // Unchanged fractions still reach the processor, which holds seconds.
+    expect(worklet.parameters.get('trimEnd')!.value).toBe(1);
   });
 });
 
@@ -1077,7 +1244,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setLoopUntilRelease')).toEqual([
       {
         type: 'voice:setLoopUntilRelease',
-        value: samplerParams.loopUntilRelease.defaultValue === 1,
+        value: samplerParams.loopUntilRelease.defaultValue,
       },
     ]);
     expect(ofType('voice:setGrainMix')).toEqual([
@@ -1096,7 +1263,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       { type: 'voice:setGrainShape', value: samplerParams.grainShape.defaultValue },
     ]);
     expect(ofType('voice:setGrainLoop')).toEqual([
-      { type: 'voice:setGrainLoop', value: samplerParams.grainLoop.defaultValue === 1 },
+      { type: 'voice:setGrainLoop', value: samplerParams.grainLoop.defaultValue },
     ]);
     expect(ofType('voice:setGrainPitch')).toEqual([
       { type: 'voice:setGrainPitch', value: samplerParams.grainPitch.defaultValue },
@@ -1113,15 +1280,13 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setHpfCutoff')).toEqual([
       {
         type: 'voice:setHpfCutoff',
-        value: samplerParams.highpassFilter.defaultValue,
-        smoothingTime: 0,
+        value: 40,
       },
     ]);
     expect(ofType('voice:setLpfCutoff')).toEqual([
       {
         type: 'voice:setLpfCutoff',
         value: samplerParams.lowpassFilter.defaultValue,
-        smoothingTime: 0,
       },
     ]);
     expect(ofType('voice:setFeedbackDecay')).toEqual([
@@ -1131,14 +1296,12 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       {
         type: 'voice:setFeedbackLowpassCutoff',
         value: samplerParams.feedbackLpf.defaultValue,
-        smoothingTime: 0,
       },
     ]);
     expect(ofType('voice:setFeedbackPitchScale')).toEqual([
       {
         type: 'voice:setFeedbackPitchScale',
         value: samplerParams.feedbackPitch.defaultValue,
-        smoothingTime: 0,
       },
     ]);
     expect(ofType('voice:setFeedbackAmount')).toEqual([
@@ -1269,10 +1432,10 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       { type: 'voice:setFeedbackDecay', value: 0.45 },
     ]);
     expect(ofType('voice:setFeedbackLowpassCutoff')).toEqual([
-      { type: 'voice:setFeedbackLowpassCutoff', value: 3200, smoothingTime: 0 },
+      { type: 'voice:setFeedbackLowpassCutoff', value: 3200 },
     ]);
     expect(ofType('voice:setFeedbackPitchScale')).toEqual([
-      { type: 'voice:setFeedbackPitchScale', value: 2, smoothingTime: 0 },
+      { type: 'voice:setFeedbackPitchScale', value: 2 },
     ]);
   });
 
@@ -1302,6 +1465,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     });
     expect(player.envelopeIds).toEqual([]);
     const { ofType } = await initTestPlayer(player, { bus });
+    bus.setHpfCutoff.mockClear();
     expect(player.envelopeIds).toEqual(['amp', 'pitch', 'pan', 'loopEnd']);
     expect(ofType('voice:setEffectChain')).toEqual([
       { type: 'voice:setEffectChain', value: ['am', 'hpf', 'feedback'] },
@@ -1360,7 +1524,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     ]);
 
     posted.length = 0;
-    player.applyParams({ loopUntilRelease: 0 });
+    player.applyParams({ loopUntilRelease: false });
     expect(player.loopUntilRelease).toBe(false);
     expect(ofType('voice:setLoopUntilRelease')).toEqual([
       { type: 'voice:setLoopUntilRelease', value: false },

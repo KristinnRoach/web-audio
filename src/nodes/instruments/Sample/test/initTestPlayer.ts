@@ -18,7 +18,6 @@ vi.mock('@/nodes/modulators/LFO/LFO', () => ({
       testLFOs.push(this);
     }
     setWaveform() {}
-    storeCurrentValues() {}
     setMusicalNote = vi.fn();
     getPitchWobbleWaveform() {}
     connect = vi.fn();
@@ -48,6 +47,9 @@ const fakeParam = (value: number) => ({
   value,
   setValueAtTime(next: number) {
     this.value = next;
+  },
+  setTargetAtTime(target: number) {
+    this.value = target;
   },
   cancelScheduledValues() {},
   linearRampToValueAtTime() {},
@@ -101,6 +103,8 @@ export async function initTestPlayer(
       }
     },
   );
+  // Tests stub GainNode before constructing the player, some without a gain param.
+  Object.assign(player.output, { gain: fakeParam(player.output.gain?.value ?? 1) });
   const busFactory = await import('../../../master/createInstrumentBus');
   const busSpy = vi.spyOn(busFactory, 'createInstrumentBus').mockResolvedValue({
     input: Object.assign(new FakeNode(), { gain: { setValueAtTime: vi.fn() } }),
@@ -111,6 +115,13 @@ export async function initTestPlayer(
     setFeedbackDecay() {},
     setFeedbackLowpassCutoff() {},
     setFeedbackPitchScale() {},
+    setDryWetMix() {},
+    setHpfCutoff() {},
+    setDistortionMacro() {},
+    setSendAmount() {},
+    setReverbSize() {},
+    setDelayTime() {},
+    setDelayFeedback() {},
     dispose() {},
     ...bus,
   } as unknown as InstrumentBus);
