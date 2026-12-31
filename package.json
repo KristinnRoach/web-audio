@@ -41,6 +41,7 @@
     "prepack": "vp run build",
     "watch:processors": "node watch-processors.js",
     "watch": "concurrently \"vp test watch\" \"vp build --watch\" \"vp run watch:processors\"",
+    "playground": "vp dev playground",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "test": "vp test run",
     "test:browser": "vpr build:worklets && vp test run --config vitest.browser.config.ts",

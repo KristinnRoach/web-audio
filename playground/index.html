@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>web-audio worklet playground</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111317;
+        --panel: #191d24;
+        --border: #2a303b;
+        --text: #e6eaf0;
+        --muted: #8b95a5;
+        --accent: #4f9cff;
+        --danger: #e05d5d;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 16px;
+        font-family: var(--sans);
+        font-size: 13px;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.4;
+      }
+
+      body.drag-over {
+        outline: 3px dashed var(--accent);
+        outline-offset: -6px;
+      }
+
+      .app {
+        max-width: 1100px;
+        margin: 0 auto;
+        display: grid;
+        gap: 12px;
+      }
+
+      .bar,
+      .panel,
+      .control-group {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px 12px;
+      }
+
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .bar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+      }
+
+      .status {
+        margin-left: auto;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .status.error {
+        color: var(--danger);
+      }
+
+      button,
+      select,
+      input[type='file'] {
+        font: inherit;
+        color: var(--text);
+        background: #232934;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 4px 8px;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: var(--accent);
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      button.active {
+        background: var(--accent);
+        color: #0b0e13;
+        border-color: var(--accent);
+        font-weight: 600;
+      }
+
+      button.danger {
+        border-color: #5b2b2b;
+        color: #f3a1a1;
+      }
+
+      .play-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .pads {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 8px;
+      }
+
+      .pad {
+        min-width: 44px;
+        padding: 8px 6px;
+        font-family: var(--mono);
+        font-size: 12px;
+        user-select: none;
+        touch-action: none;
+      }
+
+      .pad.sharp {
+        background: #141820;
+      }
+
+      .controls {
+        display: grid;
+        gap: 12px;
+      }
+
+      .control-group h2,
+      .panel h2 {
+        margin: 0 0 8px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+
+      .control-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        gap: 8px 16px;
+      }
+
+      .control-row {
+        display: grid;
+        grid-template-columns: 115px 1fr auto;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .control-row.control-toggle {
+        grid-template-columns: 115px auto;
+        justify-content: start;
+      }
+
+      .control-row.control-select {
+        grid-template-columns: 115px 1fr;
+      }
+
+      .control-label {
+        color: var(--muted);
+      }
+
+      .control-value {
+        font-family: var(--mono);
+        font-size: 12px;
+        min-width: 64px;
+        text-align: right;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+
+      .readout-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 6px 14px;
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+
+      .readout-item span {
+        color: var(--muted);
+      }
+
+      pre#event-log {
+        margin: 8px 0 0;
+        padding: 8px;
+        background: #0d1014;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        max-height: 160px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <div class="bar">
+        <label>
+          Processor
+          <select id="processor-select"></select>
+        </label>
+        <button id="reload-btn" type="button">Reload worklet</button>
+        <label>
+          <input id="auto-reload" type="checkbox" checked />
+          Auto-reload on save
+        </label>
+        <button id="reset-btn" type="button">Reset controls</button>
+        <span id="status" class="status"></span>
+      </div>
+
+      <div class="bar">
+        <label>
+          Sample
+          <select id="sample-select"></select>
+        </label>
+        <label>
+          Audio file (or drop anywhere)
+          <input id="file-input" type="file" accept="audio/*" />
+        </label>
+      </div>
+
+      <section class="panel">
+        <div class="play-row">
+          <button id="hold-btn" type="button">Hold C</button>
+          <button id="panic-btn" type="button" class="danger">Panic</button>
+          <label>
+            Keymap
+            <select id="keymap-select"></select>
+          </label>
+          <button id="octave-down" type="button">- oct</button>
+          <span id="octave-display" style="font-family: var(--mono)">+0 oct</span>
+          <button id="octave-up" type="button">+ oct</button>
+          <button id="midi-btn" type="button">Enable MIDI</button>
+          <span id="midi-status" style="color: var(--muted); font-family: var(--mono)"></span>
+        </div>
+        <div id="pads" class="pads"></div>
+      </section>
+
+      <div id="controls" class="controls"></div>
+
+      <section class="panel">
+        <h2>Live readout</h2>
+        <div class="readout-grid">
+          <div class="readout-item"><span>Sample: </span><strong id="sample-info">—</strong></div>
+          <div class="readout-item"><span>Notes: </span><strong id="notes-info">—</strong></div>
+          <div class="readout-item">
+            <span>Playhead: </span><strong id="playhead-info">—</strong>
+          </div>
+          <div class="readout-item"><span>Loop: </span><strong id="loop-info">—</strong></div>
+        </div>
+        <pre id="event-log"></pre>
+      </section>
+    </main>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
