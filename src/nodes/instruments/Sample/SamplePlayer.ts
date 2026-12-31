@@ -1029,6 +1029,8 @@ export class SamplePlayer {
    * Stores the given `samplerParams` values and applies them together, so key order
    * doesn't matter. Numbers are clamped to their range; unknown keys and unusable
    * values are ignored. Emits one `params:changed` with the `values` that changed.
+   * If a listener changes params itself, other listeners can get the two events out of
+   * order; `getParams()` always has the current values.
    */
   applyParams(params: SamplerParams): this {
     this.#params.set(params);
@@ -1536,7 +1538,7 @@ export class SamplePlayer {
   /** 'pre' sets the voice filters (the `lowpassFilter` param), 'post' the bus filter, which isn't stored. */
   setLpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
     if (preOrPostFx !== 'post') this.applyParams({ lowpassFilter: hz });
-    if (preOrPostFx !== 'pre') this.#outBus?.setLpfCutoff(hz);
+    if (preOrPostFx !== 'pre') this.#outBus.setLpfCutoff(hz);
   };
 
   /** 'post' sets the bus filter (the `highpassFilter` param), 'pre' the voice filters, which aren't in it. */

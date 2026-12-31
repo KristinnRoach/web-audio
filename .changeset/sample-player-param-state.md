@@ -7,7 +7,7 @@ SamplePlayer now holds the value of every param in `samplerParams`.
 - `getParams()` returns all current values.
 - `params:changed` reports `{ values }` with only the values that changed, once per update. It also fires when loading a sample resets trim and loop, or `commitPitch()` changes the transpose.
 - `applyParams()` stores a whole set before applying it, so key order no longer matters.
-- Every param can be set before `init()`, including bus effects and LFOs.
+- Every param except trim and loop can be set before `init()`, including bus effects and LFOs. Loading a sample resets trim and loop.
 - A rate set on a note-synced LFO is kept and used when sync is turned off.
 
 **Breaking:**
