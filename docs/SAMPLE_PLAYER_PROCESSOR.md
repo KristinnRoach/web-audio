@@ -21,13 +21,15 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 
 ## Main → processor
 
+`applyParams()` sends the same messages as the setters listed here.
+
 | type                              | fields                                                                                                     | tag      | sent by                                                                             |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------- |
 | `flush`                           | `id`                                                                                                       | untagged | `flushMessages()`                                                                   |
 | `pool:noteOn`                     | `triggerId`, `timestamp`, `midiNote`, `velocity`, `glideTime`                                              | untagged | `play()`                                                                            |
 | `pool:noteOff`                    | `midiNote`, `timestamp`                                                                                    | untagged | `release()`                                                                         |
 | `pool:allNotesOff`                | `timestamp`                                                                                                | untagged | `releaseAll()`, so also every load and `dispose()`                                  |
-| `pool:setLegato`                  | `value: LegatoSettings`                                                                                    | untagged | `init()`, `setLegato()`                                                             |
+| `pool:setLegato`                  | `value: LegatoSettings`, `interval` in ascending order                                                     | untagged | `init()`, `setLegato()`                                                             |
 | `pool:setTransposeSemitones`      | `value` (semitones: transpose + fine tune)                                                                 | untagged | `init()`, `transpose()`, `fineTune()`, `commitPitch()`                              |
 | `pool:setPitchKeytrack`           | `value` (keytrack depth, -1 to 1)                                                                          | untagged | `init()`, `setPitchKeytrack()`                                                      |
 | `voice:setBuffer`                 | `buffer: Float32Array[]` (one per channel), `durationSeconds`                                              | untagged | `loadAudio()`, `cropSample()`, `commitPitch()`                                      |
@@ -39,12 +41,12 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 | `voice:setLoopPositionGlide`      | `value` (seconds)                                                                                          | untagged | `init()`, `setLoopPositionGlide()`                                                  |
 | `voice:reportPlayheadPosition`    | `value: boolean`                                                                                           | untagged | processor `initialized`, `enablePositionTracking()`                                 |
 | `voice:setLoopEnabled`            | `value: boolean`                                                                                           | untagged | `init()`, `setLoopEnabled()`, sustain pedal                                         |
-| `voice:setLoopPingPong`           | `value: boolean`                                                                                           | untagged | `setLoopPingPong()`                                                                 |
+| `voice:setLoopPingPong`           | `value: boolean`                                                                                           | untagged | `init()`, `setLoopPingPong()`                                                       |
 | `voice:setStartFromLoop`          | `value: boolean`                                                                                           | untagged | `init()`, `setStartFromLoop()`                                                      |
 | `voice:setLoopUntilRelease`       | `value: boolean`                                                                                           | untagged | `init()`, `setLoopUntilRelease()`                                                   |
 | `voice:setKeytrackLoopAmount`     | `value` (0..1)                                                                                             | untagged | `init()`, `setKeytrackLoopAmount()`                                                 |
-| `voice:setPanDriftEnabled`        | `value: boolean`                                                                                           | untagged | `setPanDriftEnabled()`                                                              |
-| `voice:setPlaybackDirection`      | `playbackDirection: 'forward' \| 'reverse'`                                                                | untagged | `setPlaybackDirection()`                                                            |
+| `voice:setPanDriftEnabled`        | `value: boolean`                                                                                           | untagged | `init()`, `setPanDriftEnabled()`                                                    |
+| `voice:setPlaybackDirection`      | `playbackDirection: 'forward' \| 'reverse'`                                                                | untagged | `init()`, `setPlaybackDirection()`                                                  |
 | `voice:setPlayheadRateMultiplier` | `value` (0..2)                                                                                             | untagged | `init()`, `setPlayheadRateMultiplier()`                                             |
 | `voice:setTimestretchMode`        | `value: 'off' \| 'period'`                                                                                 | untagged | `init()`, `setTimestretchMode()`                                                    |
 | `voice:setInterpolation`          | `value: 'linear' \| 'hermite' \| 'sinc'`                                                                   | untagged | `init()` if set before it, `setInterpolation()`                                     |
@@ -60,7 +62,7 @@ This is an internal protocol. The processor registration name, worklet AudioPara
 | `voice:setEffectChain`            | `value: SampleVoiceChainNode[]` (engine applies supported stages in order: `am`, `hpf`, `feedback`, `lpf`) | untagged | `init()`                                                                            |
 | `voice:setHpfCutoff`              | `value` (Hz), optional `smoothingTime` (seconds; 0 jumps)                                                  | untagged | `init()`, `setHpfCutoff()` (`pre`)                                                  |
 | `voice:setLpfCutoff`              | `value` (Hz), optional `smoothingTime` (seconds; 0 jumps)                                                  | untagged | `init()`, `setLpfCutoff()` (`pre`, `all`)                                           |
-| `voice:setFeedbackAmount`         | `value` (0..1 macro; 0 bypasses)                                                                           | untagged | `init()`, `setFeedbackAmount()` (non-monophonic), `setFeedbackMode()`               |
+| `voice:setFeedbackAmount`         | `value` (0..1 macro; 0 bypasses and clears the delay buffers)                                              | untagged | `init()`, `setFeedbackAmount()`, `setFeedbackMode()`; 0 only to turn feedback off   |
 | `voice:setFeedbackDecay`          | `value` (0..1)                                                                                             | untagged | `init()`, `setFeedbackDecay()`                                                      |
 | `voice:setFeedbackLowpassCutoff`  | `value` (100..16000 Hz), optional `smoothingTime` (seconds; 0 jumps)                                       | untagged | `init()`, `setFeedbackLowpassCutoff()`                                              |
 | `voice:setFeedbackPitchScale`     | `value` (0.25..4 delay multiplier), optional `smoothingTime` (seconds; 0 jumps)                            | untagged | `init()`, `setFeedbackPitchScale()`                                                 |
@@ -125,9 +127,9 @@ After setup and scheduling, await `player.flushMessages()` before resuming. It p
 
 ## Main-thread structure
 
-| piece          | holds                                                                                                    | does                                                                                                                                          |
-| -------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SamplePlayer` | the worklet, `voices[]` records, the buffer, legato and pitch settings, envelope configs, other settings | `init`, `loadAudio`, `dispose`; `play`, `release`, `releaseAll`; `#post` to and `#receive` from the processor; sets the worklet's AudioParams |
+| piece          | holds                                                                                       | does                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SamplePlayer` | the worklet, `voices[]` records, the buffer, param values, envelope configs, other settings | `init`, `loadAudio`, `dispose`; `play`, `release`, `releaseAll`; `#post` to and `#receive` from the processor; sets the worklet's AudioParams |
 
 ## Usage
 

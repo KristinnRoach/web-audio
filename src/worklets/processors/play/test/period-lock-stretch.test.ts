@@ -98,6 +98,14 @@ describe('period timestretch through the processor', () => {
     expectNoClicks(await renderSine(1.5), 1.5, 2000, 40_000);
   });
 
+  it('sounds the same when the mode is sent again unchanged', async () => {
+    const plain = await renderSine(1.5, false, {}, false, () => {});
+    const resent = await renderSine(1.5, false, {}, false, (voice) =>
+      voice.setTimestretchMode('period'),
+    );
+    expect(resent).toEqual(plain);
+  });
+
   it('crosses the loop seam without clicks', async () => {
     expectNoClicks(await renderSine(2, true), 2, 2000, 20_000);
   });

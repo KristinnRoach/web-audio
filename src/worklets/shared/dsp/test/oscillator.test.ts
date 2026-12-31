@@ -47,11 +47,16 @@ describe('Oscillator', () => {
     expect(clampedHigh.every((v) => v >= -1 && v <= 1)).toBe(true);
     expect(clampedHigh.some((v) => v < 0)).toBe(true);
 
-    // Omitting the duty cycle resets it to 0.5, which matches a square.
-    osc.setWaveform('pulse');
-    osc.reset();
-    const square = new Oscillator(SR, { waveform: 'square' });
-    for (let i = 0; i < 100; i++) expect(osc.nextSample(480)).toBe(square.nextSample(480));
+    // Omitting the duty cycle resets it to the default, narrower than a square's 50%.
+    // Phases avoid the exact edges, where float error decides the sign.
+    const highFrames = (waveform: string) => {
+      osc.setWaveform(waveform);
+      osc.reset();
+      osc.nextSample(240);
+      return Array.from({ length: 100 }, () => osc.nextSample(480)).filter((v) => v > 0).length;
+    };
+    expect(highFrames('pulse')).toBe(25);
+    expect(highFrames('square')).toBe(50);
   });
 
   it('reduces sawtooth discontinuity aliasing via PolyBLEP compared to naive sawtooth', () => {

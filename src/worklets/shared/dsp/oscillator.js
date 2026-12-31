@@ -4,7 +4,7 @@
 const TWO_PI = 2 * Math.PI;
 const MIN_DUTY_CYCLE = 0.01;
 const MAX_DUTY_CYCLE = 0.99;
-const DEFAULT_DUTY_CYCLE = 0.5;
+const DEFAULT_DUTY_CYCLE = 0.25; // for pulse; a square is always 0.5
 
 /** @typedef {'sine' | 'triangle' | 'sawtooth' | 'square' | 'pulse'} OscillatorWaveform */
 

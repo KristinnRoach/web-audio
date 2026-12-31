@@ -52,11 +52,10 @@ import {
   type SampleEnvelopeId,
 } from './sample-envelope-policy';
 
-const DEFAULT_AM_WAVEFORM: OscillatorWaveform = 'square';
 const DEFAULT_VOICE_HPF_HZ = 40;
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
 
-export type TimestretchMode = 'off' | 'period';
+export type TimestretchMode = SamplerParamValues['timestretchMode'];
 /** Experimental: for comparing source interpolation by ear, may be removed. */
 export type InterpolationMode = 'linear' | 'hermite' | 'sinc';
 
@@ -89,13 +88,14 @@ type Voice = {
 /**
  * When noteOn retunes a playing voice instead of triggering a new one.
  * `pitchLoop` waits until the voice is looping a pitch-length loop.
- * `interval` is the inclusive range of signed semitones from the voice's current note.
+ * `interval` is the inclusive range of signed semitones from the voice's current note,
+ * with its ends in either order. Any interval by default.
  */
 export type LegatoSettings = {
-  mode: 'off' | 'always' | 'pitchLoop';
+  mode: SamplerParamValues['legatoMode'];
   interval?: readonly [min: number, max: number];
   /** `legato` glides only notes that retune a playing voice; `always` (default) also glides new notes from the last one played. */
-  glide?: 'always' | 'legato';
+  glide?: SamplerParamValues['legatoGlide'];
 };
 
 export type SamplePlayerOptions = {
@@ -127,7 +127,6 @@ export class SamplePlayer {
   #bufferDuration: number = 0;
 
   #loopEnabled = false;
-  #startFromLoop = false;
   #loopLocked = false;
   #holdEnabled = false;
   #holdLocked = false;
@@ -147,25 +146,22 @@ export class SamplePlayer {
 
   #loopPitchPeriods = this.#getNotePeriodsInSeconds([0], 1, 5);
   #positionTracking = false;
-  #feedbackMode: 'monophonic' | 'polyphonic' | 'double-trouble' = 'monophonic';
-  #amWaveform: OscillatorWaveform = DEFAULT_AM_WAVEFORM;
+  /** Whether the voices were last sent a feedback amount above zero. They start at zero. */
+  #voiceFeedbackOn = false;
+  /** Pulse width sent with the `amWaveform` param; undefined uses the oscillator's default. */
   #amDutyCycle?: number;
 
-  #syncGainLFOToMidiNote = false;
-  #syncPitchLFOToMidiNote = false;
   /** Last played MIDI note, so synced LFOs follow a transpose/fineTune too. */
   #lastPlayedMidiNote: number | null = null;
 
   #useZeroCrossings = true;
   #interpolationMode: InterpolationMode | null = null;
-  #timestretchMode: TimestretchMode = 'off';
   #pitchPeriodsSent = false;
   #preprocessAudio = true;
 
   /** One processor renders every voice and mixes them to one stereo output. */
   #worklet: AudioWorkletNode | null = null;
   #voices: Voice[] = [];
-  #legato: LegatoSettings = { mode: 'off' };
   #noteId = 0;
   #flushId = 0;
   #pendingFlushes = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
@@ -229,26 +225,16 @@ export class SamplePlayer {
         }));
         worklet.port.onmessage = ({ data }) => this.#receive(data);
 
-        this.#post({ type: 'pool:setLegato', value: this.#legato });
         if (this.#interpolationMode !== null) {
           this.#post({ type: 'voice:setInterpolation', value: this.#interpolationMode });
         }
         // Processors persist the periods across sample loads, so they are sent once here.
         // Keeps any periods configured before init.
         this.#post({ type: 'voice:setLoopQuantizePeriods', value: this.#loopPitchPeriods });
-        // Replay what was set before the worklet existed. Pitch periods follow the
-        // first sample load, which sends them for 'period' mode.
+        // Replay what was set before the worklet existed. applyAll() below does the params.
         this.#post({ type: 'voice:setLoopEnabled', value: this.#loopEnabled });
-        this.#post({ type: 'voice:setStartFromLoop', value: this.#startFromLoop });
-        this.#post({ type: 'voice:setTimestretchMode', value: this.#timestretchMode });
         this.#post({ type: 'voice:setEffectChain', value: this.#voiceSignalChain });
         this.#post({ type: 'voice:setHpfCutoff', value: this.#voiceHpfCutoff });
-        this.setFeedbackMode(this.#feedbackMode);
-        this.#post({
-          type: 'voice:setAmWaveform',
-          value: this.#amWaveform,
-          ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
-        });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -285,7 +271,12 @@ export class SamplePlayer {
 
   // === MESSAGING ===
 
-  public onMessage(type: string, handler: MessageHandler<Message>): () => void {
+  public onMessage(
+    type: 'params:changed',
+    handler: MessageHandler<Message & { values: SamplerParams }>,
+  ): () => void;
+  public onMessage(type: string, handler: MessageHandler<Message>): () => void;
+  public onMessage(type: string, handler: MessageHandler<any>): () => void {
     return this.#messages.onMessage(type, handler);
   }
 
@@ -505,6 +496,32 @@ export class SamplePlayer {
         this.#setParams({ loopStart: v.loopStart * duration, loopEnd: v.loopEnd * duration });
     };
     const transpose: Apply = () => this.#applyTranspose();
+    const legato: Apply = (v) => {
+      const ends = [v.legatoIntervalMin, v.legatoIntervalMax];
+      this.#post({
+        type: 'pool:setLegato',
+        value: {
+          mode: v.legatoMode,
+          interval: [Math.min(...ends), Math.max(...ends)],
+          glide: v.legatoGlide,
+        },
+      });
+    };
+    const feedback: Apply = ({ feedback, feedbackMode }) => {
+      this.#outBus?.setFeedbackAmount(feedbackMode === 'polyphonic' ? 0 : feedback);
+      const voiceAmount = feedbackMode === 'monophonic' ? 0 : feedback;
+      // A zero makes every voice clear its delay buffers, so it is sent only to turn feedback off.
+      if (voiceAmount === 0 && !this.#voiceFeedbackOn) return;
+      this.#voiceFeedbackOn = voiceAmount > 0;
+      this.#post({ type: 'voice:setFeedbackAmount', value: voiceAmount });
+    };
+    // A synced LFO takes its rate from the played note.
+    const gainLFORate: Apply = (v) => {
+      if (!v.gainLFOSync) this.#gainLFO?.setFrequency(v.gainLFORate);
+    };
+    const pitchLFORate: Apply = (v) => {
+      if (!v.pitchLFOSync) this.#pitchLFO?.setFrequency(v.pitchLFORate);
+    };
 
     return {
       volume: (v) =>
@@ -517,17 +534,16 @@ export class SamplePlayer {
           wet: Math.min(1, 2 * dryWet),
         }),
       glide: () => {}, // read by play()
+      legatoMode: legato,
+      legatoGlide: legato,
+      legatoIntervalMin: legato,
+      legatoIntervalMax: legato,
 
       lowpassFilter: post('voice:setLpfCutoff', 'lowpassFilter'),
       highpassFilter: (v) => this.#outBus?.setHpfCutoff(v.highpassFilter),
 
-      feedback: ({ feedback }) => {
-        // Not sent where the mode has it off: a zero makes every voice clear its delay buffers.
-        if (this.#feedbackMode !== 'polyphonic') this.#outBus?.setFeedbackAmount(feedback);
-        if (this.#feedbackMode !== 'monophonic') {
-          this.#post({ type: 'voice:setFeedbackAmount', value: feedback });
-        }
-      },
+      feedback,
+      feedbackMode: feedback,
       feedbackPitch: (v) => {
         this.#outBus?.setFeedbackPitchScale(v.feedbackPitch);
         this.#post({ type: 'voice:setFeedbackPitchScale', value: v.feedbackPitch });
@@ -543,6 +559,13 @@ export class SamplePlayer {
 
       distortion: (v) => this.#outBus?.setDistortionMacro(v.distortion),
       amMod: post('voice:setAmDepth', 'amMod'),
+      amWaveform: ({ amWaveform }) =>
+        this.#post({
+          type: 'voice:setAmWaveform',
+          value: amWaveform,
+          ...(amWaveform === 'pulse' &&
+            this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
+        }),
       amModOctaveOffset: post('voice:setAmOctaveOffset', 'amModOctaveOffset'),
 
       reverbSend: (v) => this.#outBus?.setSendAmount('reverb', v.reverbSend),
@@ -551,18 +574,15 @@ export class SamplePlayer {
       delayTime: (v) => this.#outBus?.setDelayTime(v.delayTime),
       delayFeedback: (v) => this.#outBus?.setDelayFeedback(v.delayFeedback),
 
-      // A synced LFO takes its rate from the played note.
-      gainLFORate: (v) => {
-        if (!this.#syncGainLFOToMidiNote) this.#gainLFO?.setFrequency(v.gainLFORate);
-      },
+      gainLFORate,
+      gainLFOSync: gainLFORate,
       gainLFODepth: ({ gainLFODepth }) => {
         // Dips below the bus input's headroom gain instead of boosting above it.
         this.#outBus?.input.gain.setValueAtTime(VOICE_SUM_GAIN * (1 - gainLFODepth / 2), this.now);
         this.#gainLFO?.setDepth((VOICE_SUM_GAIN * gainLFODepth) / 2);
       },
-      pitchLFORate: (v) => {
-        if (!this.#syncPitchLFOToMidiNote) this.#pitchLFO?.setFrequency(v.pitchLFORate);
-      },
+      pitchLFORate,
+      pitchLFOSync: pitchLFORate,
       pitchLFODepth: (v) => this.#pitchLFO?.setDepth(v.pitchLFODepth),
 
       trimStart: trim,
@@ -573,6 +593,15 @@ export class SamplePlayer {
       loopPositionGlide: post('voice:setLoopPositionGlide', 'loopPositionGlide'),
       loopDurationDrift: (v) => this.#setParams({ loopDurationDriftAmount: v.loopDurationDrift }),
       loopUntilRelease: post('voice:setLoopUntilRelease', 'loopUntilRelease'),
+      loopPingPong: post('voice:setLoopPingPong', 'loopPingPong'),
+      startFromLoop: post('voice:setStartFromLoop', 'startFromLoop'),
+      panDrift: post('voice:setPanDriftEnabled', 'panDrift'),
+      playbackDirection: ({ playbackDirection }) =>
+        this.#post({ type: 'voice:setPlaybackDirection', playbackDirection }),
+      timestretchMode: (v) => {
+        this.#sendPitchPeriods();
+        this.#post({ type: 'voice:setTimestretchMode', value: v.timestretchMode });
+      },
       pitchKeytrack: post('pool:setPitchKeytrack', 'pitchKeytrack'),
       keytrackLoop: post('voice:setKeytrackLoopAmount', 'keytrackLoop'),
       speed: post('voice:setPlayheadRateMultiplier', 'speed'),
@@ -610,43 +639,35 @@ export class SamplePlayer {
     this.applyParams({ amModOctaveOffset: offset });
   };
 
+  /**
+   * Sets the `amWaveform` param. `dutyCycle` applies to `pulse` only and is not a param:
+   * it is kept until the next call, which resets it when omitted.
+   */
   setModulationWaveform(
     modType: 'AM' | 'FM' = 'AM',
-    waveform: OscillatorWaveform = DEFAULT_AM_WAVEFORM,
+    waveform: OscillatorWaveform = samplerParams.amWaveform.defaultValue,
     customWaveOptions: { dutyCycle?: number } = {},
   ) {
     if (modType === 'FM') {
       console.info('SamplePlayer: FM modulation not implemented yet');
       return;
     }
-    let resolved = DEFAULT_AM_WAVEFORM;
+    let amWaveform = samplerParams.amWaveform.defaultValue;
     if (isSupportedOscillatorWaveform(waveform)) {
-      resolved = waveform;
+      amWaveform = waveform;
     } else {
       console.warn(
-        `SamplePlayer: AM waveform "${String(waveform)}" is not supported; falling back to "${DEFAULT_AM_WAVEFORM}".`,
+        `SamplePlayer: AM waveform "${String(waveform)}" is not supported; falling back to "${amWaveform}".`,
       );
     }
-    this.#amWaveform = resolved;
-    this.#amDutyCycle = resolved === 'pulse' ? customWaveOptions.dutyCycle : undefined;
-    this.#post({
-      type: 'voice:setAmWaveform',
-      value: resolved,
-      ...(this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
-    });
+    this.#amDutyCycle = amWaveform === 'pulse' ? customWaveOptions.dutyCycle : undefined;
+    this.applyParams({ amWaveform });
   }
 
   /** While synced, the LFO rate follows the played note; turning sync off returns to the rate param. */
   syncLFOsToNoteFreq(lfoId: 'gain-lfo' | 'pitch-lfo', enabled: boolean) {
-    const { gainLFORate, pitchLFORate } = this.#params.values;
-    if (lfoId === 'gain-lfo') {
-      this.#syncGainLFOToMidiNote = enabled;
-      this.applyParams({ gainLFORate });
-    }
-    if (lfoId === 'pitch-lfo') {
-      this.#syncPitchLFOToMidiNote = enabled;
-      this.applyParams({ pitchLFORate });
-    }
+    if (lfoId === 'gain-lfo') this.applyParams({ gainLFOSync: Boolean(enabled) });
+    if (lfoId === 'pitch-lfo') this.applyParams({ pitchLFOSync: Boolean(enabled) });
   }
 
   #setupLFOs() {
@@ -897,9 +918,9 @@ export class SamplePlayer {
   }
 
   #syncLFOsToMidiNote(transposedMidiNote: number, timestamp = this.now) {
-    if (this.#syncGainLFOToMidiNote)
-      this.#gainLFO?.setMusicalNote(transposedMidiNote, { divisor: 4, timestamp });
-    if (this.#syncPitchLFOToMidiNote) {
+    const { gainLFOSync, pitchLFOSync } = this.#params.values;
+    if (gainLFOSync) this.#gainLFO?.setMusicalNote(transposedMidiNote, { divisor: 4, timestamp });
+    if (pitchLFOSync) {
       this.#pitchLFO?.setMusicalNote(transposedMidiNote, { divisor: 4, timestamp });
     }
   }
@@ -1113,9 +1134,19 @@ export class SamplePlayer {
 
   /** Retune a playing voice instead of retriggering; `{ mode: 'off' }` restores normal triggering. */
   setLegato(settings: LegatoSettings): this {
-    this.#legato = { ...settings };
-    this.#post({ type: 'pool:setLegato', value: this.#legato });
-    return this;
+    const { min, max } = samplerParams.legatoIntervalMin;
+    const {
+      mode,
+      interval = [min, max],
+      glide = samplerParams.legatoGlide.defaultValue,
+    } = settings;
+    return this.applyParams({
+      legatoMode: mode,
+      legatoGlide: glide,
+      // Clamped here because params ignore Infinity, a natural open end.
+      legatoIntervalMin: clamp(interval[0], min, max),
+      legatoIntervalMax: clamp(interval[1], min, max),
+    });
   }
 
   setLoopEnabled(enabled: boolean): this {
@@ -1189,9 +1220,8 @@ export class SamplePlayer {
     return this;
   }
 
-  setPlaybackDirection(direction: 'forward' | 'reverse'): this {
-    this.#post({ type: 'voice:setPlaybackDirection', playbackDirection: direction });
-    return this;
+  setPlaybackDirection(direction: SamplerParamValues['playbackDirection']): this {
+    return this.applyParams({ playbackDirection: direction });
   }
 
   /**
@@ -1202,8 +1232,7 @@ export class SamplePlayer {
    * sounds an octave lower, since one cycle covers the loop twice.
    */
   setLoopPingPong(enabled: boolean): this {
-    this.#post({ type: 'voice:setLoopPingPong', value: enabled });
-    return this;
+    return this.applyParams({ loopPingPong: Boolean(enabled) });
   }
 
   /**
@@ -1212,9 +1241,7 @@ export class SamplePlayer {
    * still bounds playback. With looping off, notes start at trim as usual.
    */
   setStartFromLoop(enabled: boolean): this {
-    this.#startFromLoop = enabled;
-    this.#post({ type: 'voice:setStartFromLoop', value: enabled });
-    return this;
+    return this.applyParams({ startFromLoop: Boolean(enabled) });
   }
 
   /**
@@ -1229,17 +1256,9 @@ export class SamplePlayer {
     return this.applyParams({ loopDurationDrift: amount });
   }
 
-  setPanDriftEnabled = (enabled: boolean) => {
-    this.#post({ type: 'voice:setPanDriftEnabled', value: enabled });
-    return this;
-  };
+  setPanDriftEnabled = (enabled: boolean) => this.applyParams({ panDrift: Boolean(enabled) });
 
-  setTimestretchMode = (mode: TimestretchMode) => {
-    this.#timestretchMode = mode;
-    this.#sendPitchPeriods();
-    this.#post({ type: 'voice:setTimestretchMode', value: mode });
-    return this;
-  };
+  setTimestretchMode = (mode: TimestretchMode) => this.applyParams({ timestretchMode: mode });
 
   /** Experimental: for comparing source interpolation by ear, may be removed. */
   setInterpolation = (mode: InterpolationMode) => {
@@ -1254,7 +1273,8 @@ export class SamplePlayer {
   // Only 'period' needs them, and detection blocks, so nothing pays for it until then.
   #sendPitchPeriods() {
     const buffer = this.#buffer;
-    if (this.#timestretchMode !== 'period' || !buffer || this.#pitchPeriodsSent) return;
+    const { timestretchMode } = this.#params.values;
+    if (timestretchMode !== 'period' || !buffer || this.#pitchPeriodsSent) return;
     const { periods, hopSamples } = detectPitchPeriods(
       copyChannelData(buffer, 0),
       buffer.sampleRate,
@@ -1569,11 +1589,8 @@ export class SamplePlayer {
     this.applyParams({ feedback: amount });
   };
 
-  setFeedbackMode(mode: 'monophonic' | 'polyphonic' | 'double-trouble') {
-    this.#feedbackMode = mode;
-    const amount = this.#params.values.feedback;
-    this.#outBus?.setFeedbackAmount(mode === 'polyphonic' ? 0 : amount);
-    this.#post({ type: 'voice:setFeedbackAmount', value: mode === 'monophonic' ? 0 : amount });
+  setFeedbackMode(mode: SamplerParamValues['feedbackMode']) {
+    this.applyParams({ feedbackMode: mode });
   }
 
   setFeedbackPitchScale(value: number) {
@@ -1631,7 +1648,7 @@ export class SamplePlayer {
 
   /** Whether notes start at the loop instead of the trim start while looping is on. */
   get startFromLoop(): boolean {
-    return this.#startFromLoop;
+    return this.#params.values.startFromLoop;
   }
 
   /** Whether releasing a note exits the loop at its boundary and plays through to the trim end. */

@@ -499,6 +499,140 @@ describe('SamplePlayer params', () => {
     // Unchanged fractions still reach the processor, which holds seconds.
     expect(worklet.parameters.get('trimEnd')!.value).toBe(1);
   });
+
+  it('starts a new player on the engine defaults for modes and toggles', async () => {
+    const { player, ofType } = await setup();
+    expect(player.getParams()).toMatchObject({
+      loopPingPong: false,
+      startFromLoop: false,
+      panDrift: true,
+      gainLFOSync: false,
+      pitchLFOSync: false,
+      timestretchMode: 'off',
+      feedbackMode: 'monophonic',
+      playbackDirection: 'forward',
+      amWaveform: 'square',
+      legatoMode: 'off',
+      legatoGlide: 'always',
+      legatoIntervalMin: -127,
+      legatoIntervalMax: 127,
+    });
+    expect(ofType('pool:setLegato')).toEqual([
+      { type: 'pool:setLegato', value: { mode: 'off', interval: [-127, 127], glide: 'always' } },
+    ]);
+  });
+
+  it('writes setters for modes and toggles to the params, and init applies them', async () => {
+    const values = {
+      loopPingPong: true,
+      startFromLoop: true,
+      panDrift: false,
+      gainLFOSync: true,
+      pitchLFOSync: true,
+      timestretchMode: 'period',
+      feedbackMode: 'polyphonic',
+      playbackDirection: 'reverse',
+      amWaveform: 'triangle',
+      legatoMode: 'pitchLoop',
+      legatoGlide: 'legato',
+      legatoIntervalMin: -2,
+      legatoIntervalMax: 5,
+    } as const;
+    const { player, ofType } = await setup((player) => {
+      player.setLoopPingPong(true).setStartFromLoop(true).setPlaybackDirection('reverse');
+      player.setPanDriftEnabled(false).setTimestretchMode('period');
+      player.syncLFOsToNoteFreq('gain-lfo', true);
+      player.syncLFOsToNoteFreq('pitch-lfo', true);
+      player.setFeedbackMode('polyphonic');
+      player.setFeedbackAmount(0.5);
+      player.setModulationWaveform('AM', 'triangle');
+      player.setLegato({ mode: 'pitchLoop', interval: [-2, 5], glide: 'legato' });
+    });
+    expect(player.getParams()).toMatchObject(values);
+    expect(player.startFromLoop).toBe(true);
+    for (const [type, message] of [
+      ['voice:setLoopPingPong', { value: true }],
+      ['voice:setStartFromLoop', { value: true }],
+      ['voice:setPanDriftEnabled', { value: false }],
+      ['voice:setTimestretchMode', { value: 'period' }],
+      ['voice:setPlaybackDirection', { playbackDirection: 'reverse' }],
+      ['voice:setFeedbackAmount', { value: 0.5 }],
+      ['voice:setAmWaveform', { value: 'triangle' }],
+      ['pool:setLegato', { value: { mode: 'pitchLoop', interval: [-2, 5], glide: 'legato' } }],
+    ] as const) {
+      expect(ofType(type)).toEqual([{ type, ...message }]);
+    }
+    for (const lfo of getTestLFOs().slice(-2)) expect(lfo.setFrequency).not.toHaveBeenCalled();
+  });
+
+  it('ignores unknown choices', async () => {
+    const { player, changed } = await setup();
+    const before = player.getParams();
+    player.applyParams({
+      timestretchMode: 'splice',
+      feedbackMode: 'toString',
+      playbackDirection: 0,
+      amWaveform: null,
+      legatoMode: ['always'],
+    } as never);
+    player.setFeedbackMode('stereo' as never);
+    expect(player.getParams()).toEqual(before);
+    expect(changed).not.toHaveBeenCalled();
+
+    player.applyParams({ feedbackMode: 'double-trouble' });
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ feedbackMode: 'double-trouble' });
+  });
+
+  it('sends the voices a zero feedback amount only when it turns their feedback off', async () => {
+    const { player, ofType } = await setup();
+    const amounts = () => ofType('voice:setFeedbackAmount').map(({ value }) => value);
+    player.setFeedbackAmount(0.4);
+    player.applyParams(player.getParams());
+    player.setFeedbackMode('monophonic');
+    expect(amounts()).toEqual([]);
+
+    player.applyParams({ feedbackMode: 'polyphonic', feedback: 0.6 });
+    expect(amounts()).toEqual([0.6]);
+    player.setFeedbackMode('monophonic');
+    player.setFeedbackAmount(0.3);
+    player.applyParams(player.getParams());
+    expect(amounts()).toEqual([0.6, 0]);
+  });
+
+  it('accepts the legato interval ends in either order', async () => {
+    const { player, ofType } = await setup();
+    const intervals = () => ofType('pool:setLegato').map(({ value }) => value.interval);
+    player.applyParams({ legatoIntervalMin: 7, legatoIntervalMax: -5 });
+    player.applyParams({ legatoIntervalMax: -5, legatoIntervalMin: 7 });
+    expect(intervals().slice(1)).toEqual([
+      [-5, 7],
+      [-5, 7],
+    ]);
+    // Stored as set, so moving one end past the other loses nothing.
+    expect(player.getParams()).toMatchObject({ legatoIntervalMin: 7, legatoIntervalMax: -5 });
+    player.applyParams({ legatoIntervalMax: 12 });
+    expect(intervals().at(-1)).toEqual([7, 12]);
+
+    player.setLegato({ mode: 'always', interval: [1, Infinity] });
+    expect(intervals().at(-1)).toEqual([1, 127]);
+    // Omitted settings return to their defaults.
+    player.setLegato({ mode: 'always' });
+    expect(intervals().at(-1)).toEqual([-127, 127]);
+  });
+
+  it('keeps a pulse duty cycle when the waveform param is written back', async () => {
+    const { player, ofType } = await setup();
+    player.setModulationWaveform('AM', 'pulse', { dutyCycle: 0.1 });
+    player.applyParams({ amWaveform: 'pulse' });
+    player.applyParams({ amWaveform: 'sine' });
+    player.setModulationWaveform('AM', 'pulse');
+    expect(ofType('voice:setAmWaveform').slice(1)).toEqual([
+      { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.1 },
+      { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.1 },
+      { type: 'voice:setAmWaveform', value: 'sine' },
+      { type: 'voice:setAmWaveform', value: 'pulse' },
+    ]);
+  });
 });
 
 describe('SamplePlayer envelope config', () => {
@@ -1304,9 +1438,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
         value: samplerParams.feedbackPitch.defaultValue,
       },
     ]);
-    expect(ofType('voice:setFeedbackAmount')).toEqual([
-      { type: 'voice:setFeedbackAmount', value: 0 },
-    ]);
+    expect(ofType('voice:setFeedbackAmount')).toEqual([]); // voices start at zero
   });
 
   it('routes feedback controls and mode switches between bus and processor', async () => {
@@ -1339,9 +1471,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     // Default monophonic mode sends amount only to the bus.
     player.setFeedbackAmount(0.6);
     expect(bus.setFeedbackAmount).toHaveBeenLastCalledWith(0.6);
-    expect(ofType('voice:setFeedbackAmount')).toEqual([
-      { type: 'voice:setFeedbackAmount', value: 0 },
-    ]);
+    expect(ofType('voice:setFeedbackAmount')).toEqual([]); // voices start at zero
 
     // Switching to polyphonic transfers the stored amount to the processor and zeroes the bus.
     player.setFeedbackMode('polyphonic');
@@ -1420,14 +1550,12 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
 
     const { ofType } = await initTestPlayer(player, { bus });
 
-    // Default monophonic mode sends stored amount to the bus and 0 to the processor.
+    // Default monophonic mode sends the stored amount only to the bus.
     expect(bus.setFeedbackAmount).toHaveBeenCalledWith(0.7);
     expect(bus.setFeedbackDecay).toHaveBeenCalledWith(0.45);
     expect(bus.setFeedbackLowpassCutoff).toHaveBeenCalledWith(3200);
     expect(bus.setFeedbackPitchScale).toHaveBeenCalledWith(2);
-    expect(ofType('voice:setFeedbackAmount')).toEqual([
-      { type: 'voice:setFeedbackAmount', value: 0 },
-    ]);
+    expect(ofType('voice:setFeedbackAmount')).toEqual([]); // voices start at zero
     expect(ofType('voice:setFeedbackDecay')).toEqual([
       { type: 'voice:setFeedbackDecay', value: 0.45 },
     ]);

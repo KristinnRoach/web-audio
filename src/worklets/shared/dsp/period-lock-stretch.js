@@ -40,6 +40,10 @@ export class PeriodLockStretcher {
     return t * t * (3 - 2 * t);
   }
 
+  get enabled() {
+    return this.#enabled;
+  }
+
   setEnabled(enabled) {
     this.#enabled = enabled;
     this.reset();

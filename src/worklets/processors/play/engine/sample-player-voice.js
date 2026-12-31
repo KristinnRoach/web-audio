@@ -575,7 +575,10 @@ export class SamplePlayerVoice {
   }
 
   setTimestretchMode(mode) {
-    this.timestretch.setEnabled(mode === 'period');
+    const enabled = mode === 'period';
+    // Params are sent again unchanged; that must not cut a jump's fade or move the playhead.
+    if (enabled === this.timestretch.enabled) return;
+    this.timestretch.setEnabled(enabled);
     // The playhead restarts from what is audible.
     this.#playhead.moveTo(this.grains.mainGrain.position);
   }

@@ -26,7 +26,8 @@ player.play(60);
 
 ## Parameters
 
-`samplerParams` describes each param: its `kind`, range, default and how to show it.
+`samplerParams` describes each param: its `kind`, default, how to show it, and either a
+range (`'number'`) or a fixed list of `options` (`'choice'`). `'boolean'` params are on or off.
 The player holds the values.
 
 ```ts
@@ -35,6 +36,9 @@ import { samplerParams } from '@kidlib/web-audio';
 player.applyParams({ transpose: 7, reverbSend: 0.3, grainLoop: true });
 player.getParams().transpose; // 7
 samplerParams.transpose.max; // 24
+
+player.applyParams({ feedbackMode: 'polyphonic', panDrift: false });
+samplerParams.feedbackMode.options; // ['monophonic', 'polyphonic', 'double-trouble']
 
 const unsubscribe = player.onMessage('params:changed', ({ values }) => {
   updateControls(values); // Your UI; only the values that changed.
