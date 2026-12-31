@@ -357,7 +357,7 @@ export class SamplePlayerVoice {
     this.#idleLoopKey = [];
 
     // Neutral default: no effect stages active until configured (SamplePlayer posts its
-    // voiceSignalChain and samplerParams filter defaults at init()).
+    // voiceSignalChain and filter cutoffs at init()).
     this.#effectChain = new Int8Array(MAX_EFFECT_STAGES);
     this.#effectCount = 0;
     this.#hasHpf = false;
