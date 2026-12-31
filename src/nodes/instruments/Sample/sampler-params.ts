@@ -2,7 +2,12 @@
 // presentation (taper, step, formatting). SamplePlayer holds the values and
 // applies them; see createParamState.
 import { maxSafeHz, MIN_HZ } from '@/nodes/params/audioparam-utils';
-import { OSCILLATOR_WAVEFORMS } from '@/worklets/shared/dsp/oscillator.js';
+import {
+  DEFAULT_DUTY_CYCLE,
+  MAX_DUTY_CYCLE,
+  MIN_DUTY_CYCLE,
+  OSCILLATOR_WAVEFORMS,
+} from '@/worklets/shared/dsp/oscillator.js';
 import type {
   BooleanParamDescriptor,
   ChoiceParamDescriptor,
@@ -102,8 +107,16 @@ export const samplerParams = {
     format: semitones,
   }),
 
-  // Filters
-  lowpassFilter: number({
+  // Filters: on each voice (before the effects), and on the bus (after them).
+  voiceHighpassFilter: number({
+    label: 'HPF',
+    min: MIN_HZ,
+    max: maxSafeHz(),
+    defaultValue: MIN_HZ,
+    curve: 5,
+    format: hzOrKhz,
+  }),
+  voiceLowpassFilter: number({
     label: 'LPF',
     min: MIN_HZ,
     max: maxSafeHz(),
@@ -111,11 +124,19 @@ export const samplerParams = {
     curve: 5,
     format: hzOrKhz,
   }),
-  highpassFilter: number({
-    label: 'HPF',
+  busHighpassFilter: number({
+    label: 'Bus HPF',
     min: MIN_HZ,
     max: maxSafeHz(),
     defaultValue: MIN_HZ,
+    curve: 5,
+    format: hzOrKhz,
+  }),
+  busLowpassFilter: number({
+    label: 'Bus LPF',
+    min: MIN_HZ,
+    max: maxSafeHz(),
+    defaultValue: maxSafeHz(),
     curve: 5,
     format: hzOrKhz,
   }),
@@ -177,6 +198,15 @@ export const samplerParams = {
     format: positionPercent('amMod'),
   }),
   amWaveform: choice('AM Waveform', OSCILLATOR_WAVEFORMS, 'square'),
+  // Only heard with the `pulse` waveform.
+  amDutyCycle: number({
+    label: 'AM Pulse Width',
+    min: MIN_DUTY_CYCLE,
+    max: MAX_DUTY_CYCLE,
+    defaultValue: DEFAULT_DUTY_CYCLE,
+    step: 0.01,
+    format: percent,
+  }),
   amModOctaveOffset: number({
     label: 'AM Octave',
     min: -4,

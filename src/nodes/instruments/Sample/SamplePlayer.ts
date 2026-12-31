@@ -16,6 +16,7 @@ import {
 import { isValidAudioBuffer, isMidiValue, midiNoteToFrequency, transposeMidiNote } from '@/utils';
 import { GainStages, type AudioInput } from '@/nodes/LibNode';
 
+import { maxSafeHz } from '@/nodes/params/audioparam-utils';
 import { createParamState, type ApplyParam } from '@/nodes/params/param-state';
 import {
   samplerParams,
@@ -52,7 +53,6 @@ import {
   type SampleEnvelopeId,
 } from './sample-envelope-policy';
 
-const DEFAULT_VOICE_HPF_HZ = 40;
 const GLIDE_TEMP_SCALAR = 8; // for easy fine-tuning while prototyping the glide feature
 
 export type TimestretchMode = SamplerParamValues['timestretchMode'];
@@ -141,15 +141,11 @@ export class SamplePlayer {
   readonly #params = createParamState(samplerParams, this.#createParamAppliers(), (values) =>
     this.#sendUpstreamMessage('params:changed', { values }),
   );
-  /** The voice highpass, separate from the bus one that `highpassFilter` sets. */
-  #voiceHpfCutoff = DEFAULT_VOICE_HPF_HZ;
 
   #loopPitchPeriods = this.#getNotePeriodsInSeconds([0], 1, 5);
   #positionTracking = false;
   /** Whether the voices were last sent a feedback amount above zero. They start at zero. */
   #voiceFeedbackOn = false;
-  /** Pulse width sent with the `amWaveform` param; undefined uses the oscillator's default. */
-  #amDutyCycle?: number;
 
   /** Last played MIDI note, so synced LFOs follow a transpose/fineTune too. */
   #lastPlayedMidiNote: number | null = null;
@@ -234,7 +230,6 @@ export class SamplePlayer {
         // Replay what was set before the worklet existed. applyAll() below does the params.
         this.#post({ type: 'voice:setLoopEnabled', value: this.#loopEnabled });
         this.#post({ type: 'voice:setEffectChain', value: this.#voiceSignalChain });
-        this.#post({ type: 'voice:setHpfCutoff', value: this.#voiceHpfCutoff });
 
         // Connect audio chain
         this.#connectAudioChain();
@@ -515,6 +510,8 @@ export class SamplePlayer {
       this.#voiceFeedbackOn = voiceAmount > 0;
       this.#post({ type: 'voice:setFeedbackAmount', value: voiceAmount });
     };
+    const amWaveform: Apply = (v) =>
+      this.#post({ type: 'voice:setAmWaveform', value: v.amWaveform, dutyCycle: v.amDutyCycle });
     // A synced LFO takes its rate from the played note.
     const gainLFORate: Apply = (v) => {
       if (!v.gainLFOSync) this.#gainLFO?.setFrequency(v.gainLFORate);
@@ -539,8 +536,14 @@ export class SamplePlayer {
       legatoIntervalMin: legato,
       legatoIntervalMax: legato,
 
-      lowpassFilter: post('voice:setLpfCutoff', 'lowpassFilter'),
-      highpassFilter: (v) => this.#outBus?.setHpfCutoff(v.highpassFilter),
+      voiceHighpassFilter: post('voice:setHpfCutoff', 'voiceHighpassFilter'),
+      voiceLowpassFilter: post('voice:setLpfCutoff', 'voiceLowpassFilter'),
+      busHighpassFilter: (v) => this.#outBus?.setHpfCutoff(v.busHighpassFilter),
+      // The top of the range is fully open, which can be higher than the param's 20 kHz.
+      busLowpassFilter: ({ busLowpassFilter: hz }) =>
+        this.#outBus?.setLpfCutoff(
+          hz < samplerParams.busLowpassFilter.max ? hz : maxSafeHz(this.context.sampleRate),
+        ),
 
       feedback,
       feedbackMode: feedback,
@@ -559,13 +562,8 @@ export class SamplePlayer {
 
       distortion: (v) => this.#outBus?.setDistortionMacro(v.distortion),
       amMod: post('voice:setAmDepth', 'amMod'),
-      amWaveform: ({ amWaveform }) =>
-        this.#post({
-          type: 'voice:setAmWaveform',
-          value: amWaveform,
-          ...(amWaveform === 'pulse' &&
-            this.#amDutyCycle !== undefined && { dutyCycle: this.#amDutyCycle }),
-        }),
+      amWaveform,
+      amDutyCycle: amWaveform,
       amModOctaveOffset: post('voice:setAmOctaveOffset', 'amModOctaveOffset'),
 
       reverbSend: (v) => this.#outBus?.setSendAmount('reverb', v.reverbSend),
@@ -639,10 +637,7 @@ export class SamplePlayer {
     this.applyParams({ amModOctaveOffset: offset });
   };
 
-  /**
-   * Sets the `amWaveform` param. `dutyCycle` applies to `pulse` only and is not a param:
-   * it is kept until the next call, which resets it when omitted.
-   */
+  /** Sets the `amWaveform` param, and `amDutyCycle` (heard with `pulse` only) when given. */
   setModulationWaveform(
     modType: 'AM' | 'FM' = 'AM',
     waveform: OscillatorWaveform = samplerParams.amWaveform.defaultValue,
@@ -660,8 +655,7 @@ export class SamplePlayer {
         `SamplePlayer: AM waveform "${String(waveform)}" is not supported; falling back to "${amWaveform}".`,
       );
     }
-    this.#amDutyCycle = amWaveform === 'pulse' ? customWaveOptions.dutyCycle : undefined;
-    this.applyParams({ amWaveform });
+    this.applyParams({ amWaveform, amDutyCycle: customWaveOptions.dutyCycle });
   }
 
   /** While synced, the LFO rate follows the played note; turning sync off returns to the rate param. */
@@ -1412,8 +1406,8 @@ export class SamplePlayer {
     return this.#params.values.glide;
   }
 
-  getHpfCutoff = () => this.#params.values.highpassFilter;
-  getLpfCutoff = () => this.#params.values.lowpassFilter;
+  getHpfCutoff = () => this.#params.values.voiceHighpassFilter;
+  getLpfCutoff = () => this.#params.values.voiceLowpassFilter;
 
   /* === ENVELOPES === */
 
@@ -1526,16 +1520,6 @@ export class SamplePlayer {
     this.applyParams({ distortion: amount });
   }
 
-  /** Sets part of what the `distortion` param sets. Not stored; the next `distortion` overwrites it. */
-  setDrive(amount: number): void {
-    this.#outBus.setDrive(amount);
-  }
-
-  /** Sets part of what the `distortion` param sets. Not stored; the next `distortion` overwrites it. */
-  setClippingMacro(amount: number): void {
-    this.#outBus.setClippingMacro(amount);
-  }
-
   setDelayTime(seconds: number): void {
     this.applyParams({ delayTime: seconds });
   }
@@ -1544,31 +1528,26 @@ export class SamplePlayer {
     this.applyParams({ delayFeedback: amount });
   }
 
-  /** Sets both levels freely. Not stored; the next `dryWet` param overwrites them. */
-  setDryWetMix = (mix: { dry: number; wet: number }) => {
-    this.#outBus.setDryWetMix(mix);
-  };
-
   sendToFx = (effect: BusNodeName, amount: number) => {
     if (effect === 'reverb') this.applyParams({ reverbSend: amount });
     else if (effect === 'delay') this.applyParams({ delaySend: amount });
     else console.warn(`Send effect ${effect} not found`);
   };
 
-  /** 'pre' sets the voice filters (the `lowpassFilter` param), 'post' the bus filter, which isn't stored. */
+  /** 'pre' sets `voiceLowpassFilter`, before the effects; 'post' sets `busLowpassFilter`, after them. */
   setLpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
-    if (preOrPostFx !== 'post') this.applyParams({ lowpassFilter: hz });
-    if (preOrPostFx !== 'pre') this.#outBus.setLpfCutoff(hz);
+    this.applyParams({
+      ...(preOrPostFx !== 'post' && { voiceLowpassFilter: hz }),
+      ...(preOrPostFx !== 'pre' && { busLowpassFilter: hz }),
+    });
   };
 
-  /** 'post' sets the bus filter (the `highpassFilter` param), 'pre' the voice filters, which aren't in it. */
-  setHpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' = 'post') => {
-    if (preOrPostFx === 'post') {
-      this.applyParams({ highpassFilter: hz });
-    } else {
-      this.#voiceHpfCutoff = hz;
-      this.#post({ type: 'voice:setHpfCutoff', value: hz });
-    }
+  /** 'pre' sets `voiceHighpassFilter`, before the effects; 'post' sets `busHighpassFilter`, after them. */
+  setHpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
+    this.applyParams({
+      ...(preOrPostFx !== 'post' && { voiceHighpassFilter: hz }),
+      ...(preOrPostFx !== 'pre' && { busHighpassFilter: hz }),
+    });
   };
 
   setReverbAmount = (amount: number) => {
