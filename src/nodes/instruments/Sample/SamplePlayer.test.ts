@@ -1428,7 +1428,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setLpfCutoff')).toEqual([
       {
         type: 'voice:setLpfCutoff',
-        value: samplerParams.lowpassFilter.defaultValue,
+        value: samplerParams.voiceLowpassFilter.defaultValue,
       },
     ]);
     expect(ofType('voice:setFeedbackDecay')).toEqual([
@@ -1626,6 +1626,19 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     player.setHpfCutoff(300, 'post');
     expect(ofType('voice:setHpfCutoff')).toHaveLength(2); // init + pre only
     expect(bus.setHpfCutoff).toHaveBeenCalledWith(300);
+
+    player.setHpfCutoff(120, 'all');
+    expect(ofType('voice:setHpfCutoff').at(-1)).toEqual({ type: 'voice:setHpfCutoff', value: 120 });
+    expect(bus.setHpfCutoff).toHaveBeenLastCalledWith(120);
+
+    // Both default to the voice filters, and the getters read those.
+    bus.setHpfCutoff.mockClear();
+    bus.setLpfCutoff.mockClear();
+    player.setHpfCutoff(90);
+    player.setLpfCutoff(5000);
+    expect([player.getHpfCutoff(), player.getLpfCutoff()]).toEqual([90, 5000]);
+    expect(bus.setHpfCutoff).not.toHaveBeenCalled();
+    expect(bus.setLpfCutoff).not.toHaveBeenCalled();
 
     expect(() => new SamplePlayer({ context, voiceSignalChain: ['lpf', 'lpf'] })).toThrow(
       new TypeError('Voice signal chain cannot contain duplicate nodes'),

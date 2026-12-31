@@ -201,7 +201,7 @@ export class InstrumentBus implements ILibAudioNode {
 
   #setupDefaultRouting(): void {
     // Dry chain
-    this.#connectChain(['input', 'hpf', 'feedback', 'dryMix']);
+    this.#connectChain(['input', 'feedback', 'dryMix']);
 
     // Delay chain
     this.#connectChain(['feedback', 'delay_send', 'delay', 'wetMix']);
@@ -217,7 +217,7 @@ export class InstrumentBus implements ILibAudioNode {
 
     // Shared output chain. The compressor is left unrouted: its automatic makeup
     // gain (~+6 dB, not adjustable) pushed every chord into the limiter.
-    this.#connectChain(['distortion', 'lpf', 'limiter', 'output']);
+    this.#connectChain(['distortion', 'hpf', 'lpf', 'limiter', 'output']);
   }
 
   #connectFromTo(from: BusNodeName | BusSendName, to: BusNodeName | BusSendName): this {

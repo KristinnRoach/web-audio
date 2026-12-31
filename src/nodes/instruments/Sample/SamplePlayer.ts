@@ -536,9 +536,9 @@ export class SamplePlayer {
       legatoIntervalMin: legato,
       legatoIntervalMax: legato,
 
-      lowpassFilter: post('voice:setLpfCutoff', 'lowpassFilter'),
-      highpassFilter: (v) => this.#outBus?.setHpfCutoff(v.highpassFilter),
       voiceHighpassFilter: post('voice:setHpfCutoff', 'voiceHighpassFilter'),
+      voiceLowpassFilter: post('voice:setLpfCutoff', 'voiceLowpassFilter'),
+      busHighpassFilter: (v) => this.#outBus?.setHpfCutoff(v.busHighpassFilter),
       // The top of the range is fully open, which can be higher than the param's 20 kHz.
       busLowpassFilter: ({ busLowpassFilter: hz }) =>
         this.#outBus?.setLpfCutoff(
@@ -1406,8 +1406,8 @@ export class SamplePlayer {
     return this.#params.values.glide;
   }
 
-  getHpfCutoff = () => this.#params.values.highpassFilter;
-  getLpfCutoff = () => this.#params.values.lowpassFilter;
+  getHpfCutoff = () => this.#params.values.voiceHighpassFilter;
+  getLpfCutoff = () => this.#params.values.voiceLowpassFilter;
 
   /* === ENVELOPES === */
 
@@ -1534,17 +1534,20 @@ export class SamplePlayer {
     else console.warn(`Send effect ${effect} not found`);
   };
 
-  /** 'pre' sets the voice filters (`lowpassFilter`), 'post' the bus filter (`busLowpassFilter`). */
+  /** 'pre' sets `voiceLowpassFilter`, before the effects; 'post' sets `busLowpassFilter`, after them. */
   setLpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
     this.applyParams({
-      ...(preOrPostFx !== 'post' && { lowpassFilter: hz }),
+      ...(preOrPostFx !== 'post' && { voiceLowpassFilter: hz }),
       ...(preOrPostFx !== 'pre' && { busLowpassFilter: hz }),
     });
   };
 
-  /** 'post' sets the bus filter (`highpassFilter`), 'pre' the voice filters (`voiceHighpassFilter`). */
-  setHpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' = 'post') => {
-    this.applyParams(preOrPostFx === 'post' ? { highpassFilter: hz } : { voiceHighpassFilter: hz });
+  /** 'pre' sets `voiceHighpassFilter`, before the effects; 'post' sets `busHighpassFilter`, after them. */
+  setHpfCutoff = (hz: number, preOrPostFx: 'pre' | 'post' | 'all' = 'pre') => {
+    this.applyParams({
+      ...(preOrPostFx !== 'post' && { voiceHighpassFilter: hz }),
+      ...(preOrPostFx !== 'pre' && { busHighpassFilter: hz }),
+    });
   };
 
   setReverbAmount = (amount: number) => {

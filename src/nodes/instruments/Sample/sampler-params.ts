@@ -107,17 +107,8 @@ export const samplerParams = {
     format: semitones,
   }),
 
-  // Filters. `lowpassFilter` is on each voice and `highpassFilter` on the bus;
-  // the other two are named for where they are.
-  lowpassFilter: number({
-    label: 'LPF',
-    min: MIN_HZ,
-    max: maxSafeHz(),
-    defaultValue: maxSafeHz(),
-    curve: 5,
-    format: hzOrKhz,
-  }),
-  highpassFilter: number({
+  // Filters: on each voice (before the effects), and on the bus (after them).
+  voiceHighpassFilter: number({
     label: 'HPF',
     min: MIN_HZ,
     max: maxSafeHz(),
@@ -125,12 +116,19 @@ export const samplerParams = {
     curve: 5,
     format: hzOrKhz,
   }),
-
-  voiceHighpassFilter: number({
-    label: 'Voice HPF',
+  voiceLowpassFilter: number({
+    label: 'LPF',
     min: MIN_HZ,
     max: maxSafeHz(),
-    defaultValue: 40,
+    defaultValue: maxSafeHz(),
+    curve: 5,
+    format: hzOrKhz,
+  }),
+  busHighpassFilter: number({
+    label: 'Bus HPF',
+    min: MIN_HZ,
+    max: maxSafeHz(),
+    defaultValue: MIN_HZ,
     curve: 5,
     format: hzOrKhz,
   }),
