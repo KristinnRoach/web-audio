@@ -117,6 +117,7 @@ export async function initTestPlayer(
     setFeedbackPitchScale() {},
     setDryWetMix() {},
     setHpfCutoff() {},
+    setLpfCutoff() {},
     setDistortionMacro() {},
     setSendAmount() {},
     setReverbSize() {},

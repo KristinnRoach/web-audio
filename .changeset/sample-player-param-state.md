@@ -10,6 +10,7 @@ SamplePlayer now holds the value of every param in `samplerParams`.
 - Every param except trim and loop can be set before `init()`, including bus effects and LFOs. Loading a sample resets trim and loop.
 - A rate set on a note-synced LFO is kept and used when sync is turned off.
 - Modes and toggles are params too, so they can be read back and saved: `loopPingPong`, `startFromLoop`, `panDrift`, `gainLFOSync`, `pitchLFOSync`, `timestretchMode`, `feedbackMode`, `playbackDirection`, `amWaveform`, `legatoMode`, `legatoGlide`, `legatoIntervalMin` and `legatoIntervalMax`. Their setters still work.
+- New params: `voiceHighpassFilter` (what `setHpfCutoff(hz, 'pre')` sets), `busLowpassFilter` (`setLpfCutoff(hz, 'post')`) and `amDutyCycle`, the width of the `pulse` AM waveform.
 - Params with a fixed list of values have the kind `'choice'` and list them in `options`. Unknown values are ignored, by the setters too, except that `setModulationWaveform()` still falls back to `square`.
 - The two ends of a legato interval can be in either order. An inverted interval used to match no notes.
 - `params:changed` handlers get typed `values`.
@@ -27,3 +28,5 @@ SamplePlayer now holds the value of every param in `samplerParams`.
 - `getHpfCutoff()` returns the bus cutoff and `getLpfCutoff()` the voice cutoff, the ones the params set.
 - Trim and loop setters do nothing until a sample is loaded.
 - The `pulse` AM waveform has a 25% duty cycle by default. It was 50%, the same as `square`.
+- `setModulationWaveform()` keeps the current duty cycle when none is given. It used to reset it.
+- Removed `setDrive()`, `setClippingMacro()` and `setDryWetMix()`. Use the `distortion` and `dryWet` params, which overwrote them.

@@ -337,6 +337,7 @@ describe('SamplePlayer params', () => {
     const bus = {
       setDryWetMix: vi.fn(),
       setHpfCutoff: vi.fn(),
+      setLpfCutoff: vi.fn(),
       setSendAmount: vi.fn(),
       setDelayTime: vi.fn(),
     };
@@ -374,6 +375,8 @@ describe('SamplePlayer params', () => {
     // The middle of the dry/wet range leaves both at full level.
     expect(bus.setDryWetMix).toHaveBeenCalledExactlyOnceWith({ dry: 1, wet: 1 });
     expect(bus.setHpfCutoff).toHaveBeenCalledExactlyOnceWith(20);
+    // Fully open for this sample rate, above the param's 20 kHz.
+    expect(bus.setLpfCutoff).toHaveBeenCalledExactlyOnceWith(23000);
     const [gainLFO, pitchLFO] = getTestLFOs().slice(-2);
     expect(gainLFO.setFrequency).toHaveBeenLastCalledWith(3.1);
     expect(pitchLFO.setFrequency).toHaveBeenLastCalledWith(1.6);
@@ -386,7 +389,12 @@ describe('SamplePlayer params', () => {
       player.setPitchLFODepth(50);
       player.setGrainLoop(true);
       player.setVolume(0.2);
+      player.setHpfCutoff(150, 'pre');
+      player.setLpfCutoff(900, 'post');
     });
+    expect(player.getParams()).toMatchObject({ voiceHighpassFilter: 150, busLowpassFilter: 900 });
+    expect(ofType('voice:setHpfCutoff')).toEqual([{ type: 'voice:setHpfCutoff', value: 150 }]);
+    expect(bus.setLpfCutoff).toHaveBeenCalledExactlyOnceWith(900);
     expect(bus.setDelayTime).toHaveBeenCalledExactlyOnceWith(0.4);
     expect(bus.setSendAmount).toHaveBeenCalledWith('reverb', 0.3);
     expect(getTestLFOs().at(-1)!.setDepth).toHaveBeenLastCalledWith(50);
@@ -557,7 +565,7 @@ describe('SamplePlayer params', () => {
       ['voice:setTimestretchMode', { value: 'period' }],
       ['voice:setPlaybackDirection', { playbackDirection: 'reverse' }],
       ['voice:setFeedbackAmount', { value: 0.5 }],
-      ['voice:setAmWaveform', { value: 'triangle' }],
+      ['voice:setAmWaveform', { value: 'triangle', dutyCycle: 0.25 }],
       ['pool:setLegato', { value: { mode: 'pitchLoop', interval: [-2, 5], glide: 'legato' } }],
     ] as const) {
       expect(ofType(type)).toEqual([{ type, ...message }]);
@@ -620,17 +628,17 @@ describe('SamplePlayer params', () => {
     expect(intervals().at(-1)).toEqual([-127, 127]);
   });
 
-  it('keeps a pulse duty cycle when the waveform param is written back', async () => {
+  it('keeps the pulse duty cycle until a new one is given', async () => {
     const { player, ofType } = await setup();
     player.setModulationWaveform('AM', 'pulse', { dutyCycle: 0.1 });
-    player.applyParams({ amWaveform: 'pulse' });
     player.applyParams({ amWaveform: 'sine' });
     player.setModulationWaveform('AM', 'pulse');
+    player.applyParams({ amDutyCycle: 0.4 });
     expect(ofType('voice:setAmWaveform').slice(1)).toEqual([
       { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.1 },
+      { type: 'voice:setAmWaveform', value: 'sine', dutyCycle: 0.1 },
       { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.1 },
-      { type: 'voice:setAmWaveform', value: 'sine' },
-      { type: 'voice:setAmWaveform', value: 'pulse' },
+      { type: 'voice:setAmWaveform', value: 'pulse', dutyCycle: 0.4 },
     ]);
   });
 });
@@ -1414,7 +1422,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setHpfCutoff')).toEqual([
       {
         type: 'voice:setHpfCutoff',
-        value: 40,
+        value: samplerParams.voiceHighpassFilter.defaultValue,
       },
     ]);
     expect(ofType('voice:setLpfCutoff')).toEqual([
@@ -1594,6 +1602,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(player.envelopeIds).toEqual([]);
     const { ofType } = await initTestPlayer(player, { bus });
     bus.setHpfCutoff.mockClear();
+    bus.setLpfCutoff.mockClear();
     expect(player.envelopeIds).toEqual(['amp', 'pitch', 'pan', 'loopEnd']);
     expect(ofType('voice:setEffectChain')).toEqual([
       { type: 'voice:setEffectChain', value: ['am', 'hpf', 'feedback'] },
@@ -1702,13 +1711,15 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
     expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
       type: 'voice:setAmWaveform',
       value: 'sawtooth',
+      dutyCycle: 0.25,
     });
 
-    // Defaults to square, and drops the earlier 0.25 duty cycle so the oscillator resets it.
+    // Defaults to square.
     player.setModulationWaveform();
     expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
       type: 'voice:setAmWaveform',
       value: 'square',
+      dutyCycle: 0.25,
     });
 
     // Unsupported waveforms warn and fall back to square.
@@ -1719,6 +1730,7 @@ describe('SamplePlayer with the real audio-thread voice pool', () => {
       expect(ofType('voice:setAmWaveform').at(-1)).toEqual({
         type: 'voice:setAmWaveform',
         value: 'square',
+        dutyCycle: 0.25,
       });
     } finally {
       warn.mockRestore();
