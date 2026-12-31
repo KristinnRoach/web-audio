@@ -2,8 +2,10 @@
 // presentation (taper, step, formatting). SamplePlayer holds the values and
 // applies them; see createParamState.
 import { maxSafeHz, MIN_HZ } from '@/nodes/params/audioparam-utils';
+import { OSCILLATOR_WAVEFORMS } from '@/worklets/shared/dsp/oscillator.js';
 import type {
   BooleanParamDescriptor,
+  ChoiceParamDescriptor,
   NumberParamDescriptor,
   ParamDescriptor,
   ParamValues,
@@ -21,6 +23,11 @@ const toggle = (label: string, defaultValue = false): BooleanParamDescriptor => 
   defaultValue,
   format: (on) => (on ? 'On' : 'Off'),
 });
+const choice = <T extends string>(
+  label: string,
+  options: readonly T[],
+  defaultValue: NoInfer<T>,
+): ChoiceParamDescriptor<T> => ({ kind: 'choice', label, options, defaultValue });
 
 /** Control position in [0, 1] for a value: inverse of the `curve` taper. */
 export const samplerParamPosition = (d: NumberParamDescriptor, v: number) =>
@@ -35,6 +42,7 @@ const positionPercent =
       samplerParamPosition(samplerParams[key as SamplerParamKey] as NumberParamDescriptor, v),
     );
 const hz = (v: number) => (v >= 1 ? `${v.toFixed(1)}Hz` : `${v.toFixed(2)}Hz`);
+const semitones = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v)} st`;
 const kHz = (v: number) => `${(v / 1000).toFixed(1)}kHz`;
 const hzOrKhz = (v: number) => (v >= 1000 ? kHz(v) : hz(v));
 
@@ -72,6 +80,28 @@ export const samplerParams = {
     format: (v) => v.toFixed(3),
   }),
 
+  // Legato: when a note retunes a playing voice instead of starting a new one.
+  legatoMode: choice('Legato', ['off', 'always', 'pitchLoop'], 'off'),
+  legatoGlide: choice('Legato Glide', ['always', 'legato'], 'always'),
+  // Signed semitones from the voice's current note; the full range allows any interval.
+  // The two ends may be in either order.
+  legatoIntervalMin: number({
+    label: 'Legato Interval Min',
+    min: -127,
+    max: 127,
+    defaultValue: -127,
+    step: 1,
+    format: semitones,
+  }),
+  legatoIntervalMax: number({
+    label: 'Legato Interval Max',
+    min: -127,
+    max: 127,
+    defaultValue: 127,
+    step: 1,
+    format: semitones,
+  }),
+
   // Filters
   lowpassFilter: number({
     label: 'LPF',
@@ -91,6 +121,11 @@ export const samplerParams = {
   }),
 
   // Feedback
+  feedbackMode: choice(
+    'Feedback Mode',
+    ['monophonic', 'polyphonic', 'double-trouble'],
+    'monophonic',
+  ),
   feedback: number({
     label: 'Feedback',
     min: 0,
@@ -141,6 +176,7 @@ export const samplerParams = {
     defaultValue: 0,
     format: positionPercent('amMod'),
   }),
+  amWaveform: choice('AM Waveform', OSCILLATOR_WAVEFORMS, 'square'),
   amModOctaveOffset: number({
     label: 'AM Octave',
     min: -4,
@@ -189,7 +225,9 @@ export const samplerParams = {
     format: positionPercent('delayFeedback'),
   }),
 
-  // LFOs: rate in Hz, pitch depth in cents
+  // LFOs: rate in Hz, pitch depth in cents. A synced LFO takes its rate from the played note.
+  gainLFOSync: toggle('Amp LFO Sync'),
+  pitchLFOSync: toggle('Pitch LFO Sync'),
   gainLFORate: number({
     label: 'Amp LFO Rate',
     min: 0.1,
@@ -287,6 +325,11 @@ export const samplerParams = {
     format: positionPercent('loopDurationDrift'),
   }),
   loopUntilRelease: toggle('Loop Until Release'),
+  loopPingPong: toggle('Ping-Pong Loop'),
+  startFromLoop: toggle('Start From Loop'),
+  panDrift: toggle('Pan Drift', true),
+  playbackDirection: choice('Playback Direction', ['forward', 'reverse'], 'forward'),
+  timestretchMode: choice('Timestretch', ['off', 'period'], 'off'),
   pitchKeytrack: number({
     label: 'Pitch KeyTrack',
     min: -1,
@@ -373,7 +416,7 @@ export const samplerParams = {
     defaultValue: 0,
     step: 1,
     allowedValues: [-24, -19, -12, -7, 0, 7, 12, 19, 24],
-    format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)} st`,
+    format: semitones,
   }),
   grainDetune: number({
     label: 'Grain Detune',

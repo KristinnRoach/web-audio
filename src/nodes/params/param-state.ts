@@ -29,7 +29,18 @@ export type BooleanParamDescriptor = ParamPresentation<boolean> & {
   readonly defaultValue: boolean;
 };
 
-export type ParamDescriptor = NumberParamDescriptor | BooleanParamDescriptor;
+/** One of a fixed list of values. */
+export type ChoiceParamDescriptor<T extends string = string> = ParamPresentation<string> & {
+  readonly kind: 'choice';
+  /** Every value the engine accepts. Others are ignored. */
+  readonly options: readonly T[];
+  readonly defaultValue: T;
+};
+
+export type ParamDescriptor =
+  | NumberParamDescriptor
+  | BooleanParamDescriptor
+  | ChoiceParamDescriptor;
 type ParamDescriptors = Record<string, ParamDescriptor>;
 
 export type ParamValues<D extends ParamDescriptors> = {
@@ -45,6 +56,9 @@ function parseParamValue(descriptor: ParamDescriptor, value: unknown) {
     // 0 and 1 come from data saved while toggles were numbers.
     if (value === 0 || value === 1) return value === 1;
     return typeof value === 'boolean' ? value : undefined;
+  }
+  if (descriptor.kind === 'choice') {
+    return descriptor.options.find((option) => option === value);
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return Math.max(descriptor.min, Math.min(descriptor.max, value));
