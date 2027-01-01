@@ -519,7 +519,7 @@ export class InstrumentBus implements ILibAudioNode {
     const distortion = this.getNode('distortion');
     distortion?.setParam('clippingAmount', safeAmount);
 
-    const clipThreshold = mapToRange(safeAmount, 0, 1, 0.25, 0.03);
+    const clipThreshold = mapToRange(safeAmount, 0, 1, 0.5, 0.06);
 
     distortion?.setParam('clippingThreshold', clipThreshold);
     return this;
